@@ -2,7 +2,7 @@
 
 On a Linux machine the team runs as one tmux session per seat: an `orchestrator`, then `agent1` to `agent10` from `lineups/server-roster.json`. The sessions keep running when a terminal window closes or the ssh link drops, so you can start the team at the server's desktop, look in from the Mac, and come back later. The team's record (board, comments, ledger, logbook, messages, seats, the orchestrator's notes) lives in a local Postgres database and rolls from run to run. A live board is served on the server's tailnet address, so the Mac can open it too.
 
-Paths below are relative to the `agent-team` folder of your clone of the repo at `~/Projects/agent-teams`. That clone location is what the Mac expects (`host_repo` in `lineups/server.json`); put it elsewhere and change `host_repo` to match.
+Paths below are relative to the `agent-team` folder of your clone of the repo at `~/Projects/agent-teams`, so start with `cd ~/Projects/agent-teams/plugins/agent-team`. That clone location is what the Mac expects (`host_repo` in `lineups/server.json`); put it elsewhere and change `host_repo` to match.
 
 ## Set up (once per machine)
 

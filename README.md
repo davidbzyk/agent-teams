@@ -49,33 +49,49 @@ lineup.json ──> roster.json ──> seats (one tab or tmux session each)
 
 ## Install
 
-In Claude Code:
+On each Mac that runs a team:
 
-```
-/plugin marketplace add davidbzyk/agent-teams
-/plugin install agent-team@agent-teams
-/plugin install issue-lanes@agent-teams
-```
+1. Install the plugins in Claude Code. The seats' slash commands, such as `/agent-team:start-team` and `/issue-lanes:start-team`, come from them.
+   ```
+   /plugin marketplace add davidbzyk/agent-teams
+   /plugin install agent-team@agent-teams
+   /plugin install issue-lanes@agent-teams
+   ```
+2. Clone the repo. The quick starts below run the launchers from the clone's root.
+   ```
+   git clone https://github.com/davidbzyk/agent-teams
+   cd agent-teams
+   ```
+   To skip the clone, start a team from Claude Code instead: `/agent-team:orchestra` or `/issue-lanes:lanes`.
 
-Or clone the repo and run the launchers from it:
+## Quick start: a team on one large change (one Mac)
 
-```
-git clone https://github.com/davidbzyk/agent-teams
-```
+In a terminal inside cmux, from the root of your clone:
 
-## Quick start (one Mac)
-
-The commands below use `agent-team/` for the plugin's folder: `plugins/agent-team` in your clone, or the installed copy under `~/.claude/plugins/cache/agent-teams/agent-team/<version>/`.
-
-1. Edit `agent-team/lineups/mac-roster.json` so it lists only CLIs and models you have.
-2. Once per Mac, install Postgres and create the run database:
+1. Edit `plugins/agent-team/lineups/mac-roster.json` so it lists only the CLIs and models you have.
+2. Once per Mac, install Postgres and create the run database. To keep the record in files instead, see [running on files](plugins/agent-team/docs/mac.md#running-on-files-instead).
    ```
    brew install postgresql@18 && brew link --force postgresql@18 && brew services start postgresql@18
-   agent-team/launch/mac --setup-db
+   plugins/agent-team/launch/mac --setup-db
    ```
-   To skip Postgres and keep the record in files, see [running on files](plugins/agent-team/docs/mac.md#running-on-files-instead).
-3. In a terminal inside cmux, from the folder of the project the team should work on: `agent-team/launch/mac --dry-run` shows the tabs it would open. Run it again without `--dry-run` to start them. In Claude Code, `/agent-team:orchestra` does the same.
-4. In the orchestrator tab, run `/agent-team:start-team` and say what you want built.
+3. See what would start, then start it:
+   ```
+   plugins/agent-team/launch/mac --dry-run ~/Projects/my-repo   # the tabs and the board URL; starts nothing
+   plugins/agent-team/launch/mac ~/Projects/my-repo             # start, or top up a running team
+   ```
+4. In the `orchestrator` tab, run `/agent-team:start-team` and say what you want built.
+
+## Quick start: issue lanes (one Mac)
+
+In a terminal inside cmux, from the root of your clone:
+
+1. Edit `plugins/issue-lanes/lineups/lanes-roster.json` so it lists only the CLIs and models you have.
+2. See what would start, then start it:
+   ```
+   plugins/agent-team/launch/lanes --dry-run --dir ~/Projects/my-repo   # each seat's command; starts nothing
+   plugins/agent-team/launch/lanes --dir ~/Projects/my-repo             # start, or reopen missing tabs
+   ```
+3. In the `orchestrator` tab, run `/issue-lanes:start-team` and say which issues to work, for example `/issue-lanes:start-team work the bugs label`.
 
 Set `AGENT_TEAM_HUMAN` to your name so the board says "Waiting on Sam" instead of "Waiting on the user".
 

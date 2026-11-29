@@ -12,11 +12,11 @@ It runs on agent-team's engine (the board, messages, logbook and report cards), 
 
 ## Start the lanes
 
-In a terminal inside the cmux app, from agent-team's folder in a clone of the repo:
+In a terminal inside the cmux app, from the root of your clone of the repo (`cd agent-teams`):
 
 ```
-launch/lanes --dry-run --dir ~/Projects/my-repo   # each seat's command; starts nothing
-launch/lanes --dir ~/Projects/my-repo
+plugins/agent-team/launch/lanes --dry-run --dir ~/Projects/my-repo   # each seat's command; starts nothing
+plugins/agent-team/launch/lanes --dir ~/Projects/my-repo
 ```
 
 `--dir` defaults to the current directory. `/issue-lanes:lanes` does the same from inside Claude Code. The launcher runs `scripts/lanes_up.py`, which finds agent-team beside it in a clone or in the plugin cache (`lanes_up.py --agent-team` prints the folder; `AGENT_TEAM_DIR` overrides it).
