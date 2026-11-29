@@ -70,6 +70,8 @@ Every command below runs from that folder. The installed copy works too (Claude 
 
 ## Quick start
 
+The commands below run from this plugin's folder in your clone: `cd agent-teams/plugins/agent-team`.
+
 ### Mac
 
 In a terminal inside the cmux app:

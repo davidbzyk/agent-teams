@@ -3,6 +3,7 @@
 import importlib.machinery
 import importlib.util
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -11,7 +12,7 @@ import pytest
 SCRIPT = Path(__file__).resolve().parents[1] / "server/cmux-server-orchestra"
 
 
-def load(monkeypatch, lineup=None):
+def load(monkeypatch, lineup=None, fake=True):
     if lineup is None:
         monkeypatch.delenv("AGENT_TEAM_SERVER_LINEUP", raising=False)
     else:
@@ -21,6 +22,8 @@ def load(monkeypatch, lineup=None):
     module = importlib.util.module_from_spec(spec)
     loader.exec_module(module)
     calls = []
+    if not fake:
+        return module, calls
 
     def run(argv, input_text=None):
         calls.append(argv)
@@ -67,3 +70,31 @@ def test_a_host_lineup_is_passed_to_every_server_script(monkeypatch, tmp_path, c
     assert {argv[-2] for argv in calls} == {"box"}
     assert all(argv[-1].startswith("AGENT_TEAM_SERVER_LINEUP='~/lineups/my server.json' ")
                for argv in calls)
+
+
+def ssh_exits(monkeypatch, code, stderr):
+    """Every command the script starts exits CODE with STDERR, as /usr/bin/ssh would."""
+    monkeypatch.setattr(subprocess, "run",
+                        lambda argv, **kw: subprocess.CompletedProcess(argv, code, "", stderr))
+
+
+def test_an_unreachable_ssh_host_says_where_it_comes_from_and_how_to_fix_it(monkeypatch):
+    module, _ = load(monkeypatch, fake=False)
+    ssh_exits(monkeypatch, 255, "ssh: Could not resolve hostname server: nodename nor servname provided")
+    monkeypatch.setattr(sys, "argv", ["cmux-server-orchestra", "--check"])
+    with pytest.raises(RuntimeError) as error:
+        module.main()
+    message = str(error.value)
+    assert "Could not resolve hostname server" in message
+    assert "ssh_host" in message and "lineups/server.json" in message
+    assert "Host server" in message and "~/.ssh/config" in message
+    assert "AGENT_TEAM_SERVER_LINEUP" in message
+
+
+def test_a_failing_server_script_gets_no_ssh_advice(monkeypatch):
+    module, _ = load(monkeypatch, fake=False)
+    ssh_exits(monkeypatch, 1, "is Postgres set up? run launch/server --setup-db")
+    monkeypatch.setattr(sys, "argv", ["cmux-server-orchestra", "--check"])
+    with pytest.raises(RuntimeError) as error:
+        module.main()
+    assert str(error.value) == "is Postgres set up? run launch/server --setup-db"
