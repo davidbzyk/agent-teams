@@ -2,6 +2,10 @@
 
 All notable changes to the plugins in this repository. Versions are per plugin.
 
+## Unreleased
+
+- Python 3.14 is the floor, on the Mac and on the Linux server. CI tests 3.14 and 3.15.
+
 ## agent-team 0.8.0 and issue-lanes 0.3.0 (first public release)
 
 - First release from this repository, moved out of a private plugin collection.

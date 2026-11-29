@@ -12,7 +12,7 @@ Thanks for helping. Bug reports, fixes, new lineups for other machines and bette
 The scripts use only the Python standard library. The tests need `pytest`:
 
 ```
-uvx --python 3.13 pytest -q plugins/agent-team/tests plugins/issue-lanes/tests
+uvx --python 3.14 pytest -q plugins/agent-team/tests plugins/issue-lanes/tests
 ```
 
 or, with your own environment, `python3 -m pytest -q plugins/agent-team/tests plugins/issue-lanes/tests`.
@@ -23,7 +23,7 @@ The Postgres tests make a throwaway cluster with `initdb` in a temp folder, list
 
 - Work on a branch and open a pull request against `main`.
 - Write a failing test first, then the fix. A bug fix comes with the test that would have caught it.
-- Keep scripts standard-library-only, and keep `python3` 3.11 as the floor.
+- Keep scripts standard-library-only, and keep `python3` 3.14 as the floor.
 - Keep personal details out of shipped files: no hostnames, tailnet names, home paths or private repo names in lineups, docs or tests. Use `~`, `<repo>` or an example name instead.
 - Update the plugin's README when you change a command, flag, setting or file layout, and add a line to [CHANGELOG.md](CHANGELOG.md).
 - Bump the plugin's `version` in both its `.claude-plugin/plugin.json` and the root `.claude-plugin/marketplace.json` when a change is released.

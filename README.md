@@ -41,7 +41,7 @@ lineup.json ──> roster.json ──> seats (one tab or tmux session each)
 ## Requirements
 
 - macOS with the cmux terminal app for the Mac and issue-lanes setups. Linux with tmux for the server setup.
-- Python 3.11 or newer. The scripts use only the standard library.
+- Python 3.14 or newer. The scripts use only the standard library.
 - Postgres (the `psql` client, plus a server where the run's record lives) for the board's comment boxes and the server setup. Without a `store` in the lineup, a run keeps its record in files.
 - `git` and the GitHub CLI `gh`, signed in.
 - The agent CLIs your roster names. Drop the seats for any CLI you don't have.

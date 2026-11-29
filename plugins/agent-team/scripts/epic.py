@@ -32,7 +32,7 @@ merged, open, closed (no merged PR), or none. A spec is ready when nothing merge
 branch, its status is not held, closed or dropped, and everything it needs is merged (a `#1234` need
 is looked up by number). It prints one row per spec and a summary line.
 
-Python 3.11+ stdlib only; `status` shells out to `gh`. Exit 0 ok, 1 problems found, 2 bad input.
+Python 3.14+ stdlib only; `status` shells out to `gh`. Exit 0 ok, 1 problems found, 2 bad input.
 """
 
 from __future__ import annotations
