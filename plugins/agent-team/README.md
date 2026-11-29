@@ -39,7 +39,7 @@ Each seat's `command` in the roster is yours to edit. The agents run with your o
 | What | Mac and issue lanes | Linux server |
 |---|---|---|
 | OS and terminal | macOS with the [cmux](https://github.com/manaflow-ai/cmux) app | Debian or Ubuntu with `tmux`; Ptyxis for the desktop view |
-| Python | `python3` 3.11 or newer on your PATH (the macOS system Python is too old) | `/usr/bin/python3` 3.11 or newer |
+| Python | `python3` 3.14 or newer on your PATH (the macOS system Python is too old) | `/usr/bin/python3` 3.14 or newer |
 | Record | Homebrew `postgresql@18` and `psql` for the Mac's default lineup, or [files](docs/mac.md#running-on-files-instead); issue lanes always use files | Postgres, installed by `launch/server --setup-db` (needs `sudo` and `apt-get`) |
 | Board | served on 127.0.0.1; issue lanes serve theirs on the tailnet when Tailscale runs | Tailscale, since the board is served on the tailnet only |
 | Other tools | `git`, `gh` (logged in); `tmux` for issue lanes and alert triage, which type into their sessions with it | `git`, `gh`, `jq`, `zsh` at `/usr/bin/zsh`; `ssh` from the Mac for the Mac view |

@@ -8,7 +8,7 @@ Paths below are relative to the `agent-team` folder of your clone of the repo at
 
 1. Install what the scripts call:
    - Debian or Ubuntu, with `sudo` (the database setup uses `apt-get` and Postgres's cluster tools)
-   - `tmux`, `jq`, `git`, `gh`, `/usr/bin/python3` 3.11 or newer, `zsh` at `/usr/bin/zsh`
+   - `tmux`, `jq`, `git`, `gh`, `/usr/bin/python3` 3.14 or newer, `zsh` at `/usr/bin/zsh`
    - `tailscale`, signed in, for the board
    - Ptyxis for the desktop view; for the `--cmux` view, `npx` and systemd
    - the agent CLIs the roster names: `claude`, `codex`, `agy`, `grok`, `pi`

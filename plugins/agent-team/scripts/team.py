@@ -1202,10 +1202,8 @@ def ensure_board(run: Path, lock: bool = True) -> list[str]:
 
 
 def team_tabs(path: Path) -> set[str]:
-    try:
-        import tomllib
-    except ImportError:  # Python before 3.11: skip the check
-        return set()
+    import tomllib
+
     steps = tomllib.loads(path.read_text()).get("steps", {})
     return {t for s in steps.values() for t in s.get("tabs", [])}
 
