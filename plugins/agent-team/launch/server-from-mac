@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# From the Mac: open the Linux server's team in the cmux app, one native tab per seat plus the
+# live board.
+#   launch/server-from-mac [--check] [--directory DIR]
+# Run it in a local terminal inside the cmux app. The server starts a new run when no seat is running
+# and reconnects to the running seats otherwise; the scripts run from the repo checkout on the
+# server (the server lineup's host_repo), reached as its ssh_host. --check tests the route and starts nothing.
+set -euo pipefail
+plugin=$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/.." && pwd -P)
+exec /usr/bin/python3 "$plugin/server/cmux-server-orchestra" "$@"

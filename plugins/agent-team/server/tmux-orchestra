@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    cat <<'EOF'
+Usage: tmux-orchestra [--start-agents] [directory]
+
+Open one local Ptyxis tab per seat, attached directly to tmux. The seats and
+their models come from the plugin (lineups/server.json, or $AGENT_TEAM_SERVER_LINEUP). Running agents are
+reattached and missing sessions are started in the given directory (default ~/).
+Use --start-agents to start or select the configured lineup in that directory
+even when its tmux sessions already exist.
+
+The launcher refreshes the agents' tmux messaging targets in this registry:
+  ~/.local/state/agent-team/server/agents.json
+EOF
+}
+
+setup=(--missing-only)
+if [[ "${1-}" == --start-agents ]]; then
+    setup=()
+    shift
+fi
+case "${1-}" in
+    -h|--help) usage; exit 0 ;;
+esac
+if (( $# > 1 )); then
+    usage >&2
+    exit 2
+fi
+
+directory=$(CDPATH='' cd -- "${1:-$HOME}" && pwd -P)
+tmux_bin=$(command -v tmux) || { printf 'tmux is required.\n' >&2; exit 1; }
+if ! command -v ptyxis >/dev/null; then
+    printf 'Ptyxis is required.\n' >&2
+    exit 1
+fi
+
+# Each tab gets its own tmux client, including when launched from inside tmux.
+unset TMUX TMUX_PANE
+here=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
+mapfile -t sessions < <("$here/cmux-orchestra-start-agents" --names)
+"$here/cmux-orchestra-start-agents" "${setup[@]}" --refresh-routing "$directory"
+
+# Activate the shared Ptyxis process so the window command also returns on a cold start.
+busctl --user call org.freedesktop.DBus /org/freedesktop/DBus \
+    org.freedesktop.DBus StartServiceByName su org.gnome.Ptyxis 0 >/dev/null
+
+# Select the default profile explicitly to keep Ubuntu Ptyxis in tabbed mode.
+window_options=(--new-window --tab-with-profile=)
+for session in "${sessions[@]}"; do
+    ptyxis "${window_options[@]}" --title "$session" --working-directory "$directory" \
+        -- env -u TMUX -u TMUX_PANE "$tmux_bin" -L default attach-session -t "=$session" -c "$directory"
+    window_options=(--tab)
+done

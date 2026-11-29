@@ -1,0 +1,91 @@
+"""Shared fixtures: a throwaway Postgres cluster for the Postgres store's tests.
+
+The cluster is made with initdb in a temp folder, listens on a unix socket only, and is removed
+after the session. Tests that need it skip when no Postgres server binaries are installed (they
+never touch the team's real database)."""
+
+from __future__ import annotations
+
+import os
+import shlex
+import shutil
+import subprocess
+import tempfile
+import uuid
+from pathlib import Path
+
+import pytest
+
+SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+
+
+def pg_bin() -> Path | None:
+    found = shutil.which("initdb")
+    if found:
+        return Path(found).parent
+    for d in sorted(Path("/usr/lib/postgresql").glob("*/bin"), reverse=True):
+        if (d / "initdb").exists():
+            return d
+    return None
+
+
+@pytest.fixture(autouse=True)
+def no_real_postgres(monkeypatch):
+    """A DSN without its own host (`postgresql:///agent_team`) reaches no real server from a test.
+    The throwaway cluster's DSNs name their host and port, so they are unaffected."""
+    monkeypatch.setenv("PGHOST", "/nonexistent-agent-team-tests")
+    monkeypatch.setenv("PGPORT", "1")
+
+
+@pytest.fixture(scope="session")
+def pg_cluster():
+    bindir = pg_bin()
+    if bindir is None:
+        pytest.skip("no Postgres server binaries (initdb) on this machine")
+    root = Path(tempfile.mkdtemp(prefix="atpg"))
+    data, sock = root / "data", root / "s"
+    sock.mkdir()
+    port = "5499"
+    subprocess.run(
+        [str(bindir / "initdb"), "-D", str(data), "-A", "trust", "-U", "test", "--no-sync"],
+        check=True, capture_output=True,
+    )
+    opts = f"-k {sock} -p {port} -c listen_addresses='' -c fsync=off"
+    subprocess.run(
+        [str(bindir / "pg_ctl"), "-D", str(data), "-o", opts, "-l", str(root / "log"), "-w", "start"],
+        check=True, capture_output=True,
+    )
+    try:
+        yield f"postgresql:///postgres?host={sock}&port={port}&user=test"
+    finally:
+        subprocess.run([str(bindir / "pg_ctl"), "-D", str(data), "-m", "immediate", "stop"],
+                       capture_output=True)
+        shutil.rmtree(root, ignore_errors=True)
+
+
+@pytest.fixture
+def pg_dsn(pg_cluster):
+    """A fresh database in the throwaway cluster, with the plugin's schema applied."""
+    import sys
+
+    sys.path.insert(0, str(SCRIPTS))
+    import pg
+
+    name = "t" + uuid.uuid4().hex[:12]
+    pg.psql(pg_cluster, f"create database {name};", {})
+    dsn = pg_cluster.replace("/postgres?", f"/{name}?")
+    pg.migrate(dsn)
+    return dsn
+
+
+@pytest.fixture(scope="session")
+def pg_psql(pg_cluster) -> str:
+    """The throwaway cluster's psql by its full path, for a test that narrows PATH (pass it to pg.py
+    as $AGENT_TEAM_PSQL). Session scope: it is found before any test's PATH changes."""
+    return shlex.quote(str(pg_bin() / "psql"))
+
+
+@pytest.fixture(autouse=True)
+def no_named_person(monkeypatch):
+    """The person is `user` in every test unless the test names them (human.py)."""
+    monkeypatch.delenv("AGENT_TEAM_HUMAN", raising=False)

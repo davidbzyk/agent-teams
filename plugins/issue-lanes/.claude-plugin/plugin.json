@@ -1,0 +1,19 @@
+{
+  "name": "issue-lanes",
+  "displayName": "Issue Lanes",
+  "version": "0.3.0",
+  "description": "Run GitHub issues to ready-to-merge PRs with a team of Claude, Codex, Gemini and DeepSeek lanes on one Mac, each a cmux local-tmux session in its own tab: a lineup, a lane brief (check the issue still happens, plan, build, PR, carry the review rounds, never merge), an orchestrator skill (model by difficulty, memory limits on a small Mac, the UI token, grading), and compact PR review rounds. Runs on agent-team's board and messages.",
+  "author": {
+    "name": "agent-teams contributors"
+  },
+  "keywords": [
+    "github",
+    "pull-request",
+    "review",
+    "lanes",
+    "gh"
+  ],
+  "license": "MIT",
+  "homepage": "https://github.com/davidbzyk/agent-teams",
+  "repository": "https://github.com/davidbzyk/agent-teams"
+}

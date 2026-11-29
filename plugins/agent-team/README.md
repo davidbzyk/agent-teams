@@ -1,0 +1,271 @@
+# agent-team
+
+When you put several coding agents on one change (a few Claude Code sessions, a couple of Codex ones, Gemini, Grok), the hard part is keeping track: who is on which piece, which PR is waiting on review, what a crashed session left half done, which model is actually doing good work. agent-team gives that team a shape. One agent is the orchestrator, every other agent is a seat with a known model, and they all share a board of tickets, a message channel and a logbook.
+
+![The board page during a Mac run: tickets taken, waiting on the user, and scores by model](../../docs/media/board-tickets.png)
+
+It runs in three setups:
+
+| Setup | Where the seats run | What a seat is | Start it with |
+|---|---|---|---|
+| Mac | your Mac | a tab of one cmux workspace, `Mac Orchestra` | `launch/mac` |
+| Linux server | a Linux machine, viewed from its desktop or from the Mac | a tmux session | `launch/server`, `launch/server-from-mac` |
+| Issue lanes | your Mac | a cmux local-tmux session with its own tab, workspace `Issue Lanes` | `launch/lanes` (with the issue-lanes plugin) |
+
+A fourth team, Alert Triage, is the issue-lanes engine with its own lineup (`launch/alert-triage`).
+
+The deeper setup pages are [docs/mac.md](docs/mac.md) and [docs/server.md](docs/server.md).
+
+## How it works
+
+1. **A launcher starts the seats.** It reads a lineup (which tabs, which workspace, where the record lives) and a roster (which model and command each seat runs). It types each seat's start line and nothing else. Run again, it starts only the seats that are missing and leaves running ones alone, so the same command also brings a team back.
+2. **You kick off the orchestrator.** In the `orchestrator` tab you type a slash command with what you want done. The orchestrator turns it into tickets, hands them out by model, approves plans and diffs, and grades what comes back.
+3. **Seats work through the board.** A seat takes a ticket, writes a plan and waits for approval, builds in its own worktree, opens a PR and puts the ticket back for review. `board.py` and `team.py` know which seat and run they are in from `TEAM_SEAT` and `TEAM_RUN`, which the launcher sets in every tab.
+4. **The record stays.** On the Mac and the server the board, comments, logbook, ledger and messages live in Postgres and roll from run to run. Without Postgres they live in the run folder as files. Either way a restart loses nothing but the agents' conversations.
+
+## Before you run it
+
+The shipped rosters start every agent CLI with its permission prompts off:
+
+- `claude --dangerously-skip-permissions`
+- `codex --dangerously-bypass-approvals-and-sandbox`
+- `agy --dangerously-skip-permissions`
+- `grok --always-approve`
+
+Each seat's `command` in the roster is yours to edit. The agents run with your own credentials (your CLI logins, your `gh` token, your git identity) in the repo you start them in.
+
+## Requirements
+
+| What | Mac and issue lanes | Linux server |
+|---|---|---|
+| OS and terminal | macOS with the [cmux](https://github.com/manaflow-ai/cmux) app | Debian or Ubuntu with `tmux`; Ptyxis for the desktop view |
+| Python | `python3` 3.11 or newer on your PATH (the macOS system Python is too old) | `/usr/bin/python3` 3.11 or newer |
+| Record | Homebrew `postgresql@18` and `psql` for the Mac's default lineup, or [files](docs/mac.md#running-on-files-instead); issue lanes always use files | Postgres, installed by `launch/server --setup-db` (needs `sudo` and `apt-get`) |
+| Board | served on 127.0.0.1; issue lanes serve theirs on the tailnet when Tailscale runs | Tailscale, since the board is served on the tailnet only |
+| Other tools | `git`, `gh` (logged in); `tmux` for issue lanes and alert triage, which type into their sessions with it | `git`, `gh`, `jq`, `zsh` at `/usr/bin/zsh`; `ssh` from the Mac for the Mac view |
+| Agent CLIs | whichever the roster names: `claude`, `codex`, `agy`, `grok`, `pi` | the same |
+
+The scripts use only the Python standard library. Postgres is reached through `psql`. The Mac and lanes launchers refuse to start when a roster names a CLI that is not on your PATH; [drop it from the lineup](#drop-a-cli-you-dont-have) first.
+
+## Install
+
+In Claude Code:
+
+```
+/plugin marketplace add davidbzyk/agent-teams
+/plugin install agent-team@agent-teams
+/plugin install issue-lanes@agent-teams
+```
+
+Installing them gives you the slash commands (`/agent-team:start-team`, `/agent-team:start-backlog`, `/agent-team:plan-epic`, `/agent-team:orchestra`, `/issue-lanes:lanes`, `/issue-lanes:start-team`). Install them on every machine whose orchestrator you will talk to, the server included.
+
+The launchers are plain scripts. Run them from a clone of the repo:
+
+```
+git clone https://github.com/davidbzyk/agent-teams.git ~/Projects/agent-teams
+cd ~/Projects/agent-teams/plugins/agent-team
+```
+
+Every command below runs from that folder. The installed copy works too (Claude Code keeps it under `~/.claude/plugins/cache/agent-teams/agent-team/<version>/`), and `launch/lanes` finds issue-lanes in either layout. Set `ISSUE_LANES_DIR` or `AGENT_TEAM_DIR` to point one plugin at the other by hand.
+
+## Quick start
+
+### Mac
+
+In a terminal inside the cmux app:
+
+```
+launch/mac --setup-db                     # once: the Postgres database (see docs/mac.md, or run on files)
+launch/mac --dry-run ~/Projects/my-repo   # the run, each tab's command and the board URL; starts nothing
+launch/mac ~/Projects/my-repo             # start, or top up a running team
+```
+
+The argument is the repo every seat starts in (default: the current directory). You get the `Mac Orchestra` workspace with an `orchestrator` tab, `agent1` to `agent12`, and a `board` tab on `http://127.0.0.1:8797/`. In the orchestrator tab:
+
+```
+/agent-team:start-team meet your team
+```
+
+or `here's an issue: <url>`, a note's path, or `pick up where we left off`. `/agent-team:orchestra ~/Projects/my-repo` starts the same team from inside Claude Code.
+
+### Linux server, viewed from the Mac
+
+On the server, once, with the clone at `~/Projects/agent-teams`:
+
+```
+launch/server --setup-db                      # Postgres cluster on port 5433, database and schema
+launch/server --dry-run ~/Projects/my-repo    # new run or reconnect, the board URL, each seat
+```
+
+On the Mac, in a terminal inside the cmux app:
+
+```
+launch/server-from-mac --check                          # tests the ssh route; starts nothing
+launch/server-from-mac --directory ~/Projects/my-repo   # a path on the server
+```
+
+`--check` reads the server's lineup and board address over ssh and starts nothing on either machine. The second command opens an `Orchestra` workspace with one tab per seat, each attached to its tmux session over ssh, and the board beside them. The Mac reaches the server as the ssh host `server` (add a `Host server` entry to `~/.ssh/config`, with key login) and expects the clone at `~/Projects/agent-teams` there. Change either in `lineups/server.json` (`ssh_host`, `host_repo`). At the server's own desktop, `launch/server ~/Projects/my-repo` opens Ptyxis tabs instead.
+
+In the orchestrator tab: `/agent-team:start-backlog` to work the run's `brief.md`, or `/agent-team:start-backlog <issue URL>` to work a GitHub issue. Details in [docs/server.md](docs/server.md).
+
+### Issue lanes
+
+In a terminal inside the cmux app:
+
+```
+launch/lanes --dry-run --dir ~/Projects/my-repo
+launch/lanes --dir ~/Projects/my-repo
+```
+
+`--dir` defaults to the current directory. In the orchestrator tab: `/issue-lanes:start-team work the bugs label` (or a master-list issue URL, or `pick up where we left off`). See [../issue-lanes/README.md](../issue-lanes/README.md).
+
+### Alert triage
+
+Write the "The job" section of `templates/alert-triage/brief.md` first: what the team does each round, what counts as done, and what it never touches. Until you do, the seats ask the orchestrator before starting anything. Then, inside cmux:
+
+```
+launch/alert-triage --dry-run --dir ~/Projects/my-repo
+launch/alert-triage --dir ~/Projects/my-repo
+```
+
+It opens the `Alert Triage` workspace: `orchestrator`, `opus`, `sonnet`, `haiku`, `sol`, `terra`, `luna`, `deepseek`, `grok` and `board`. Its sessions are named `triage-<seat>`, so it can run beside the issue lanes on the same Mac, and its board uses port 8798. Its seats and models are listed in `lineups/alert-triage.json` itself, so the rosters do not affect it.
+
+### Plan a big change first
+
+`/agent-team:plan-epic <note>` works on any machine. It turns your note into an epic: a README and one spec per PR, with rounds of questions for you, each carrying a recommendation. When the specs are settled, `board.py import-epic <epic folder>` puts one ticket per spec on the board.
+
+## The person running the team
+
+Set your name once, in the shell profile of every machine that runs a team:
+
+```
+export AGENT_TEAM_HUMAN="Sam"
+```
+
+- Your seat on the board is the name in lower case (`sam`). Like the orchestrator, that seat may act on any ticket and grade.
+- Seats ask you questions with `board.py block <id> "<question>" --human`. Those tickets sit in the board's **Waiting on Sam** column.
+- Your comments reach seats as `[from sam] Sam commented on T12 ...`.
+- In an epic, a spec's questions for you go under any `## For ...` heading. The template writes `## For the user`; you may put your name there instead. `epic.py questions` gathers the open ones, and `epic.py` JSON lists them under `for_human`.
+
+Unset, the seat is `user` and the text says "the user". The board server and the seats read the variable when they start, so restart them after changing it.
+
+## Lineups and rosters
+
+Each setup reads a lineup, and the lineup names a roster:
+
+| Setup | Lineup | Roster |
+|---|---|---|
+| Mac | `lineups/mac.json` (or `$AGENT_TEAM_MAC_LINEUP`) | `lineups/mac-roster.json` |
+| Linux server | `lineups/server.json` (or `$AGENT_TEAM_SERVER_LINEUP`) | `lineups/server-roster.json` |
+| Issue lanes | `../issue-lanes/lineups/lanes.json` | `../issue-lanes/lineups/lanes-roster.json` |
+| Alert triage | `lineups/alert-triage.json` | none: it lists its own `agents` |
+
+A roster has an `orchestrator` and a list of `seats`. Each entry has `cli`, `model`, `reasoning`, `model_window` (a short name for tab labels) and `command`. Seats are named by position: `agent1`, `agent2`, ... (`lane1`, ... for the lanes). The shipped rosters put a Claude orchestrator over Claude, Codex, Antigravity (`agy`), Grok and DeepSeek-on-`pi` seats; `--dry-run` shows exactly what a launcher would start.
+
+### Change a model
+
+Edit the seat's `model` and `reasoning`. The `command` must start with the seat's `cli` and write them as `{model}` and `{reasoning}`, which the launcher fills in; a command that spells out a model or effort is refused. An `agy` seat has no effort flag, so its `{reasoning}` sits inside the model name (`gemini-4-neon-{reasoning}`).
+
+A running seat keeps the model it started with. Restart it to switch:
+
+| Setup | Restart one seat |
+|---|---|
+| Mac | close its tab, then run `launch/mac <repo>` |
+| Issue lanes, alert triage | `cmux local-tmux close <session>`, then run the launcher |
+| Linux server | `tmux -L default kill-session -t =<seat>`, then run `launch/server` |
+
+On a Mac, a launcher run over a changed seat stops with `agent4 runs 'gpt-6.2-sol (high)', the lineup asks for ...` so the board never records the wrong model.
+
+### Drop a CLI you don't have
+
+Add `without` to the lineup, naming seats by `model_window`:
+
+```json
+{"lineup": "mac", "roster": "mac-roster.json", "without": ["grok", "deepseek"], ...}
+```
+
+Or delete the seat from the roster. Either way the later seats move up a number, so do it before the first start, or restart the whole team afterwards.
+
+### Add a seat or a tab
+
+Add new seats at the **end** of `seats`, so no one is renumbered. An extra tab that reuses a roster seat's model goes in the lineup as `"extra": {"watch": "haiku"}`, as the lanes do. A lineup may skip the roster and list its own `"agents": {"<tab>": {...}}`, as alert triage does; a lineup with both is refused.
+
+Other lineup keys: `workspace` (the cmux title), `store` (a Postgres DSN; without one the record is files), `board_port`, `board_bind`, `templates` (a folder whose files replace the run templates, such as `brief.md`), `paths`, `sessions` (a session-name prefix for a second local-tmux team), and for the server `ssh_host`, `host_repo` and `host_lineup`.
+
+## The board and comments
+
+| Setup | Board | Who can read it | Comments |
+|---|---|---|---|
+| Mac | `http://127.0.0.1:8797/`, the `board` tab | this Mac only (unless `board_bind` changes it) | yes |
+| Linux server | `http://<server's tailnet name>:8797/` | devices on your tailnet | yes |
+| Issue lanes | `http://<Mac's tailnet name>:8799/board.html`, and `board.py show` in the `board` tab | devices on your tailnet; the whole run folder is served | no |
+| Alert triage | the same, on port 8798 | the same | no |
+
+The board shows tickets by state (Taken, Waiting on <your name>, Blocked, Ready to take, In review, Not ready yet, Done), each seat's ticket and how long it has been quiet, and report cards per seat and per model. It reloads every 10 seconds. In a terminal: `board.py --run <run folder> show` and `board.py --run <run folder> cards`.
+
+On a Postgres board, every ticket has a comment box. A comment (up to 2000 characters) is saved first, then sent as one line to the seat holding the ticket, the seat that put it in review, or else the orchestrator. If the seat cannot be messaged, the page says why and the comment stays saved. Seats see a ticket's last 10 comments when they take it.
+
+Who may post: a board bound to 127.0.0.1 takes comments from that machine only. A board on a tailnet address takes them only from devices signed in as the same tailnet user that runs the board, never from tagged devices. Every post must also come from the board's own page (its Host and Origin are the board's address or tailnet name), so another website open in your browser cannot post.
+
+The board follows the open tabs: a watcher (`board.py watch`, started by each launcher) rereads the tabs every 10 seconds, adds new ones, and marks a closed seat that still holds a ticket `SEAT GONE` so the orchestrator can reassign it.
+
+## Recovery and restarts
+
+| What happened | Mac | Issue lanes, alert triage | Linux server |
+|---|---|---|---|
+| A tab closed | that seat ends | the seat keeps running | the seat keeps running |
+| cmux, Ptyxis or ssh quit | every seat ends | seats keep running | seats keep running |
+| The machine rebooted | every seat ends | every seat ends | every seat ends |
+| The board, tickets and roster | kept | kept | kept |
+
+The fix is the same everywhere: run the launcher again with the same arguments. It finds the run, starts what is missing, and restarts the board server.
+
+- **Mac:** if cmux restored the tabs as plain shells, the launcher sees them as present. Press up-arrow and Enter in each to rerun its start line. If only messaging broke (cmux gave the tabs new ids), run `python3 scripts/orchestra.py roster --run <run folder>`.
+- **Issue lanes:** seats you restarted by hand get back into the roster with `launch/lanes --roster`.
+- **Linux server:** a seat whose CLI exits ends its session; the launcher restarts it into the same run.
+
+A restarted seat is a fresh CLI with an empty conversation. Tell the orchestrator `pick up where we left off`; it reads the board and reassigns. `board.py recover --repo <repo> --since <date>` lists worktrees a dead session left with unfinished work, so a seat can take one over. To resume a conversation instead, use the CLI's own picker (`claude --resume`, `codex resume`). Avoid `claude --continue`: every seat starts in the same directory, so the most recent conversation there is usually another seat's. The orchestrator's conversation is the one most worth resuming, since it holds the plan.
+
+To stop a team: close the `Mac Orchestra` workspace. For the lanes, closing a tab only hides a seat; end each with `cmux local-tmux close <session>` (`cmux local-tmux list` shows them), or use `launch/lanes --fresh` to end them all and start over in a new run folder. On the server, `tmux -L default kill-session -t =<seat>` per seat and `=board`. Ctrl-b then d detaches from a tmux seat without stopping it.
+
+## Files
+
+| Path | What it is |
+|---|---|
+| `launch/mac`, `launch/server`, `launch/server-from-mac`, `launch/lanes`, `launch/alert-triage` | the launchers; each takes `--dry-run` (server-from-mac takes `--check`) |
+| `lineups/` | the lineups and rosters above |
+| `scripts/orchestra.py` | starts a lineup as cmux tabs (`up`); rereads tab ids (`roster`) |
+| `scripts/board.py` | the board: add, take, note, put, block, done, grade, comment, show, cards, recover |
+| `scripts/team.py` | the seats: roster, status, send, clear, peek, inbox, log, ledger |
+| `scripts/epic.py` | an epic's specs: list, check, questions, status |
+| `scripts/board_server.py` | the live board and its comment box |
+| `scripts/store.py`, `scripts/pg.py`, `scripts/teamrun.py`, `scripts/importrun.py` | the record in files or Postgres, schema migrations, server runs, importing an old file run |
+| `scripts/human.py` | reads `AGENT_TEAM_HUMAN` |
+| `server/` | the Linux server's starter, views, Mac layout and `setup-db` |
+| `schema/` | the Postgres tables |
+| `templates/team-run/`, `templates/epic/`, `templates/alert-triage/` | what a new run, an epic and the Alert Triage run start from |
+| `commands/`, `skills/` | the slash commands and the skills the orchestrator loads |
+
+## Troubleshooting
+
+| What you see | Why | What to do |
+|---|---|---|
+| "Access denied - only processes started inside cmux can connect" | the team was started from an ssh shell | start it from a terminal inside that Mac's cmux app |
+| `not on PATH: grok` | the roster names a CLI this machine lacks | [drop it](#drop-a-cli-you-dont-have) |
+| `<seat> runs '<old>', the lineup asks for '<new>'` | the roster changed under a running seat | restart that seat ([above](#change-a-model)) |
+| `is Postgres set up? ...` | the database is down or missing | `launch/mac --setup-db` or `launch/server --setup-db` |
+| `port 8797 is taken by another program; set board_port in the lineup` | something else holds the port | change `board_port`, close the `board` tab, run the launcher |
+| `board: not served (tailscale ...)` on the server | Tailscale is down; the seats still start | bring Tailscale up, run the launcher again |
+| Two of every lane | sessions from an earlier lineup or prefix are still running | close them with `cmux local-tmux close`, then start |
+| "The server did not return an orchestrator tab first." | the server's clone is old or missing | pull the clone at `host_repo` on the server |
+| `No live tmux target for: <seats>` on the server | a seat's session has no live pane | run the launcher again; if it repeats, attach to that seat and look |
+| "The agent registry changed during refresh" | two starts ran at once | run it again |
+| A slash command acts like an older version | the installed plugin is older than your clone | update it from `/plugin` |
+
+## Tests
+
+```
+uv run --with pytest pytest -q tests
+```
+
+Run it in this folder (and in `../issue-lanes`). The tests put fake `tmux`, `cmux`, `scp` and `gh` first on `PATH`, so nothing reaches a real terminal or GitHub. The Postgres tests make a throwaway cluster and skip when no Postgres server is installed.

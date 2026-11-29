@@ -1,0 +1,30 @@
+# Team for run {{run}}. Seats are assigned by complexity. Tabs are the roster's tab_title
+# (`team.py roster`); the orchestrator fills them in at the start. `team.py init` warns about tab
+# names the roster lacks.
+
+merge_by = "orchestrator"  # "orchestrator": merge a PR once CI and its reviews are clean; "user": the user merges
+explore_per_round = 1      # each round, try this many seats on a step class they have no grade on
+
+[steps.mechanical]
+does = "renames, one-file fixes, boilerplate, babysitting CI and PR review threads, board and logbook upkeep"
+model = "haiku"
+tabs = []
+
+[steps.build]
+does = "build to a settled spec, fix review findings"
+model = "sonnet"
+tabs = []
+
+[steps.hard]
+does = "specs whose approach is still open, migrations, concurrency, anything a build seat bounced"
+model = "opus"
+tabs = []
+
+[steps.review]
+does = "independent review of a seat's diff before its PR"
+tabs = []
+rule = "never the builder's own seat; a different model family when the team has one"
+
+[steps.ruling]
+does = "specs, plan and diff approvals, rulings, merges"
+tabs = ["orchestrator"]

@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Start (or top up) the team on this Mac: one cmux tab per seat of lineups/mac.json.
+#   launch/mac [--dry-run] [repo dir] [more orchestra.py up options]
+#   launch/mac --setup-db   (once per Mac: the team's Postgres database, from the lineup's `store`)
+# Run it in a terminal inside this Mac's cmux. --dry-run prints the tabs and starts nothing.
+set -euo pipefail
+
+plugin=$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/.." && pwd -P)
+lineup=${AGENT_TEAM_MAC_LINEUP:-$plugin/lineups/mac.json}
+if [[ "${1-}" == --setup-db ]]; then
+    exec python3 "$plugin/scripts/pg.py" setup --lineup "$lineup"
+fi
+flags=()
+if [[ "${1-}" == --dry-run ]]; then
+    flags=(--dry-run)
+    shift
+fi
+dir=$PWD
+if [[ -n "${1-}" && "$1" != -* ]]; then
+    dir=$1
+    shift
+fi
+dir=$(cd -- "$dir" && pwd -P)
+
+runs=${TEAM_RUNS_ROOT:-$HOME/.local/state/agent-team/mac/runs}
+exec python3 "$plugin/scripts/orchestra.py" up --lineup "$lineup" \
+    --runs-root "$runs" --dir "$dir" ${flags[@]+"${flags[@]}"} "$@"

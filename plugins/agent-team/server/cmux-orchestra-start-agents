@@ -1,0 +1,265 @@
+#!/usr/bin/python3
+"""Start the Linux server's team: one tmux session per seat of ../lineups/server.json (or
+$AGENT_TEAM_SERVER_LINEUP), which takes its models from its roster (../lineups/server-roster.json). tmux-orchestra, cmux-orchestra and cmux-orchestra-mac-layout call this.
+
+  cmux-orchestra-start-agents [--missing-only] [--refresh-routing] [--dry-run] [directory]
+  cmux-orchestra-start-agents --names
+  cmux-orchestra-start-agents --board-url
+
+A seat whose session is missing is started in `directory` (default ~) with the roster's command.
+Without --missing-only, a seat that is running but has no window in `directory` gets a new window
+there. --refresh-routing writes each seat's model, command and live tmux pane into the registry the
+orchestrator messages from, ~/.local/state/agent-team/server/agents.json. --dry-run
+prints what would start and changes nothing. --names prints the seat names, one per line.
+
+When the lineup names a `store` (a Postgres DSN), the team keeps its record there:
+- No seat session is live: a new run (scripts/teamrun.py) and every seat starts in it.
+- Some are live: their run (each session's @team-run) is reconnected; only missing seats start,
+  into that same run. A live seat with no @team-run was started outside the plugin: it is
+  reported and left alone, never adopted.
+Each seat starts with TEAM_SEAT and TEAM_RUN set. --refresh-routing also writes the run's seats
+to the store, and the tmux session `board` serves the live board on the tailnet (board_port).
+--board-url prints that URL, or exits 1 saying why there is none.
+"""
+import argparse
+import fcntl
+import json
+import os
+import shlex
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+plugin = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(plugin / "scripts"))
+import orchestra
+import store
+import teamrun
+
+home = Path.home()
+parser = argparse.ArgumentParser()
+parser.add_argument("--missing-only", action="store_true")
+parser.add_argument("--refresh-routing", action="store_true")
+parser.add_argument("--dry-run", action="store_true")
+parser.add_argument("--names", action="store_true")
+parser.add_argument("--board-url", action="store_true")
+parser.add_argument(
+    "--lineup",
+    type=Path,
+    default=Path(
+        os.path.expanduser(os.environ.get("AGENT_TEAM_SERVER_LINEUP", ""))
+        or plugin / "lineups/server.json"
+    ),
+)
+parser.add_argument("directory", nargs="?", type=Path, default=home)
+options = parser.parse_args()
+
+try:
+    seats = orchestra.load_lineup(options.lineup.resolve())[1]
+except orchestra.OrchestraError as error:
+    sys.exit(f"cmux-orchestra-start-agents: {error}")
+agents = {seat["tab"]: seat for seat in seats}
+names = list(agents)
+if options.names:
+    print("\n".join(names))
+    sys.exit(0)
+lineup = json.loads(options.lineup.read_text())
+dsn = lineup.get("store") if isinstance(lineup, dict) else None
+if options.board_url:
+    url = teamrun.board_url(lineup) if dsn else "this lineup has no store, so no board server"
+    if not url.startswith("http"):
+        sys.exit(url)
+    print(url)
+    sys.exit(0)
+
+directory = options.directory.resolve(strict=True)
+if not directory.is_dir():
+    sys.exit(f"Not a directory: {directory}")
+
+registry_path = Path(
+    os.environ.get("ORCHESTRA_REGISTRY")
+    or home / ".local/state/agent-team/server/agents.json"
+)
+env = os.environ.copy()
+env.pop("TMUX", None)
+env.pop("TMUX_PANE", None)
+env["PATH"] = f"{home / '.local/bin'}:{env.get('PATH', '')}"
+tmux = shlex.split(os.environ.get("ORCHESTRA_TMUX") or "/usr/bin/tmux -L default")
+
+
+def run(*args):
+    return subprocess.check_output([*tmux, *args], env=env, text=True).rstrip("\n")
+
+
+def launch_of(seat):
+    return {key: seat[key] for key in ("cli", "model", "reasoning", "model_window", "command")}
+
+
+def has_session(name):
+    return subprocess.run([*tmux, "has-session", "-t", f"={name}"], env=env,
+                          stderr=subprocess.DEVNULL).returncode == 0
+
+
+def session_run(name):
+    """The run a session was started in (its @team-run option), or ""."""
+    r = subprocess.run([*tmux, "show-options", "-t", f"={name}:", "-qv", "@team-run"], env=env,
+                       capture_output=True, text=True)
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def ensure_board(run_dir):
+    """The tmux session `board` serving this run's board on the tailnet; restarted for a new run."""
+    tn = teamrun.tailnet()
+    if isinstance(tn, str):
+        print(f"board: not served ({tn})", file=sys.stderr)
+        return
+    ip, host = tn
+    port = int(lineup.get("board_port") or 8797)
+    if has_session("board") and session_run("board") == str(run_dir):
+        print(f"board: http://{host}:{port}/", file=sys.stderr)
+        return
+    if has_session("board"):
+        run("kill-session", "-t", "=board")
+    server = plugin / "scripts/board_server.py"
+    line = (f"exec /usr/bin/python3 {shlex.quote(str(server))} --run {shlex.quote(str(run_dir))}"
+            f" --bind {ip} --port {port}")
+    run("new-session", "-d", "-s", "board", "-n", "board", "/usr/bin/zsh", "-lc", line)
+    run("set-option", "-t", "=board:", "@team-run", str(run_dir))
+    print(f"board: http://{host}:{port}/", file=sys.stderr)
+
+
+runtime = Path(env.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
+with (runtime / "cmux-orchestra-agents.lock").open("w") as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    team_run, outside, ours = None, set(), list(names)
+    if dsn:
+        live = {name: session_run(name) for name in names if has_session(name)}
+        for name, rd in live.items():
+            if not rd or not Path(rd, store.STORE_FILE).is_file():
+                outside.add(name)
+                why = "started outside the plugin" if not rd else f"its run {rd} is gone"
+                print(f"{name}: {why}; left alone, not part of this run", file=sys.stderr)
+        known = [rd for name, rd in live.items() if name not in outside]
+        if known:
+            team_run = Path(live.get("orchestrator") if "orchestrator" in live and
+                            "orchestrator" not in outside else max(set(known), key=known.count))
+            print(f"reconnecting to run {team_run.name}", file=sys.stderr)
+        elif options.dry_run:
+            print(f"would start a new run in {teamrun.STATE / lineup['lineup'] / 'runs'}")
+        elif len(outside) < len(names):
+            team_run = teamrun.start(options.lineup.resolve(), lineup,
+                                     orchestra.load_lineup(options.lineup.resolve())[0]).run
+            print(f"new run {team_run.name}: {team_run}", file=sys.stderr)
+        ours = [name for name in names if name not in outside]
+        if options.dry_run:
+            print(f"board: {teamrun.board_url(lineup)}")
+    for name in ours:
+        exists = has_session(name)
+        if exists and options.missing_only:
+            if options.dry_run:
+                print(f"{name}: running, left alone")
+            continue
+        agent = agents[name]
+        window_id = ""
+        if exists:
+            windows = run(
+                "list-windows", "-t", f"={name}:", "-F",
+                "#{window_id}\t#{@orchestra-start-directory}\t#{pane_dead}\t"
+                "#{window_active}\t#{pane_current_command}\t#{pane_current_path}",
+            )
+            for row in windows.splitlines():
+                window, start_directory, dead, active, command, cwd = row.split("\t")
+                if dead != "0":
+                    continue
+                if active == "1" and command == agent["cli"] and cwd == str(directory):
+                    window_id = window
+                    break
+                if not window_id and start_directory == str(directory):
+                    window_id = window
+        model = agent["model"] or agent["cli"]
+        if options.dry_run:
+            if window_id:
+                print(f"{name}: running in {directory}, would select window {window_id}")
+            else:
+                where = "new window in its session" if exists else "new session"
+                print(f"{name}: would start ({where}) in {directory}: {agent['command']}")
+            continue
+        if not window_id:
+            label = f"{agent['model_window']} · {directory.name if directory != home else '~'}"
+            # the command as the lineup writes it, so ~ and $VAR expand as they do on the Macs
+            start = f"exec {agent['command']}"
+            if team_run:  # board.py and team.py read the seat and the run from these
+                start = (f"export TEAM_SEAT={shlex.quote(name)} "
+                         f"TEAM_RUN={shlex.quote(str(team_run))}; {start}")
+            shell = ["/usr/bin/zsh", "-lic", start]
+            if exists:
+                entry = ["new-window", "-t", f"={name}:", "-n", label]
+            else:
+                entry = ["new-session", "-s", name, "-n", label]
+            window_id = run(*entry, "-d", "-P", "-F", "#{window_id}", "-c", str(directory), *shell)
+            if team_run:
+                run("set-option", "-t", f"={name}:", "@team-run", str(team_run))
+            run("set-option", "-w", "-t", window_id, "@orchestra-start-directory", str(directory))
+            # what this window was launched with: a seat can have a window per directory, each
+            # started from a different roster, and the registry must name the one that is selected
+            run("set-option", "-w", "-t", window_id, "@orchestra-launch", json.dumps(launch_of(agent)))
+        run("select-window", "-t", f"={name}:{window_id}")
+        print(f"{name}: {model} in {directory}", file=sys.stderr, flush=True)
+
+    if options.refresh_routing and not options.dry_run:
+        original = registry_path.read_text() if registry_path.exists() else ""
+        registry = json.loads(original) if original else {}
+        panes = run(
+            "list-panes", "-a", "-F",
+            "#{session_name}\t#{window_active}\t#{pane_active}\t#{pane_dead}\t"
+            "#{pane_id}\t#{window_id}\t#{session_id}\t#{@orchestra-launch}",
+        )
+        targets, launches = {}, {}
+        for row in panes.splitlines():
+            name, window_active, pane_active, dead, pane, window, session, launch = row.split("\t", 7)
+            if name in names and (window_active, pane_active, dead) == ("1", "1", "0"):
+                targets[name] = {"tmux_target": pane, "tmux_window_id": window, "tmux_session_id": session}
+                try:
+                    launches[name] = json.loads(launch) if launch else None
+                except ValueError:
+                    launches[name] = None
+        if set(targets) != set(names):
+            lost = ", ".join(name for name in names if name not in targets)
+            sys.exit(f"No live tmux target for: {lost}")
+        entries = registry.setdefault("agents", {})
+        for name in [name for name in entries if name not in agents]:
+            del entries[name]  # a seat the lineup no longer has
+        for name, target in targets.items():
+            seat = agents[name]
+            entry = entries.setdefault(name, {})
+            # The selected window says what it was launched with. A window from before that was
+            # recorded keeps the seat's record as it is, and with no record takes the lineup's.
+            if isinstance(launches.get(name), dict):
+                entry.update(launches[name])
+            elif "model" not in entry:
+                entry.update(launch_of(seat))
+            entry.update(tab_title=name, role=seat["role"], **target)
+        registry.setdefault("messaging", {})["usage"] = "Use the recipient's tmux_target at an empty model prompt."
+        if team_run:
+            registry.update(run=team_run.name, scratch=str(team_run), transport="tmux",
+                            tmux_socket="default")
+            store.store_for(team_run).write_roster({
+                "transport": "tmux", "tmux_socket": "default", "run": team_run.name,
+                "agents": {name: entries[name] for name in ours},
+            })
+        updated = json.dumps(registry, indent=2) + "\n"
+        if updated != original:
+            registry_path.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(mode="w", dir=registry_path.parent, delete=False) as output:
+                output.write(updated)
+            temporary = Path(output.name)
+            try:
+                if (registry_path.read_text() if registry_path.exists() else "") != original:
+                    sys.exit("The agent registry changed during refresh. Run tmux-orchestra again.")
+                temporary.replace(registry_path)
+            finally:
+                temporary.unlink(missing_ok=True)
+
+    if team_run and not options.dry_run:
+        ensure_board(team_run)

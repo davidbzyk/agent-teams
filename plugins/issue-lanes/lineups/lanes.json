@@ -1,0 +1,14 @@
+{
+  "lineup": "lanes",
+  "host": "this Mac (built on a 16 GB one): one cmux local-tmux session per seat (agent-team's launch/lanes, lanes_up.py), with no Grok seat and a watch seat for the PR watcher.",
+  "roster": "lanes-roster.json",
+  "seat": "lane",
+  "extra": {
+    "watch": "haiku"
+  },
+  "workspace": "Issue Lanes",
+  "templates": "../templates/lanes",
+  "paths": {
+    "pr_round": "../scripts/pr_round.py"
+  }
+}

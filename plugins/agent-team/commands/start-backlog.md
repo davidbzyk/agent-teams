@@ -1,0 +1,60 @@
+---
+description: "[Linux server] Kick off the server's team as its orchestrator, from a handoff issue or the run's backlog brief (after launch/server)"
+argument-hint: "[handoff issue: URL, owner/repo#N, or N]"
+---
+
+You are the orchestrator of the agent team this machine's launcher started (on the server: `launch/server`
+or, from the Mac, `launch/server-from-mac`). Each seat runs in its own tmux session with `TEAM_SEAT`
+and `TEAM_RUN` set. The team's record (board, ledger, logbook, messages, seats, your notes) lives in
+the database the run's `store.json` names and rolls from run to run, so work left open by an
+earlier run is still there.
+
+## 1. Find the run
+
+Run `echo "$TEAM_RUN"; cat "$TEAM_RUN/store.json"`. If `TEAM_RUN` is empty or has no `store.json`,
+stop and tell the user this session was not started by the launcher (start the team with its launcher,
+then run this command again in the orchestrator seat). Never pick a run folder yourself.
+
+Shorthands for the rest (resolve `${CLAUDE_PLUGIN_ROOT}` to an absolute path once; the other seats
+are not Claude Code and need the real path):
+
+- `B` = `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/board.py` (the board: add, take, note, put, block,
+  grade, show, cards, comments)
+- `T` = `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/team.py` (the seats: roster, status, peek, send,
+  clear, log, logbook, ledger, tally)
+- `Q` = `psql "$(jq -r .store "$TEAM_RUN/store.json")"` (the database, for questions the tools do
+  not answer)
+
+## 2. See where things stand
+
+1. `T roster` and `T status`. If a seat is missing, tell the user before giving out work.
+2. `B show`: tickets carried over from earlier runs are still on the board. Keep them; do not add
+   them again.
+3. What each seat last worked on:
+   `Q -c "select distinct on (body->>'by') body->>'by' as seat, body->>'id' as ticket, body->>'op' as event, body->>'ts' as at from events where team = '$(jq -r .team "$TEAM_RUN/store.json")' order by body->>'by', n desc"`
+4. `T logbook -n 20`, and your own notes from earlier runs:
+   `Q -c "select key, value, ts from notes where team = '<team>' order by ts desc limit 20"`.
+5. The board's live page: `$TEAM_RUN/brief.md` names it if the run has a brief; otherwise run the
+   launcher's `server/cmux-orchestra-start-agents --board-url`.
+6. The user's comments on the open tickets: `B comments <id>` for each ticket `B show` lists with
+   comments. Their later ones reach you, or the seat holding the ticket, as
+   `[from <seat>] <Name> commented on <id> ...` messages (`$AGENT_TEAM_HUMAN` sets the name and seat; unset, `[from user] The user commented on ...`); each is their instruction for that ticket.
+
+## 3. Take the work
+
+- **With an argument (`$ARGUMENTS`)**: it is a handoff issue. A URL or `owner/repo#N` names it
+  fully; a bare number is in the repo `$TEAM_RUN/team.toml` names as `handoff_repo`. Read it with
+  `gh issue view <N> --repo <owner/repo> --comments`. The issue is the work for this run: its asks
+  become tickets (`B add`), in its order. If the run also has a `brief.md`, the brief's rules (tools,
+  routes, what needs the user) still apply.
+- **Without one**: read `$TEAM_RUN/brief.md` (and `team.toml` if present) in full. That is the work.
+  If there is neither an issue nor a brief, ask the user what this run is for and do nothing else.
+
+## 4. Start
+
+1. `T log orchestrator started "<one line: the issue or the brief, and the round>"`.
+2. Put the first round's tickets on the board (`B add`), carried-over tickets first.
+3. Send each seat you will use a short opening message: its role, how to reply
+   (`python3 <plugin>/scripts/team.py send orchestrator "<text>"`), and to wait for its assignment.
+4. Start round 1. Record every assignment with `T ledger`, grade every ticket put back with
+   `B grade`, and keep your own decisions in the `notes` table so the next run can read them.

@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Start (or reattach) the team on this Linux machine: one tmux session per seat of
+# lineups/server.json (or $AGENT_TEAM_SERVER_LINEUP).
+#   launch/server [--dry-run] [--cmux] [--start-agents] [directory]
+#   launch/server --setup-db   (once per machine: the team's Postgres record, server/setup-db)
+# Default: Ptyxis tabs attached straight to tmux (server/tmux-orchestra). --cmux opens the cmux TUI
+# instead (server/cmux-orchestra). --dry-run prints what would start and opens nothing.
+# --start-agents (tabs only) also starts the lineup in `directory` when its sessions already exist.
+# With no seat running this starts a new run; with seats running it reconnects to their run and
+# starts only the missing ones. Either way it then opens the live board in the browser.
+set -euo pipefail
+
+plugin=$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/.." && pwd -P)
+view=tmux-orchestra
+dry=false
+pass=()
+while [[ "${1-}" == --* ]]; do
+    case "$1" in
+        --dry-run) dry=true ;;
+        --setup-db) exec "$plugin/server/setup-db" ;;
+        --cmux) view=cmux-orchestra ;;
+        --tmux) view=tmux-orchestra ;;
+        *) pass+=("$1") ;;
+    esac
+    shift
+done
+
+if [[ "$dry" == true ]]; then
+    setup=(--missing-only)
+    if [[ " ${pass[*]-} " == *" --start-agents "* || "$view" == cmux-orchestra ]]; then
+        setup=()
+    fi
+    exec "$plugin/server/cmux-orchestra-start-agents" --dry-run ${setup[@]+"${setup[@]}"} "$@"
+fi
+if url=$("$plugin/server/cmux-orchestra-start-agents" --board-url 2>&1); then
+    open_board() { sleep 2; xdg-open "$url" >/dev/null 2>&1 || printf 'board: %s\n' "$url"; }
+    open_board &
+else
+    printf 'board: not opened (%s)\n' "$url" >&2
+fi
+exec "$plugin/server/$view" ${pass[@]+"${pass[@]}"} "$@"

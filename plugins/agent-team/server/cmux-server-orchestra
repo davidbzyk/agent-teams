@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+"""Open native Mac tabs for the Orchestra sessions on the Linux server, plus the live board beside
+them.
+
+Run on the Mac, inside the cmux app (launch/server-from-mac). It reads ssh_host and host_repo from
+the server lineup (lineups/server.json, or $AGENT_TEAM_SERVER_LINEUP) and runs the plugin's own
+scripts from that checkout on the server, so nothing is installed in ~/.local/bin on either
+machine. The server decides start or reconnect; the Mac keeps no run folder (the record is the
+server's Postgres database).
+"""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import shlex
+import subprocess
+import sys
+import time
+
+CMUX = "/Applications/cmux.app/Contents/Resources/bin/cmux"
+LINEUP_FILE = os.path.expanduser(os.environ.get("AGENT_TEAM_SERVER_LINEUP", "")) or (
+    Path(__file__).resolve().parents[1] / "lineups/server.json"
+)
+LINEUP = json.loads(Path(LINEUP_FILE).read_text())
+# host_lineup: the lineup file on the server, when it is not the plugin's own (~ expands there)
+HOST_LINEUP = LINEUP.get("host_lineup")
+HOST = LINEUP.get("ssh_host") or "server"
+SERVER_DIR = f"{LINEUP.get('host_repo') or '~/Projects/agent-teams'}/plugins/agent-team/server"
+SERVER_ROSTER = ".local/state/agent-team/server/agents.json"
+
+UPDATE_ROSTER = """
+import fcntl, json, os, sys, tempfile
+from pathlib import Path
+
+path = Path.home() / sys.argv[1]
+changes = json.load(sys.stdin)
+# the lock cmux-orchestra-start-agents holds while it rewrites this file, kept until exit
+runtime = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
+lock = (runtime / "cmux-orchestra-agents.lock").open("w")
+fcntl.flock(lock, fcntl.LOCK_EX)
+original = path.read_text()
+roster = json.loads(original)
+roster.update(workspace=changes["workspace"], ssh_host=changes["ssh_host"])
+for name, surface in changes["surfaces"].items():
+    roster["agents"][name].update(surface)
+roster["messaging"]["usage"] = "Use the recipient's tmux_target at an empty model prompt."
+content = json.dumps(roster, indent=2, ensure_ascii=False) + "\\n"
+with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as output:
+    output.write(content)
+temporary = Path(output.name)
+try:
+    if path.read_text() != original:
+        raise RuntimeError("the server's roster changed during the update")
+    temporary.replace(path)
+finally:
+    temporary.unlink(missing_ok=True)
+print(content, end="")
+"""
+
+
+def run(argv, input_text=None):
+    result = subprocess.run(argv, text=True, input=input_text, capture_output=True, timeout=40,
+                            stdin=subprocess.DEVNULL if input_text is None else None)
+    if result.returncode:
+        raise RuntimeError(result.stderr.strip() or result.stdout.strip() or f"{argv[0]} failed")
+    return result.stdout.strip()
+
+
+def server_ssh(*args, input_text=None):
+    return run(["/usr/bin/ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8",
+                HOST, shlex.join(args)], input_text)
+
+
+def server_script(name, *args):
+    """One of the plugin's server/ scripts, run from the repo checkout on the server (~ expands
+    there)."""
+    command = f"{SERVER_DIR}/{name}" + "".join(" " + shlex.quote(a) for a in args)
+    if HOST_LINEUP:
+        command = f"AGENT_TEAM_SERVER_LINEUP={shlex.quote(HOST_LINEUP)} {command}"
+    return run(["/usr/bin/ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", HOST, command])
+
+
+def board_url():
+    """The server board's URL, or "" (saying why on stderr) when it is not served."""
+    try:
+        return server_script("cmux-orchestra-start-agents", "--board-url")
+    except RuntimeError as error:
+        print(f"board: not served ({error})", file=sys.stderr)
+        return ""
+
+
+def cmux_json(*args):
+    return json.loads(run([CMUX, "--json", "--id-format", "both", *args]))
+
+
+def open_orchestra(layout, NAMES):
+    created = cmux_json("workspace", "create", "--name", "Orchestra", "--focus", "true", "--layout", layout)
+    workspace = {"title": "Orchestra", "ref": created["workspace_ref"], "id": created["workspace_id"]}
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        panels = cmux_json("list-panels", "--workspace", workspace["id"])["surfaces"]
+        named = {panel["title"]: panel for panel in panels
+                 if panel.get("type") == "terminal" and panel.get("title") in NAMES}
+        if set(named) == set(NAMES):
+            surfaces = {name: {"surface_ref": named[name]["ref"], "surface_id": named[name]["id"]}
+                        for name in NAMES}
+            workspace.update(surfaces["orchestrator"])
+            return workspace, surfaces
+        time.sleep(0.3)
+    raise RuntimeError(f"Workspace {workspace['ref']} opened, but its {len(NAMES)} terminal tabs could not be verified.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Open the server's agent tabs. Run inside the Mac cmux app.")
+    parser.add_argument("--directory", help="Start or select agents in this Linux directory.")
+    parser.add_argument("--check", action="store_true",
+                        help="Check the SSH route and the server's lineup; start and open nothing.")
+    args = parser.parse_args()
+
+    if args.check:
+        # read-only on the server: the layout script would start missing seats (and a run)
+        names = server_script("cmux-orchestra-start-agents", "--names").split()
+        if not names or names[0] != "orchestrator":
+            raise RuntimeError("The server's lineup does not name an orchestrator seat first.")
+        url = board_url()
+        print(f"SSH to {HOST} works. The server's lineup has {len(names)} seats; nothing was started.")
+        print(f"board: {url or 'none'}")
+        return
+
+    try:
+        run([CMUX, "ping"])
+    except RuntimeError as error:
+        raise RuntimeError(f"Run this command inside a local terminal in the Mac cmux app. {error}") from error
+
+    layout_args = ["--directory", args.directory] if args.directory else []
+    layout = server_script("cmux-orchestra-mac-layout", *layout_args, HOST)
+    tabs = json.loads(layout)["pane"]["surfaces"]
+    names = [tab["name"] for tab in tabs]  # the seats of the plugin's lineup on the server
+    if not names or names[0] != "orchestrator":
+        raise RuntimeError("The server did not return an orchestrator tab first.")
+    url = board_url()
+
+    workspace, surfaces = open_orchestra(layout, names)
+    changes = {"ssh_host": HOST, "workspace": workspace, "surfaces": surfaces}
+    server_ssh("/usr/bin/python3", "-c", UPDATE_ROSTER, SERVER_ROSTER, input_text=json.dumps(changes))
+    if url:
+        try:
+            run([CMUX, "new-pane", "--type", "browser", "--direction", "right",
+                 "--workspace", workspace["ref"], "--url", url])
+        except RuntimeError as error:
+            print(f"board: open {url} yourself ({error})", file=sys.stderr)
+        print(f"board: {url}")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (KeyError, OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as error:
+        sys.exit(f"cmux-server-orchestra: {error}")

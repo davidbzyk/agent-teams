@@ -1,0 +1,108 @@
+---
+name: run-team
+description: "[Mac] Use when orchestrating a team of coding agents in cmux surfaces on one Mac (or tmux panes) that builds an epic's specs into merged PRs, one seat per spec — seats by complexity, the two-stop lane protocol, cmux agent messages, the board and logbook, merges behind CI, and the mistakes that cost the last run."
+---
+
+# Run a team from specs to merged PRs
+
+You are the orchestrator. Seats are other agent sessions in cmux surfaces of one workspace on this Mac, each titled by its seat (`agent1` to `agent12` when `orchestra.py` started them, or `opus1`, `sonnet2`, `codex1` in a workspace made by hand). You hand one spec to one seat, approve its plan and its diff at two stops, and let CI and the review bots decide each PR. The user watches every seat and the files in the run folder. This is the second half of a team run; the first half is the `plan-epic` skill.
+
+`T` is `python3 <plugin>/scripts/team.py --run RUN_DIR` and `E` is `python3 <plugin>/scripts/epic.py`, with `<plugin>` resolved to an absolute path once.
+
+## The run folder
+
+`orchestra.py up` (the `orchestra` skill) or `team.py team` creates it from `templates/team-run/`:
+
+- The record is the run's store, reached only through `board.py` and `T`. With a `store.json` in the folder (the Mac's and the server's runs) it is the team's Postgres database, shared by its runs: the roster, board, comments, logbook, ledger and messages are rows, and the folder holds only the files below. Without one it is the folder's own `agents.json`, `tickets.jsonl` (with the views `board.md` and `board.html`), `logbook.md`, `ledger.jsonl` and `messages.jsonl`.
+- The roster (`T roster`): `orchestra.py up` writes it when it starts the tabs; `discover` writes it from a workspace you started by hand.
+- `brief.md`: the lane rules every seat reads before every task, with the real paths filled in.
+- The board: seats take and put tickets with `board.py`, and nobody edits the record or its views. The `orchestra` skill has the commands, and how the user's comments reach you.
+- The logbook: one row per step, appended by every seat with `T log` and read with `T logbook`.
+- `plans/`: each seat's plan (`<seat>-<spec>.md`) and diff summary (`<seat>-<spec>-diff.md`). Your ruling goes as the last line of the file.
+- `team.toml`: step classes and who fills them, and `merge_by`.
+- Report cards: `board.py grade` on every ticket put back, and `board.py cards` (also on the board). The ledger (`T ledger`, `T tally`) stays for pipeline rounds that are not tickets.
+
+## Messaging over cmux
+
+cmux's rule is: to reach another agent, use `cmux agent message`; never type into its terminal (docs: github.com/manaflow-ai/cmux/blob/main/docs/agent-messages.md). The receiving agent's own hooks deliver the message, so it can't land in a half-typed prompt.
+
+**How a message arrives.**
+
+| Seat | When it sees a message |
+|---|---|
+| Claude, idle | It wakes up; its hook checks about every 2 s. |
+| Claude, busy | At its next step. |
+| Claude, waiting on a permission, question or plan prompt | Only after that prompt is answered. |
+| Codex, busy | When its turn is about to stop: the turn continues with the message. |
+| Codex, idle | Only at its next prompt, because Codex hooks can't wake it. |
+| Antigravity (agy), Grok | Not in cmux's doc: `T send` types the line, and only when the seat is idle. |
+
+Headless `claude -p` and `codex exec` never receive messages.
+
+Seats must run Claude through cmux's wrapper: type `claude` in a cmux terminal. A session started some other way gets no hooks and never receives anything.
+
+**Sending.** `T send <seat> "<line>"` does the right thing per seat and says what happened:
+
+- A Claude seat, or a busy Codex seat, gets `cmux agent message <surface> --from orchestrator --json -- "<line>"`. After a few seconds `T send` reads the message's state:
+  - `delivered` or `read`: fine.
+  - `queued` at an idle seat: exits 1. Its Claude isn't running through the wrapper, or a prompt is waiting on a human. `T peek` it.
+  - `failed`: exits 1 with the reason, for example messages turned off for that seat.
+- An idle Codex seat, or another harness, gets the line typed: pasted, then Enter as its own call, then its screen read again. `(typed, but it still looks idle)` means `T peek` it; in the Mac run two typed tasks sat unsent for two hours.
+- `T clear <seat>` types `/clear` (`/new` for Codex), because a slash command can't travel as a message. It refuses a busy seat and your own surface; the Mac run typed `/clear` into the orchestrator's own prompt three times.
+
+**Without `T`.** The raw commands:
+
+- `cmux agent message <surface|workspace> --from <name> -- "<text>"`: the text goes as a plain argument after `--`. Never use the stdin `-` form, which delivered empty messages in the Mac run.
+- `cmux agent message --reply-to <id> -- "<text>"` takes no target. It fails once the sender's surface has closed, so address a surface instead.
+- `cmux agent inbox --surface <ref> [--state queued|delivered|read|failed]` shows messages and their state; `T inbox [seat]` prints counts per seat, or one seat's latest messages.
+- `cmux agent messages status <ref>` shows whether a seat receives messages.
+
+**Your replies arrive the same way.** A seat's message wakes you, so never poll and never sleep-wait. Send the work, end your turn, and read replies as they come. Use `T status`, `T inbox` or `T peek` only when a seat has been silent for a long time.
+
+**Before the first task,** `T send <seat> "ping: reply pong"` to every seat. Each send must say `delivered`, and each seat must answer. A seat that doesn't is fixed before it gets work.
+
+Anything longer than a line goes in a file under `plans/`, and the line names it. `T send` does this itself for text with a newline or over 600 characters.
+
+## Seats by complexity
+
+- **mechanical** (Haiku): renames, one-file fixes, boilerplate, watching a PR's CI and review threads (`gh pr checks`, `gh pr view`, or issue-lanes' `pr_round.py status|threads` when installed), board and logbook upkeep.
+- **build** (Sonnet, or a Codex seat): build to a settled spec, fix review findings.
+- **hard** (Opus): specs whose approach is still open, migrations, concurrency, anything a build seat bounced.
+- **ruling** (you): approvals, rulings, merges.
+
+Keep as many seats busy as the machine allows. Measure cores, load and memory at the start and before adding seats, and log the numbers.
+
+## One task, start to finish
+
+1. The board holds the work: `board.py import-epic <epic>` once (one ticket per spec), and `E status <epic> --repo <owner/repo>` to check GitHub agrees. A ticket is ready when every `needs` is done.
+2. `T clear <seat>`, then `T send <seat> "<seat>: read <RUN_DIR>/brief.md, then board.py take. Stop 1 first."` The seat takes the next ready ticket itself, or the one you name (`board.py take <id>`).
+3. **Stop 1, the plan.** The seat writes `plans/<seat>-<spec>.md` (at most 12 lines: model, files, first failing test, where the spec disagrees with the code, what it needs) and sends one line. Glance at it and reply `approved` or with the one correction. The point is catching a seat going off track, not redoing its work.
+4. The seat builds in the worktree and branch its spec's frontmatter names, runs only the tests for the files it changed, and pushes in the background.
+5. **Stop 2, the diff.** It writes `plans/<seat>-<spec>-diff.md` (`git diff --stat origin/main` and three lines). Approve, and it opens the PR.
+6. CI and the review bots decide. A mechanical seat watches the PR and reports when it is clean or a thread needs a fix; the builder applies fixes in one pass. You don't watch CI or read threads yourself.
+7. **Merge** (when `merge_by = "orchestrator"`): one PR at a time, only when GitHub reports it clean at the head that was reviewed, and only after the release before it succeeded. A failed release stops the line. A PR pushed with `--no-verify` is tested at its head before it merges.
+8. The seat has already put the ticket back (`board.py put <id> --pr N`) and taken the next one. You `T log` the merge, `board.py done <id>` (its dependents become ready), `board.py grade <id> <A-F> "<why>"`, and update the epic README's lane-order row.
+
+When the code disagrees with a spec, the seat stops and reports. You correct the spec file; the seat never designs around it. Seats measure before they build on a spec's claim; three specs were wrong in a way that mattered in the Mac run.
+
+## Keeping the user oriented
+
+- Start every status reply with the board's address (the live board's URL, `http://127.0.0.1:8797/` on the Mac, or `board.html` in a run on files; also the `board` tab), then what changed. In the Mac run the user asked "where is the current board?" and "is anyone doing anything?".
+- The board shows each seat's ticket, its last note and its age, and flags a quiet seat. Free seats show as free, so an idle team is visible. Read it instead of asking seats for status.
+- Questions for the user are tickets put to waiting (`board.py block <id> "<question; options; my recommendation>" --human`).
+- The user's comments on tickets arrive as `[from <seat>] <Name> commented on <id> ...` messages (`$AGENT_TEAM_HUMAN` sets the name and seat; unset, `[from user] The user commented on ...`), to you or to the seat holding the ticket. A comment is their instruction for that ticket; act on the ones sent to you, and read `board.py comments <id>` for the whole text.
+- Keep the remaining work in one GitHub issue as well, so nothing is lost if the session is cut off.
+
+## Spend
+
+You are the most expensive seat. In the Mac run the orchestrator was 89% of the spend, at about 335K context per call. Much of that went on watching CI (56 waits) and reading PR threads (65 reads) itself. Hand those to a mechanical seat. Read plan and diff files with `head`, not whole. Keep reports to the user short.
+
+## Cleanup
+
+A seat that finishes stops its servers, and nothing it started keeps running; leftover worktree processes ate memory and CPU in the Mac run. A seat removes its own worktree only after its PR merges.
+
+## Never
+
+- Merge `main` into a branch: rebase onto `origin/main`.
+- Deploy beyond what merging to `main` already does, delete what a seat did not create, or read `.env`.
+- Replace a seat on your own: grades and replacements are proposals to the user.

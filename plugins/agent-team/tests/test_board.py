@@ -1,0 +1,1119 @@
+"""board.py: take one, put one; holders; needs; drops keep the place; grades and report cards; the
+lock under concurrent takes; a view that fails writes nothing; epic import; worktree recovery."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import sys
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
+
+import pytest
+
+SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+import board
+
+ROSTER = {
+    "run": "t",
+    "transport": "cmux",
+    "agents": {
+        "orchestrator": {"tab_title": "orchestrator", "role": "orchestrator", "surface": "surface:1", "model": "fable", "command": "claude"},
+        "agent1": {"tab_title": "agent1", "surface": "surface:2", "model": "opus", "command": "claude"},
+        "agent4": {"tab_title": "agent4", "surface": "surface:3", "model": "sol", "command": "codex"},
+    },
+}  # fmt: skip
+
+
+@pytest.fixture
+def run(tmp_path, monkeypatch):
+    monkeypatch.delenv("TEAM_SEAT", raising=False)
+    monkeypatch.delenv("TEAM_RUN", raising=False)
+    monkeypatch.setenv(
+        "BOARD_LIVE", "0"
+    )  # the live-tab tests switch it on with a fake cmux
+    r = tmp_path / "run"
+    r.mkdir()
+    (r / "agents.json").write_text(json.dumps(ROSTER))
+    return r
+
+
+def b(run: Path, *argv: str) -> int:
+    return board.main(["--run", str(run), *argv])
+
+
+def tickets(run: Path) -> dict:
+    return board.fold(board.read_events(run)[0])
+
+
+def test_a_seat_holds_one_ticket_and_takes_the_first_ready_one(run, capsys):
+    assert b(run, "add", "first", "--seat", "user") == 0
+    assert b(run, "add", "urgent", "--prio", "1", "--seat", "user") == 0
+    assert b(run, "take", "--seat", "agent1") == 0
+    assert "agent1 took T2: urgent" in capsys.readouterr().out  # prio first
+    assert b(run, "take", "--seat", "agent1") == 1
+    assert "agent1 holds T2" in capsys.readouterr().err
+    assert b(run, "take", "T2", "--seat", "agent4") == 1
+    assert "T2 is taken by agent1" in capsys.readouterr().err
+    assert b(run, "put", "T2", "--seat", "agent4") == 1  # not the holder
+    assert b(run, "put", "T2", "PR up", "--pr", "7", "--seat", "agent1") == 0
+    t = tickets(run)["T2"]
+    assert (t["state"], t["seat"], t["owner"], t["pr"]) == ("review", None, "agent1", 7)
+    assert b(run, "take", "--seat", "agent1") == 0  # free again, takes the next
+    assert tickets(run)["T1"]["seat"] == "agent1"
+
+
+def test_needs_hold_a_ticket_until_they_are_done(run, capsys):
+    b(run, "add", "base", "--seat", "user")
+    b(run, "add", "on top", "--needs", "T1", "--seat", "user")
+    assert b(run, "add", "bad", "--needs", "T9", "--seat", "user") == 2
+    b(run, "take", "--seat", "agent1")
+    capsys.readouterr()
+    assert b(run, "take", "--seat", "agent4") == 1
+    assert "nothing is ready" in capsys.readouterr().err
+    assert b(run, "take", "T2", "--seat", "agent4") == 1
+    assert "waits on T1 (taken)" in capsys.readouterr().err
+    b(run, "put", "T1", "--done", "--seat", "agent1")
+    assert b(run, "take", "--seat", "agent4") == 0
+    assert tickets(run)["T2"]["seat"] == "agent4"
+
+
+def test_a_drop_keeps_the_place_and_the_next_seat_sees_the_history(run, capsys):
+    b(run, "add", "slow page", "--seat", "user")
+    b(run, "take", "--seat", "agent4")
+    wt = run / "wt"
+    wt.mkdir()
+    b(
+        run,
+        "note",
+        "T1",
+        "red test written",
+        "--branch",
+        "eq/slow",
+        "--worktree",
+        str(wt),
+        "--seat",
+        "agent4",
+    )
+    assert b(run, "drop", "T1", "out of context", "--seat", "agent4") == 0
+    capsys.readouterr()
+    assert b(run, "take", "--seat", "agent1") == 0
+    out = capsys.readouterr().out
+    assert "branch: eq/slow" in out and f"worktree: {wt.resolve()}" in out
+    assert "agent4: red test written" in out and "agent4: out of context" in out
+
+
+def test_block_and_waiting_on_the_user_free_the_seat(run):
+    b(run, "add", "a", "--seat", "user")
+    b(run, "add", "b", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    assert b(run, "block", "T1", "needs a ruling", "--human", "--seat", "agent1") == 0
+    assert tickets(run)["T1"]["state"] == "waiting"
+    assert (
+        b(run, "block", "T2", "later", "--seat", "agent1") == 1
+    )  # open: orchestrator only
+    assert b(run, "block", "T2", "later", "--seat", "orchestrator") == 0
+    assert b(run, "reopen", "T1", "answered", "--seat", "agent4") == 1  # not the owner
+    assert b(run, "reopen", "T1", "answered", "--seat", "agent1") == 0
+    assert tickets(run)["T1"]["state"] == "open"
+
+
+def test_grades_go_to_the_seat_and_the_model_it_ran(run, capsys):
+    b(run, "add", "a", "--seat", "user")
+    b(run, "add", "b", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent4")
+    b(run, "put", "T1", "--seat", "agent4")
+    # agent4 is relaunched on another model; its old ticket keeps the old model's score
+    data = json.loads((run / "agents.json").read_text())
+    data["agents"]["agent4"]["model"] = "terra"
+    (run / "agents.json").write_text(json.dumps(data))
+    b(run, "take", "T2", "--seat", "agent4")
+    b(run, "put", "T2", "--done", "--seat", "agent4")
+    assert b(run, "grade", "T1", "B", "--seat", "agent4") == 1  # seats do not grade
+    assert b(run, "grade", "T2", "Q", "--seat", "orchestrator") == 2
+    assert b(run, "grade", "T1", "A", "--seat", "orchestrator") == 0
+    assert (
+        b(run, "grade", "T1", "C", "fixups needed", "--seat", "user") == 0
+    )  # the last grade counts
+    assert b(run, "grade", "T2", "A", "--seat", "orchestrator") == 0
+    capsys.readouterr()
+    assert b(run, "cards", "--json") == 0
+    rc = json.loads(capsys.readouterr().out)
+    seat = rc["seats"]["agent4"]
+    assert (
+        seat["taken"],
+        seat["put"],
+        seat["done"],
+        seat["graded"],
+        seat["grade"],
+    ) == (2, 2, 1, 2, "B")
+    assert rc["models"]["sol"]["grade"] == "C" and rc["models"]["terra"]["grade"] == "A"
+    assert rc["models"]["terra"]["done"] == 1
+
+
+def test_who_is_acting_must_be_known(run, capsys, monkeypatch):
+    assert b(run, "add", "x") == 2
+    assert "--seat" in capsys.readouterr().err
+    assert b(run, "add", "x", "--seat", "ghost") == 2
+    monkeypatch.setenv("TEAM_SEAT", "agent1")
+    assert b(run, "add", "x") == 0
+    assert board.read_events(run)[0][-1]["by"] == "agent1"
+    assert b(run, "note", "T1", "two\nlines") == 2
+
+
+def test_a_view_that_fails_to_build_appends_nothing(run, monkeypatch):
+    b(run, "add", "a", "--seat", "user")
+    before = (run / "tickets.jsonl").read_text()
+
+    def boom(*a):
+        raise RuntimeError("renderer broke")
+
+    monkeypatch.setattr(board, "render_html", boom)
+    with pytest.raises(RuntimeError):
+        b(run, "take", "--seat", "agent1")
+    assert (run / "tickets.jsonl").read_text() == before
+
+
+def test_an_older_hand_written_board_is_kept(run):
+    (run / "board.md").write_text("# Team board: efficient reads\n")
+    b(run, "add", "a", "--seat", "user")
+    assert (
+        run / "board.before-tickets.md"
+    ).read_text() == "# Team board: efficient reads\n"
+    assert board.generated(run / "board.md")
+
+
+def _take(run_dir: str, seat: str) -> int:
+    return board.main(["--run", run_dir, "take", "--seat", seat])
+
+
+def test_concurrent_takes_never_hand_one_ticket_to_two_seats(tmp_path):
+    run = tmp_path / "run"
+    run.mkdir()
+    for i in range(3):
+        assert board.main(["--run", str(run), "add", f"t{i}", "--seat", "user"]) == 0
+    seats = [f"s{i}" for i in range(8)]  # no agents.json: any seat name goes
+    with ProcessPoolExecutor(max_workers=8) as pool:
+        codes = list(pool.map(_take, [str(run)] * 8, seats))
+    assert sorted(codes) == [0, 0, 0, 1, 1, 1, 1, 1]
+    held = [t["seat"] for t in board.fold(board.read_events(run)[0]).values()]
+    assert len(set(held)) == 3 and None not in held
+
+
+def test_the_views_show_cards_columns_and_quiet_seats(run, monkeypatch):
+    b(run, "add", "slow page", "--seat", "user")
+    b(run, "add", "later", "--needs", "T1", "--seat", "user")
+    b(run, "take", "--seat", "agent1")
+    monkeypatch.setenv("BOARD_QUIET_MIN", "0")
+    assert b(run, "render") == 0
+    md, page = (run / "board.md").read_text(), (run / "board.html").read_text()
+    assert md.startswith("# Board, run run")
+    assert "| agent1 | opus | T1" in md and "QUIET" in md
+    assert "## Not ready yet (1)" in md and "waits on T1 (taken)" in md
+    assert "<b>T1</b> slow page" in page and 'class="quiet"' in page
+    assert "location.reload()" in page
+
+
+EPIC_SPEC = "---\npr: {pr}\ntier: {tier}\nneeds: {needs}\nunblocks: []\nbranch: eq/{pr}\nstatus: {status}\n---\n# PR {pr}: spec {pr}\n"
+
+
+def test_import_epic_makes_one_ticket_per_live_spec(run, capsys):
+    epic_dir = run.parent / "epic"
+    epic_dir.mkdir()
+    for pr, tier, needs, status in (
+        ("01", "0", "[]", "spec"),
+        ("04a", "1", "[01]", "spec"),
+        ("04b", "1", "[01]", "spec"),
+        ("05", "2", "[04, '#2005']", "spec"),
+        ("40", "none", "[]", "held"),
+    ):
+        (epic_dir / f"{pr}-x.md").write_text(
+            EPIC_SPEC.format(pr=pr, tier=tier, needs=needs, status=status)
+        )
+    assert b(run, "import-epic", str(epic_dir), "--seat", "orchestrator") == 0
+    assert "added 4 tickets from 5 specs" in capsys.readouterr().out
+    t = tickets(run)
+    assert sorted(t) == ["01", "04a", "04b", "05"]
+    assert t["05"]["needs"] == ["04a", "04b"] and t["05"]["waits_on"] == ["#2005"]
+    assert (t["04a"]["title"], t["04a"]["branch"], t["04a"]["prio"]) == (
+        "spec 04a",
+        "eq/04a",
+        1,
+    )
+    assert (
+        b(run, "import-epic", str(epic_dir), "--seat", "orchestrator") == 0
+    )  # again: nothing new
+    assert "added 0 tickets" in capsys.readouterr().out
+
+
+def git(cwd: Path, *args: str) -> str:
+    env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "t",
+        "GIT_AUTHOR_EMAIL": "t@t",
+        "GIT_COMMITTER_NAME": "t",
+        "GIT_COMMITTER_EMAIL": "t@t",
+    }
+    return subprocess.run(
+        ["git", "-C", str(cwd), *args],
+        check=True,
+        capture_output=True,
+        text=True,
+        env=env,
+    ).stdout
+
+
+def test_recover_finds_unfinished_worktrees_and_their_last_session(
+    run, tmp_path, monkeypatch, capsys
+):
+    origin, repo = tmp_path / "origin.git", tmp_path / "repo"
+    git(tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))
+    git(tmp_path, "init", "-q", "-b", "main", str(repo))
+    (repo / "a.txt").write_text("a\n")
+    git(repo, "add", "a.txt")
+    git(repo, "commit", "-qm", "base")
+    git(repo, "remote", "add", "origin", str(origin))
+    git(repo, "push", "-q", "origin", "main")
+    dirty, clean, ahead = (
+        tmp_path / "wt-dirty",
+        tmp_path / "wt-clean",
+        tmp_path / "wt-ahead",
+    )
+    for wt, br in ((dirty, "eq/dirty"), (clean, "eq/clean"), (ahead, "eq/ahead")):
+        git(repo, "worktree", "add", "-q", "-b", br, str(wt), "origin/main")
+    (dirty / "b.txt").write_text("half done\n")
+    (ahead / "c.txt").write_text("c\n")
+    git(ahead, "add", "c.txt")
+    git(ahead, "commit", "-qm", "step one")
+    projects = tmp_path / "projects" / "-repo"
+    projects.mkdir(parents=True)
+    lines = [{"cwd": str(repo)}, {"cwd": str(dirty / "services")}]
+    (projects / "sess-1.jsonl").write_text(
+        "\n".join(json.dumps(x) for x in lines) + "\n"
+    )
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")  # no gh: PR states unknown
+    assert (
+        b(
+            run,
+            "recover",
+            "--repo",
+            str(repo),
+            "--projects",
+            str(tmp_path / "projects"),
+            "--json",
+        )
+        == 0
+    )
+    rows = {Path(r["worktree"]).name: r for r in json.loads(capsys.readouterr().out)}
+    assert sorted(rows) == ["wt-ahead", "wt-dirty"]
+    assert rows["wt-dirty"]["dirty"] == 1 and rows["wt-ahead"]["ahead"] == 1
+    assert (
+        rows["wt-ahead"]["pushed"] is None and rows["wt-ahead"]["pr_state"] == "unknown"
+    )
+    s = rows["wt-dirty"]["session"]
+    assert (
+        s["id"] == "sess-1"
+        and s["ended_there"]
+        and s["resume"] == f"cd {repo} && claude --resume sess-1"
+    )
+    assert rows["wt-ahead"]["session"] is None
+    # --add puts a take-over ticket per worktree, once, and none for a branch already on the board
+    assert b(run, "add", "Finish the dirty one", "--seat", "orchestrator") == 0
+    assert (
+        b(
+            run,
+            "note",
+            "T1",
+            "started",
+            "--branch",
+            "eq/dirty",
+            "--seat",
+            "orchestrator",
+        )
+        == 0
+    )
+    for _ in range(2):
+        assert (
+            b(
+                run,
+                "recover",
+                "--repo",
+                str(repo),
+                "--projects",
+                str(tmp_path / "projects"),
+                "--add",
+                "--seat",
+                "orchestrator",
+            )
+            == 0
+        )
+    t = tickets(run)
+    assert sorted(x["title"] for x in t.values()) == [
+        "Finish the dirty one",
+        "Take over eq/ahead",
+    ]
+    assert t["T2"]["prio"] == 0 and t["T2"]["worktree"]
+
+
+def test_an_outside_pr_need_is_taken_only_by_name(run, capsys):
+    epic_dir = run.parent / "epic"
+    epic_dir.mkdir()
+    for pr, tier, needs, status in (
+        ("01", "0", "['#2005']", "spec"),
+        ("02", "1", "[]", "spec"),
+        ("40", "none", "[]", "held"),
+        ("41", "2", "[40]", "spec"),
+    ):
+        (epic_dir / f"{pr}-x.md").write_text(
+            EPIC_SPEC.format(pr=pr, tier=tier, needs=needs, status=status)
+        )
+    assert b(run, "import-epic", str(epic_dir), "--seat", "orchestrator") == 0
+    assert "warning: 41 needs 40, which is held" in capsys.readouterr().out
+    assert (
+        b(run, "take", "--seat", "agent1") == 0
+    )  # 01 is first by prio but waits on #2005
+    assert "agent1 took 02" in capsys.readouterr().out
+    assert (
+        b(run, "take", "01", "--seat", "agent4") == 1
+    )  # not until someone checked #2005
+    assert "needs outside PR #2005" in capsys.readouterr().err
+    assert tickets(run)["01"]["state"] == "open"
+    assert b(run, "take", "01", "--outside-merged", "--seat", "agent4") == 0
+    assert "#2005: confirmed merged by agent4" in capsys.readouterr().out
+    md = (run / "board.md").read_text()
+    assert (
+        "01" not in md.split("## Ready to take")[1].split("##")[0]
+    )  # never shown as ready
+
+
+def test_seat_goes_before_or_after_the_subcommand(run):
+    assert board.main(["--run", str(run), "--seat", "agent1", "add", "x"]) == 0
+    assert board.main(["--run", str(run), "--seat", "agent1", "take"]) == 0
+    assert tickets(run)["T1"]["seat"] == "agent1"
+
+
+def test_a_torn_last_line_never_swallows_the_next_event(run, capsys):
+    b(run, "add", "first", "--seat", "user")
+    with (run / "tickets.jsonl").open("a") as f:
+        f.write('{"ts": "2026-11-18T00:00:00Z", "by": "da')  # a writer died mid-line
+    assert b(run, "add", "second", "--seat", "user") == 0
+    events, bad = board.read_events(run)
+    assert [e["title"] for e in events if e["op"] == "add"] == ["first", "second"]
+    assert bad == 1
+
+
+def test_a_view_that_fails_to_write_keeps_the_event_and_says_render(
+    run, monkeypatch, capsys
+):
+    real = board.write_atomic
+
+    def failing(path, text):
+        if path.name == "board.html":
+            raise OSError(28, "No space left on device")
+        real(path, text)
+
+    monkeypatch.setattr(board, "write_atomic", failing)
+    assert b(run, "add", "x", "--seat", "user") == 0
+    assert "run `board.py render`, do not repeat" in capsys.readouterr().err
+    assert list(tickets(run)) == ["T1"]
+
+
+def test_render_keeps_a_hand_written_board(run):
+    (run / "board.md").write_text("# Team board: efficient reads\n")
+    assert b(run, "render") == 0
+    assert (
+        run / "board.before-tickets.md"
+    ).read_text() == "# Team board: efficient reads\n"
+
+
+def test_a_session_cwd_with_an_escaped_quote_is_decoded(tmp_path):
+    p = tmp_path / "projects" / "-x"
+    p.mkdir(parents=True)
+    (p / "s1.jsonl").write_text(json.dumps({"cwd": '/w/a "q" b'}) + "\n")
+    (s,) = board.session_cwds(tmp_path / "projects", None)
+    assert s["first"] == '/w/a "q" b'
+
+
+def test_an_old_merged_pr_does_not_hide_new_commits(run, tmp_path, monkeypatch, capsys):
+    origin, repo, wt = tmp_path / "origin.git", tmp_path / "repo", tmp_path / "wt"
+    git(tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))
+    git(tmp_path, "init", "-q", "-b", "main", str(repo))
+    (repo / "a.txt").write_text("a\n")
+    git(repo, "add", "a.txt")
+    git(repo, "commit", "-qm", "base")
+    git(repo, "remote", "add", "origin", str(origin))
+    git(repo, "push", "-q", "origin", "main")
+    git(repo, "worktree", "add", "-q", "-b", "eq/reused", str(wt), "origin/main")
+    (wt / "b.txt").write_text("b\n")
+    git(wt, "add", "b.txt")
+    git(wt, "commit", "-qm", "first PR")
+    merged_head = git(wt, "rev-parse", "HEAD").strip()
+    pr = {
+        "number": 7,
+        "state": "MERGED",
+        "headRefName": "eq/reused",
+        "headRefOid": merged_head,
+    }
+    monkeypatch.setattr(board, "pr_states", lambda repo: {"eq/reused": pr})
+    argv = (
+        "recover",
+        "--repo",
+        str(repo),
+        "--projects",
+        str(tmp_path / "none"),
+        "--json",
+    )
+    assert b(run, *argv) == 0
+    assert (
+        json.loads(capsys.readouterr().out) == []
+    )  # HEAD is the merged PR's head: settled
+    (wt / "c.txt").write_text("c\n")
+    git(wt, "add", "c.txt")
+    git(wt, "commit", "-qm", "new work on the reused branch")
+    assert b(run, *argv) == 0
+    (row,) = json.loads(capsys.readouterr().out)
+    assert (row["branch"], row["ahead"], row["pr_state"]) == ("eq/reused", 2, "merged")
+
+
+def test_recover_refuses_a_base_that_is_not_a_ref(run, tmp_path, capsys):
+    repo = tmp_path / "repo"
+    git(tmp_path, "init", "-q", "-b", "master", str(repo))
+    (repo / "a.txt").write_text("a\n")
+    git(repo, "add", "a.txt")
+    git(repo, "commit", "-qm", "base")
+    assert (
+        b(run, "recover", "--repo", str(repo), "--projects", str(tmp_path / "none"))
+        == 2
+    )
+    assert "--base 'origin/main' is not a ref" in capsys.readouterr().err
+
+
+def live(run, monkeypatch, tabs, title="Mac Orchestra", ref="workspace:9"):
+    """A fake cmux whose one workspace has these terminal tabs, and a board tab."""
+    surfaces = [{"title": t, "ref": r, "type": "terminal"} for t, r in tabs.items()]
+    surfaces.append({"title": "board", "ref": "surface:99", "type": "browser"})
+    tree = {
+        "windows": [
+            {
+                "workspaces": [
+                    {"ref": ref, "title": title, "panes": [{"surfaces": surfaces}]}
+                ]
+            }
+        ]
+    }
+    (run.parent / "tree.json").write_text(json.dumps(tree))
+    fake = run.parent / "cmux"
+    fake.write_text(f"#!/bin/sh\ncat {run.parent / 'tree.json'}\n")
+    fake.chmod(0o755)
+    monkeypatch.setenv("ORCHESTRA_CMUX", str(fake))
+    monkeypatch.setenv("BOARD_LIVE", "1")
+
+
+def test_the_board_lists_the_tabs_that_are_open_and_flags_a_seat_that_left(
+    run, monkeypatch, capsys
+):
+    (run / "agents.json").write_text(json.dumps({**ROSTER, "workspace": "workspace:9"}))
+    assert b(run, "add", "one", "--seat", "user") == 0
+    assert b(run, "take", "--seat", "agent4") == 0
+    capsys.readouterr()
+    # agent4's tab is closed and a deepseek tab was opened by hand; the board tab is no seat
+    live(
+        run,
+        monkeypatch,
+        {"orchestrator": "surface:1", "agent1": "surface:2", "deepseek": "surface:7"},
+    )
+    assert b(run, "show") == 0
+    out = capsys.readouterr().out
+    assert "Seats are the 3 tabs open now. Gone (tab closed): agent4." in out
+    assert "| deepseek |" in out and "| board |" not in out
+    assert "| agent4 | sol | T1 (0m since update) · SEAT GONE |" in out
+    assert "agent4 (SEAT GONE: its tab is closed)" in out
+    assert b(run, "render") == 0
+    assert "tab closed" in (run / "board.html").read_text()
+
+
+def test_a_run_whose_workspace_is_not_here_falls_back_to_the_roster(
+    run, monkeypatch, capsys
+):
+    live(run, monkeypatch, {"x": "surface:1"}, title="Some other team")
+    assert b(run, "show") == 0
+    out = capsys.readouterr().out
+    assert "the open tabs could not be read" in out and "| agent4 | sol |" in out
+    assert "SEAT GONE" not in out
+
+
+def test_watch_brings_the_roster_in_step_with_the_tabs(run, monkeypatch, capsys):
+    data = {**ROSTER, "workspace": "workspace:1", "workspace_title": "Mac Orchestra"}
+    (run / "agents.json").write_text(json.dumps(data))
+    lineup = {
+        "agents": {
+            "agent9": {
+                "cli": "pi",
+                "model": "deepseek-flash",
+                "model_window": "deepseek",
+                "command": "pi",
+            }
+        }
+    }
+    (run / "lineup.json").write_text(json.dumps(lineup))
+    # cmux restarted (a new workspace ref, new surfaces), agent4 is closed, deepseek is new
+    live(
+        run,
+        monkeypatch,
+        {
+            "orchestrator": "surface:11",
+            "agent1": "surface:12",
+            "deepseek": "surface:13",
+        },
+    )
+    assert b(run, "watch", "--once") == 0
+    out = capsys.readouterr().out
+    assert "agent4: tab closed, left the roster" in out
+    assert "deepseek: new tab, joined the roster as deepseek-flash" in out
+    agents = json.loads((run / "agents.json").read_text())["agents"]
+    assert set(agents) == {"orchestrator", "agent1", "deepseek"}
+    assert (
+        agents["agent1"]["surface"] == "surface:12"
+        and agents["agent1"]["model"] == "opus"
+    )
+    assert agents["deepseek"]["command"] == "pi"
+    assert len(list(run.glob("agents.2*.json"))) == 1  # the old roster is kept
+    assert "Seats are the 3 tabs open now." in (run / "board.md").read_text()
+    assert b(run, "watch", "--once") == 0  # nothing changed: the roster is left alone
+    assert len(list(run.glob("agents.2*.json"))) == 1
+
+
+def test_a_tab_renamed_by_hand_is_still_its_seat(run, monkeypatch, capsys):
+    (run / "agents.json").write_text(json.dumps({**ROSTER, "workspace": "workspace:9"}))
+    assert b(run, "add", "one", "--seat", "user") == 0
+    assert b(run, "take", "--seat", "agent4") == 0
+    # agent4's tab was retitled sol in cmux; nobody edited agents.json
+    live(
+        run,
+        monkeypatch,
+        {"orchestrator": "surface:1", "sol": "surface:3", "agent1": "surface:2"},
+    )
+    assert b(run, "watch", "--once") == 0
+    capsys.readouterr()
+    agents = json.loads((run / "agents.json").read_text())["agents"]
+    assert set(agents) == {
+        "orchestrator",
+        "agent1",
+        "agent4",
+    }  # kept, and no `sol` seat added
+    assert agents["agent4"]["model"] == "sol" and not list(run.glob("agents.2*.json"))
+    assert (
+        b(run, "note", "T1", "still here", "--seat", "agent4") == 0
+    )  # its seat name still works
+    assert b(run, "show") == 0
+    out = capsys.readouterr().out
+    assert "in tab sol" in out and "SEAT GONE" not in out
+    rows = [
+        line.split("|")[1].strip() for line in out.splitlines() if line.startswith("| ")
+    ]
+    assert rows[1:4] == [
+        "orchestrator",
+        "agent4",
+        "agent1",
+    ]  # one row, in the tab's place
+    assert "sol" not in rows[:4]
+
+
+def test_an_entry_edited_to_a_new_tab_name_shows_both_names_when_both_have_tickets(
+    run, monkeypatch, capsys
+):
+    data = json.loads(json.dumps({**ROSTER, "workspace": "workspace:9"}))
+    data["agents"]["agent4"]["tab_title"] = "sol"
+    (run / "agents.json").write_text(json.dumps(data))
+    ts = "2026-11-20T00:0%d:00+00:00"
+    (run / "tickets.jsonl").write_text(
+        "".join(
+            json.dumps(e) + "\n"
+            for e in (
+                {"op": "add", "id": "T1", "title": "one", "by": "user", "ts": ts % 0},
+                {
+                    "op": "take",
+                    "id": "T1",
+                    "by": "agent4",
+                    "model": "sol",
+                    "ts": ts % 1,
+                },
+                {"op": "add", "id": "T2", "title": "two", "by": "user", "ts": ts % 2},
+                {"op": "take", "id": "T2", "by": "sol", "model": "sol", "ts": ts % 3},
+            )
+        )
+    )
+    live(
+        run,
+        monkeypatch,
+        {"orchestrator": "surface:1", "agent1": "surface:2", "sol": "surface:3"},
+    )
+    assert b(run, "show") == 0
+    out = capsys.readouterr().out
+    assert "| sol | sol | T2" in out and "| agent4 | sol | T1" in out
+    assert "in tab sol" in out and "SEAT GONE" not in out
+
+
+def test_watch_rebuilds_when_tabs_are_reordered_and_survives_a_failed_write(
+    run, monkeypatch, capsys
+):
+    (run / "agents.json").write_text(json.dumps({**ROSTER, "workspace": "workspace:9"}))
+    live(
+        run,
+        monkeypatch,
+        {"agent4": "surface:3", "orchestrator": "surface:1", "agent1": "surface:2"},
+    )
+    wrote, real = [], board.write_views
+
+    def flaky(r, md, page):
+        wrote.append(md)
+        if len(wrote) == 1:
+            raise OSError("disk full")
+        real(r, md, page)
+
+    monkeypatch.setattr(board, "write_views", flaky)
+    monkeypatch.setattr(board.time, "sleep", lambda _s: None)
+    polls = iter([True, True, True, False])
+    monkeypatch.setattr(
+        type(run), "is_dir", lambda self: next(polls) if self == run else True
+    )
+    assert b(run, "watch", "--every", "0") == 0
+    assert (
+        "watch: " in capsys.readouterr().err and len(wrote) == 2
+    )  # retried, then quiet
+    md = (run / "board.md").read_text()
+    assert md.index("| agent4 |") < md.index(
+        "| orchestrator |"
+    )  # the workspace's order
+
+
+def test_the_html_board_says_when_the_tabs_could_not_be_read(run, monkeypatch):
+    live(run, monkeypatch, {"x": "surface:1"}, title="Some other team")
+    assert b(run, "render") == 0
+    assert "the open tabs could not be read" in (run / "board.html").read_text()
+
+
+def test_a_new_tab_takes_its_model_from_a_lineup_written_as_a_list(
+    run, monkeypatch, capsys
+):
+    (run / "agents.json").write_text(json.dumps({**ROSTER, "workspace": "workspace:9"}))
+    lineup = {
+        "agents": [
+            {
+                "tab_title": "agent9",
+                "cli": "pi",
+                "model": "deepseek-flash",
+                "command": "pi",
+            }
+        ]
+    }
+    (run / "lineup.json").write_text(json.dumps(lineup))
+    live(
+        run,
+        monkeypatch,
+        {
+            "orchestrator": "surface:1",
+            "agent1": "surface:2",
+            "agent4": "surface:3",
+            "agent9": "surface:9",
+        },
+    )
+    assert b(run, "watch", "--once") == 0
+    assert (
+        json.loads((run / "agents.json").read_text())["agents"]["agent9"]["model"]
+        == "deepseek-flash"
+    )
+
+
+def test_watch_leaves_a_hand_written_board_alone(run, monkeypatch, capsys):
+    (run / "agents.json").write_text(json.dumps({**ROSTER, "workspace": "workspace:9"}))
+    (run / "board.md").write_text("# My own board\n")
+    live(run, monkeypatch, {"orchestrator": "surface:1", "agent1": "surface:2"})
+    assert b(run, "watch", "--once") == 0
+    assert (run / "board.md").read_text() == "# My own board\n"
+    assert not (run / "board.html").exists()
+    assert (
+        "agent4" not in json.loads((run / "agents.json").read_text())["agents"]
+    )  # roster still synced
+
+
+def test_a_stored_ref_that_now_names_another_workspace_is_not_trusted(
+    run, monkeypatch, capsys
+):
+    data = {**ROSTER, "workspace": "workspace:9", "workspace_title": "Mac Orchestra"}
+    (run / "agents.json").write_text(json.dumps(data))
+    before = (run / "agents.json").read_text()
+    # after a restart workspace:9 is some other workspace, and the team's is not open
+    live(
+        run, monkeypatch, {"notes": "surface:1", "shell": "surface:2"}, title="Scratch"
+    )
+    assert b(run, "watch", "--once") == 0
+    assert (run / "agents.json").read_text() == before
+    assert "the open tabs could not be read" in (run / "board.md").read_text()
+
+
+def test_tmux_seats_are_live_by_pane_id_or_session_name(run, monkeypatch, tmp_path):
+    """The server records pane ids (%N) as tmux_target, issue lanes session names: both count as live, and a
+    seat whose pane and session are both gone does not."""
+    fake = tmp_path / "tmux"
+    fake.write_text(
+        "#!/bin/sh\n"
+        'case "$*" in *list-panes*) printf "orchestrator\\t%%0\\nagent1\\t%%7\\nlane-a\\t%%9\\n" ;; esac\n'
+    )
+    fake.chmod(0o755)
+    monkeypatch.setenv("LANES_TMUX", str(fake))
+    monkeypatch.setenv("BOARD_LIVE", "1")
+    (run / "agents.json").write_text(json.dumps({
+        "transport": "tmux", "tmux_socket": "default",
+        "agents": {
+            "orchestrator": {"tab_title": "orchestrator", "tmux_target": "%0"},
+            "agent1": {"tab_title": "agent1", "tmux_target": "%3"},
+            "agent4": {"tab_title": "agent4", "tmux_target": "%4"},
+            "lane": {"tab_title": "lane", "tmux_target": "lane-a"},
+        },
+    }))
+    assert board.live_tabs(run) == {"orchestrator": "%0", "agent1": "%3", "lane": "lane-a"}
+
+
+# ---------------------------------------------------------------------------------- comments
+
+
+@pytest.fixture
+def prun(tmp_path, monkeypatch, pg_dsn):
+    """A Postgres-backed run with the test roster and tickets T1 and T2."""
+    import store
+
+    monkeypatch.delenv("TEAM_SEAT", raising=False)
+    monkeypatch.delenv("TEAM_RUN", raising=False)
+    monkeypatch.setenv("BOARD_LIVE", "0")
+    r = tmp_path / "prun"
+    store.new_run(r, pg_dsn, "mac", "prun", tmp_path / "mac.lock").write_roster(ROSTER)
+    assert b(r, "add", "first", "--seat", "user") == 0
+    assert b(r, "add", "second", "--seat", "user") == 0
+    return r
+
+
+@pytest.mark.parametrize(
+    "text, result",
+    [
+        ("", "empty"),
+        ("  \n ", "empty"),
+        ("x" * 2001, "2000"),
+        ("a\x07b", "control"),
+        ("line1\r\nline2\rline3", "line1\nline2\nline3"),
+        ("  tab\there  ", "tab\there"),
+    ],
+)
+def test_comment_rules(text, result):
+    if result in ("empty", "2000", "control"):
+        with pytest.raises(board.BoardError, match=result):
+            board.clean_comment(text)
+    else:
+        assert board.clean_comment(text) == result
+
+
+def test_a_comment_is_saved_and_read_back(prun, capsys):
+    assert b(prun, "--seat", "user", "comment", "T1", "Use the newest-first sort") == 0
+    capsys.readouterr()
+    assert b(prun, "comments", "T1") == 0
+    out = capsys.readouterr().out
+    assert "user: Use the newest-first sort" in out
+    assert b(prun, "comments", "T1", "--json") == 0
+    got = json.loads(capsys.readouterr().out)
+    assert [(c["by"], c["body"]) for c in got] == [("user", "Use the newest-first sort")]
+
+
+def test_a_comment_from_stdin_keeps_its_lines(prun, monkeypatch, capsys):
+    import io
+
+    monkeypatch.setattr("sys.stdin", io.StringIO("a\nb\n"))
+    assert b(prun, "--seat", "agent1", "comment", "T2", "-") == 0
+    capsys.readouterr()
+    assert b(prun, "comments", "T2", "--json") == 0
+    assert [c["body"] for c in json.loads(capsys.readouterr().out)] == ["a\nb"]
+
+
+def test_a_comment_on_a_missing_ticket_is_refused(prun, capsys):
+    import store
+
+    assert b(prun, "--seat", "user", "comment", "T9", "hello") == 2
+    assert "no ticket 'T9'" in capsys.readouterr().err
+    assert store.store_for(prun).comments() == []
+
+
+def test_a_comment_on_a_file_run_says_it_needs_postgres(run, capsys):
+    b(run, "add", "one", "--seat", "user")
+    assert b(run, "--seat", "user", "comment", "T1", "hello") == 2
+    assert "comments need the Postgres record" in capsys.readouterr().err
+
+
+def test_a_seat_not_in_the_roster_cannot_comment(prun, capsys):
+    assert b(prun, "--seat", "agent9", "comment", "T1", "hello") == 2
+    assert "is not in the run's roster" in capsys.readouterr().err
+
+
+def test_take_shows_the_tickets_comments(prun, capsys):
+    b(prun, "--seat", "user", "comment", "T1", "Read the spec's last section\nthen start")
+    capsys.readouterr()
+    assert b(prun, "take", "T1", "--seat", "agent1") == 0
+    out = capsys.readouterr().out
+    assert "  comments:" in out
+    assert "user: Read the spec's last section\n      then start" in out
+
+
+def test_take_names_where_older_comments_are(prun, capsys):
+    for i in range(12):
+        b(prun, "--seat", "user", "comment", "T1", f"note {i}")
+    capsys.readouterr()
+    assert b(prun, "take", "T1", "--seat", "agent1") == 0
+    out = capsys.readouterr().out
+    assert "note 1\n" not in out and "note 2" in out and "note 11" in out
+    assert "(2 earlier: board.py comments T1)" in out
+
+
+@pytest.mark.parametrize(
+    "state, seat, owner, expected",
+    [
+        ("taken", "agent3", None, "agent3"),
+        ("review", None, "agent2", "agent2"),
+        ("open", None, "agent2", "orchestrator"),
+        ("blocked", None, "agent2", "orchestrator"),
+        ("waiting", None, "agent2", "orchestrator"),
+        ("done", None, "agent2", "orchestrator"),
+        ("taken", "agent9", None, "orchestrator"),  # not in the roster
+    ],
+)
+def test_recipient(state, seat, owner, expected):
+    t = {"state": state, "seat": seat, "owner": owner}
+    assert board.recipient(t, ["orchestrator", "agent2", "agent3"]) == expected
+
+
+def test_show_counts_comments(prun, capsys):
+    b(prun, "--seat", "user", "comment", "T1", "one")
+    b(prun, "--seat", "agent1", "comment", "T1", "two")
+    b(prun, "--seat", "user", "comment", "T2", "three")
+    capsys.readouterr()
+    assert b(prun, "show") == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert any("**T1** first" in ln and ln.endswith("· 2 comments") for ln in lines)
+    assert any("**T2** second" in ln and ln.endswith("· 1 comment") for ln in lines)
+    assert any("the record is Postgres" in ln for ln in lines)
+
+
+def test_watch_keeps_a_postgres_runs_seats_in_step(tmp_path, monkeypatch, pg_dsn, capsys):
+    import store
+
+    monkeypatch.delenv("TEAM_SEAT", raising=False)
+    r = tmp_path / "prun"
+    data = {**ROSTER, "workspace": "workspace:1", "workspace_title": "Mac Orchestra"}
+    store.new_run(r, pg_dsn, "mac", "prun", tmp_path / "mac.lock").write_roster(data)
+    live(r, monkeypatch, {"orchestrator": "surface:11", "agent1": "surface:12"})
+    assert b(r, "watch", "--once") == 0
+    assert "agent4: tab closed, left the roster" in capsys.readouterr().out
+    agents = store.store_for(r).roster_data()["agents"]
+    assert set(agents) == {"orchestrator", "agent1"}
+    assert agents["agent1"]["surface"] == "surface:12"
+    assert not list(r.glob("agents*.json"))
+
+
+def test_watch_outlives_a_postgres_outage(tmp_path, monkeypatch, pg_dsn, capsys):
+    import pg
+    import store
+
+    monkeypatch.delenv("TEAM_SEAT", raising=False)
+    r = tmp_path / "prun"
+    data = {**ROSTER, "workspace": "workspace:1", "workspace_title": "Mac Orchestra"}
+    store.new_run(r, pg_dsn, "mac", "prun", tmp_path / "mac.lock").write_roster(data)
+    live(r, monkeypatch, {"orchestrator": "surface:11", "agent1": "surface:12"})
+    calls, real = [], board.sync_roster
+
+    def flaky(run, tabs):
+        calls.append(run)
+        if len(calls) == 1:
+            raise pg.PgError("could not connect to server")  # Postgres restarting
+        return real(run, tabs)
+
+    monkeypatch.setattr(board, "sync_roster", flaky)
+    monkeypatch.setattr(board.time, "sleep", lambda _s: None)
+    polls = iter([True, True, True, False])
+    monkeypatch.setattr(type(r), "is_dir", lambda self: next(polls) if self == r else True)
+    assert b(r, "watch", "--every", "0") == 0
+    assert "watch: could not connect to server" in capsys.readouterr().err and len(calls) == 2
+    assert set(store.store_for(r).roster_data()["agents"]) == {"orchestrator", "agent1"}
+
+
+def test_watch_outlives_a_postgres_outage_at_the_roster_read(tmp_path, monkeypatch, pg_dsn, capsys):
+    import pg
+    import store
+
+    monkeypatch.delenv("TEAM_SEAT", raising=False)
+    r = tmp_path / "prun"
+    data = {**ROSTER, "workspace": "workspace:9", "workspace_title": "Mac Orchestra"}
+    store.new_run(r, pg_dsn, "mac", "prun", tmp_path / "mac.lock").write_roster(data)
+    live(r, monkeypatch, {"orchestrator": "surface:11", "agent1": "surface:12"})
+    calls, real = [], board.roster_file
+
+    def flaky(run):
+        calls.append(run)
+        if len(calls) == 1:  # the first read of the first poll: live_tabs asks for the roster
+            raise pg.PgError("could not connect to server")
+        return real(run)
+
+    monkeypatch.setattr(board, "roster_file", flaky)
+    slept: list[float] = []
+    monkeypatch.setattr(board.time, "sleep", slept.append)
+    # two polls: the one Postgres refused, then one that syncs; the run "goes" after the second
+    monkeypatch.setattr(type(r), "is_dir", lambda self: len(slept) < 2 if self == r else True)
+    assert b(r, "watch", "--every", "0") == 0
+    assert "watch: could not connect to server" in capsys.readouterr().err
+    assert set(store.store_for(r).roster_data()["agents"]) == {"orchestrator", "agent1"}
+
+
+def page(run: Path, **kw) -> str:
+    return board.views(run, board.read_events(run)[0], **kw)[1]
+
+
+def test_the_file_view_has_no_comment_box(run):
+    b(run, "add", "one", "--seat", "user")
+    html = page(run)
+    assert "<form" not in html and 'id="t-T1"' in html and "record: tickets.jsonl" in html
+
+
+def test_the_server_view_has_a_box_on_every_ticket(prun):
+    html = page(prun, server=True)
+    assert html.count('action="/comment"') == 2 and html.count('method="post"') == 2
+    assert 'name="id" value="T1"' in html and 'name="id" value="T2"' in html
+    assert '<textarea name="text" maxlength="2000" required' in html
+    assert "record: Postgres" in html
+
+
+def test_a_comment_is_escaped_and_keeps_its_line_breaks(prun):
+    b(prun, "--seat", "user", "comment", "T1", "<script>alert(1)</script>\nsecond")
+    html = page(prun, server=True)
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;\nsecond" in html
+    assert "<script>alert" not in html
+    assert ".cm-body{white-space:pre-wrap" in html
+
+
+def test_the_summary_counts_comments(prun):
+    b(prun, "--seat", "user", "comment", "T1", "one")
+    b(prun, "--seat", "agent1", "comment", "T1", "two")
+    html = page(prun, server=True)
+    t1 = html[html.index('id="t-T1"') : html.index('id="t-T2"')]
+    t2 = html[html.index('id="t-T2"') :]
+    assert "<summary>2 comments</summary>" in t1
+    assert "<summary>add a comment</summary>" in t2.split("</details>")[0]
+
+
+def test_a_notice_is_shown_once_escaped(prun):
+    html = page(prun, server=True, notice="saved <b>")
+    assert html.count("saved &lt;b&gt;") == 1 and "saved <b>" not in html
+    assert 'class="notice"' not in page(prun, server=True)
+
+
+def test_after_a_post_the_page_opens_that_tickets_comments(prun):
+    # the 303 lands on /?said=...#t-ID; the new comment is in that card's folded list
+    html = page(prun, server=True)
+    script = html[html.index("<script>") :]
+    opens = "const cm=at.querySelector('details.cm');if(cm)cm.open=true;"
+    assert opens in script
+    assert script.index(opens) < script.index("history.replaceState")  # before the hash is gone
+
+
+def test_the_page_waits_to_reload_while_a_comment_is_being_written(prun, run):
+    html = page(prun, server=True)
+    script = html[html.index("<script>") :]
+    assert "function busy()" in script and "details.cm[open]" in script
+    assert "document.activeElement" in script and "t.value.trim()" in script
+    assert script.index("if(busy())") < script.index("location.reload()")
+    assert f"const RELOAD={board.RELOAD_S * 1000}" in script
+    assert "history.replaceState(null,'',location.pathname)" in script
+    b(run, "add", "one", "--seat", "user")
+    assert "function busy()" not in page(run)  # a file run's page keeps its plain reload
+
+
+def test_the_recorded_workspace_id_picks_the_teams_workspace(run, monkeypatch):
+    data = {**ROSTER, "workspace": "workspace:9", "workspace_id": "ID-MINE",
+            "workspace_title": "Mac Orchestra"}
+    (run / "agents.json").write_text(json.dumps(data))
+
+    def ws(ref, wid, tab, surf):
+        return {"ref": ref, "id": wid, "title": "Mac Orchestra",
+                "panes": [{"surfaces": [{"title": tab, "ref": surf, "type": "terminal"}]}]}
+
+    # after a cmux restart another workspace of the same title holds the recorded ref
+    tree = {"windows": [{"workspaces": [ws("workspace:9", "ID-OTHER", "agent1", "surface:1"),
+                                        ws("workspace:5", "ID-MINE", "orchestrator", "surface:7")]}]}
+    (run.parent / "tree.json").write_text(json.dumps(tree))
+    fake = run.parent / "cmux"
+    fake.write_text(f"#!/bin/sh\ncat {run.parent / 'tree.json'}\n")
+    fake.chmod(0o755)
+    monkeypatch.setenv("ORCHESTRA_CMUX", str(fake))
+    monkeypatch.setenv("BOARD_LIVE", "1")
+    assert board.live_tabs(run) == {"orchestrator": "surface:7"}
+
+
+def test_every_card_on_a_live_page_has_a_comment_box(prun):
+    # past a column's first 20, the rest fold under "N more", each still with its box
+    for i in range(22):
+        assert b(prun, "add", f"later {i}", "--needs", "T1", "--seat", "user") == 0
+    html = page(prun, server=True)
+    assert html.count("<form") == 24 and all(f'id="t-T{n}"' in html for n in range(1, 25))
+    assert html.count('<details class="more"><summary>and 2 more</summary>') == 1
+    assert "more in board.md" not in html
+
+
+def test_landing_on_a_folded_card_opens_its_fold_and_an_open_fold_holds_the_reload(prun):
+    script = page(prun, server=True)
+    script = script[script.index("<script>") :]
+    opens = "const more=at.closest('details.more');if(more)more.open=true;"
+    assert opens in script and script.index(opens) < script.index("at.scrollIntoView")
+    assert "details.cm[open],details.more[open]" in script
+
+
+def test_the_file_page_still_points_past_its_first_20_to_board_md(run):
+    assert b(run, "add", "first", "--seat", "user") == 0
+    for i in range(22):
+        assert b(run, "add", f"later {i}", "--needs", "T1", "--seat", "user") == 0
+    html = page(run)
+    assert "and 2 more in board.md" in html and 'class="more"' not in html
+
+
+def test_agent_team_human_names_the_person_who_answers_and_grades(run, monkeypatch, capsys):
+    monkeypatch.setenv("AGENT_TEAM_HUMAN", "Sam")
+    b(run, "add", "a", "--seat", "sam")
+    b(run, "add", "b", "--seat", "sam")
+    b(run, "take", "T1", "--seat", "agent1")
+    assert b(run, "block", "T1", "which sort?", "--human", "--seat", "agent1") == 0
+    assert "T1: waiting on Sam (which sort?)" in capsys.readouterr().out
+    assert tickets(run)["T1"]["state"] == "waiting"
+    assert "## Waiting on Sam" in (run / "board.md").read_text()
+    b(run, "take", "T2", "--seat", "agent4")
+    b(run, "put", "T2", "--done", "--seat", "agent4")
+    assert b(run, "grade", "T2", "A", "--seat", "user") != 0  # `user` is no one's seat now
+    assert b(run, "grade", "T2", "A", "--seat", "sam") == 0
+
+
+def test_a_question_recorded_before_0_8_0_still_waits_on_the_person(run, monkeypatch):
+    # Before 0.8.0 a block event marked a question with the person's seat as its key.
+    monkeypatch.setenv("AGENT_TEAM_HUMAN", "Sam")
+    ts = "2026-11-20T00:0%d:00+00:00"
+    events = [
+        {"op": "add", "id": "T1", "title": "one", "by": "sam", "ts": ts % 0},
+        {"op": "take", "id": "T1", "by": "agent1", "model": "opus", "ts": ts % 1},
+        {"op": "block", "id": "T1", "by": "agent1", "text": "which?", "sam": True, "ts": ts % 2},
+    ]  # fmt: skip
+    (run / "tickets.jsonl").write_text("".join(json.dumps(e) + "\n" for e in events))
+    assert tickets(run)["T1"]["state"] == "waiting"
+
+
+def test_the_page_sends_no_referrer_with_its_font_request(run):
+    # the board's address (a tailnet name on a server) must not reach the font host
+    assert b(run, "render") == 0
+    page = (run / "board.html").read_text()
+    links = re.findall(r"<link [^>]*https?://[^>]*>", page)
+    assert links and all('referrerpolicy="no-referrer"' in link for link in links)
+    assert '<meta name="referrer"' not in page  # a page-wide policy would null the comment Origin

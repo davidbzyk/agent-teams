@@ -1,0 +1,95 @@
+"""teamrun: a team run whose record is in Postgres, for a lineup that names a `store` (the Linux server).
+
+A run is one start of the seats. Its scratch folder is STATE/<team>/runs/<run id>, where STATE is
+$AGENT_TEAM_STATE or ~/.local/state/agent-team and the run id is the local start time
+(%Y-%m-%d-%H%M, then -b, -c, ... when taken). The folder holds store.json, lineup.json, msgs/ and
+the lineup's templates filled in; everything else is in the team's database, which rolls across
+runs. Every seat is started with TEAM_SEAT and TEAM_RUN (the scratch folder), so board.py and
+team.py find the run with no flags.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+from datetime import datetime
+from itertools import chain
+from pathlib import Path
+from string import ascii_lowercase
+from typing import Any
+
+import store
+
+STATE = Path(os.environ.get("AGENT_TEAM_STATE") or Path.home() / ".local/state/agent-team")
+PLUGIN = Path(__file__).resolve().parents[1]
+
+
+def new_run_id(runs: Path, now: datetime | None = None) -> str:
+    base = (now or datetime.now()).strftime("%Y-%m-%d-%H%M")
+    for name in chain([base], (f"{base}-{c}" for c in ascii_lowercase[1:])):
+        if not (runs / name).exists():
+            return name
+    raise RuntimeError(f"no free run id for {base} in {runs}")
+
+
+def templates_dir(lineup_path: Path, lineup: dict[str, Any]) -> Path | None:
+    t = lineup.get("templates")
+    return (lineup_path.parent / t).resolve() if t else None
+
+
+def fill(src: Path, dst: Path, values: dict[str, str]) -> None:
+    """Copy each file of `src` into `dst`, with every {{name}} replaced by its value."""
+    for f in sorted(src.iterdir()):
+        if f.is_file():
+            text = f.read_text()
+            for k, v in values.items():
+                text = text.replace("{{" + k + "}}", v)
+            (dst / f.name).write_text(text)
+
+
+def start(lineup_path: Path, lineup: dict[str, Any], seats_json: bytes) -> store.PgStore:
+    """Make a new run: scratch folder, `runs` row, lineup.json, templates."""
+    team = str(lineup["lineup"])
+    runs = STATE / team / "runs"
+    runs.mkdir(parents=True, exist_ok=True)
+    rid = new_run_id(runs)
+    st = store.new_run(runs / rid, str(lineup["store"]), team, rid, STATE / team / "board.lock",
+                       {"transport": "tmux", "tmux_socket": "default", "run": rid})
+    (st.run / "lineup.json").write_bytes(seats_json)
+    src = templates_dir(lineup_path, lineup)
+    if src and src.is_dir():
+        url = board_url(lineup)
+        fill(src, st.run, {
+            "plugin": str(PLUGIN),
+            "source_plugin": str(src.parents[1]),
+            "run": str(st.run),
+            "run_id": rid,
+            "team": team,
+            "board_url": url if url.startswith("http") else "(no board: " + url + ")",
+        })
+    return st
+
+
+def tailnet() -> tuple[str, str] | str:
+    """(this machine's tailnet IPv4, its tailnet DNS name), or why there is none."""
+    try:
+        ip = subprocess.run(["tailscale", "ip", "-4"], capture_output=True, text=True, timeout=10)
+        st = subprocess.run(["tailscale", "status", "--json"], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return f"tailscale is not available: {e}"
+    if ip.returncode or not ip.stdout.strip():
+        return "tailscale has no IPv4 address here; is it up?"
+    try:
+        host = json.loads(st.stdout)["Self"]["DNSName"].rstrip(".")
+    except (ValueError, KeyError, TypeError):
+        host = ""
+    return ip.stdout.split()[0], host or ip.stdout.split()[0]
+
+
+def board_url(lineup: dict[str, Any]) -> str:
+    """The board's URL, or why it is not served (a string not starting with http)."""
+    tn = tailnet()
+    if isinstance(tn, str):
+        return tn
+    return f"http://{tn[1]}:{int(lineup.get('board_port') or 8797)}/"

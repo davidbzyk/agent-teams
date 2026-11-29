@@ -1,0 +1,17 @@
+# Changelog
+
+All notable changes to the plugins in this repository. Versions are per plugin.
+
+## agent-team 0.8.0 and issue-lanes 0.3.0 (first public release)
+
+- First release from this repository, moved out of a private plugin collection.
+- The person running the team is a setting: `AGENT_TEAM_HUMAN` names them on the board and in questions, and their seat is the name in lowercase (default `user`). `board.py block --human` marks a question for them. Board events from earlier versions are still read.
+- The Linux server setup is generic: `server/`, `launch/server`, `launch/server-from-mac` and `lineups/server.json`, with `ssh_host`, `host_repo` and `host_lineup` in the lineup and `AGENT_TEAM_SERVER_LINEUP` to point at your own.
+- `launch/mac` takes `AGENT_TEAM_MAC_LINEUP`, and runs go under `~/.local/state/agent-team/mac/runs` on a Mac and `~/.local/state/agent-team/lanes/runs` for issue lanes and alert triage, unless `TEAM_RUNS_ROOT` says otherwise (the server: `AGENT_TEAM_STATE`).
+- `launch/lanes` and issue-lanes' `lanes_up.py` find each other both in a git checkout and in a Claude Code plugin install. `AGENT_TEAM_DIR` and `ISSUE_LANES_DIR` override the lookup.
+- `cmux-orchestra-mac-layout` requires its ssh destination as an argument.
+- `launch/server-from-mac --check` only reads the server's lineup and board address. It used to run the server's starter, which started any missing seats.
+- The board takes comments from tailnet devices: it called `tailscale whois <ip> --json`, which the CLI rejects, so every tailnet post was refused.
+- The Postgres hint and the Mac setup steps link Homebrew's keg-only `postgresql@18`, so `psql` is on `PATH`.
+- The board page's font request carries no `Referer`, so the board's address does not reach the font host.
+- Mac runs can keep their record in Postgres, and the board page takes comments on any ticket, delivered to the seat holding it.

@@ -1,0 +1,177 @@
+"""server/cmux-orchestra-start-agents: the server's seats and their commands come from the plugin's
+lineup (lineups/server.json on lineups/server-roster.json), and the registry the server's orchestrator messages
+from is written from it. tmux is a fake that records its calls."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+PLUGIN = Path(__file__).resolve().parents[1]
+START = PLUGIN / "server" / "cmux-orchestra-start-agents"
+ROSTER = json.loads((PLUGIN / "lineups" / "server-roster.json").read_text())
+sys.path.insert(0, str(PLUGIN / "scripts"))
+import orchestra  # noqa: E402
+
+# the roster writes {model} and {reasoning}; what starts is each seat with them filled in
+FILLED = [orchestra.fill(s) for s in ROSTER["seats"]]
+SEATS =["orchestrator", *(f"agent{i}" for i in range(1, len(ROSTER["seats"]) + 1))]
+
+FAKE_TMUX = r"""#!/usr/bin/env python3
+import json, os, sys
+path = os.environ["FAKE_TMUX_STATE"]
+st = json.load(open(path))
+argv = sys.argv[1:]
+st["calls"].append(argv)
+cmd, code = argv[0], 0
+if cmd == "has-session":
+    code = 0 if argv[2].lstrip("=") in st["sessions"] else 1
+elif cmd == "new-session":
+    name = argv[argv.index("-s") + 1]
+    st["sessions"][name] = {"window": "@%d" % (len(st["sessions"]) + 1), "argv": argv}
+    print(st["sessions"][name]["window"])
+elif cmd == "list-windows":
+    pass  # no window of this session is in the asked directory
+elif cmd == "new-window":
+    print("@99")
+elif cmd == "set-option":
+    for s in st["sessions"].values():
+        if s["window"] == argv[argv.index("-t") + 1]:
+            s[argv[-2]] = argv[-1]
+elif cmd == "list-panes":
+    for i, (name, s) in enumerate(st["sessions"].items()):
+        launch = s.get("@orchestra-launch", "")
+        print("\t".join([name, "1", "1", "0", "%%%d" % i, s["window"], "$%d" % i, launch]))
+json.dump(st, open(path, "w"))
+sys.exit(code)
+"""
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    fake = tmp_path / "tmux"
+    fake.write_text(FAKE_TMUX)
+    fake.chmod(0o755)
+    state = tmp_path / "state.json"
+    state.write_text(json.dumps({"calls": [], "sessions": {}}))
+    work = tmp_path / "repo"
+    work.mkdir()
+    monkeypatch.setenv("FAKE_TMUX_STATE", str(state))
+    monkeypatch.setenv("ORCHESTRA_TMUX", f"{sys.executable} {fake}")
+    monkeypatch.setenv("ORCHESTRA_REGISTRY", str(tmp_path / "registry" / "agents.json"))
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    # The server's lineup without its Postgres store: these tests are about the seats, and must never
+    # reach the team's real database or state folder
+    monkeypatch.setenv("AGENT_TEAM_STATE", str(tmp_path / "agent-team"))
+    lineups = tmp_path / "lineups"
+    lineups.mkdir()
+    lineup = json.loads((PLUGIN / "lineups" / "server.json").read_text())
+    lineup.pop("store", None)
+    (lineups / "server.json").write_text(json.dumps(lineup))
+    (lineups / "server-roster.json").write_text((PLUGIN / "lineups" / "server-roster.json").read_text())
+    return {"state": state, "work": work, "registry": tmp_path / "registry" / "agents.json",
+            "lineup": lineups / "server.json"}
+
+
+def start(env, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [sys.executable, str(START), "--lineup", str(env["lineup"]), *args],
+        capture_output=True, text=True, env=os.environ,
+    )
+
+
+def state(env) -> dict:
+    return json.loads(env["state"].read_text())
+
+
+def test_the_seat_names_come_from_the_servers_roster(env):
+    r = start(env, "--names")
+    assert r.returncode == 0 and r.stdout.split() == SEATS
+    assert state(env)["calls"] == []  # asking for the names touches no session
+
+
+def test_a_dry_run_starts_nothing(env):
+    r = start(env, "--dry-run", str(env["work"]))
+    assert r.returncode == 0, r.stderr
+    lines = r.stdout.splitlines()
+    assert len(lines) == len(SEATS)
+    assert lines[1] == (
+        f"agent1: would start (new session) in {env['work']}: {FILLED[0]['command']}"
+    )
+    assert {c[0] for c in state(env)["calls"]} == {"has-session"}
+    assert not env["registry"].exists()
+
+
+def test_every_seat_starts_with_the_roster_command_and_the_registry_matches(env):
+    env["registry"].parent.mkdir()
+    env["registry"].write_text(
+        json.dumps(
+            {
+                "run": "11-20-26",
+                "agents": {"agent1": {"model": "old", "surface_id": "S1"}, "gone": {}},
+            }
+        )
+    )
+    r = start(env, "--refresh-routing", str(env["work"]))
+    assert r.returncode == 0, r.stderr
+    st = state(env)
+    assert list(st["sessions"]) == SEATS
+    deepseek = st["sessions"][SEATS[-1]]["argv"]
+    assert deepseek[-1] == f"exec {FILLED[-1]['command']}"
+    assert deepseek[deepseek.index("-c") + 1] == str(env["work"])
+    registry = json.loads(env["registry"].read_text())
+    assert registry["run"] == "11-20-26"  # what the Mac viewer wrote is kept
+    assert list(registry["agents"]) == ["agent1", *SEATS[:1], *SEATS[2:]]
+    one = registry["agents"]["agent1"]
+    assert (one["model"], one["command"], one["surface_id"]) == (
+        FILLED[0]["model"],
+        FILLED[0]["command"],
+        "S1",
+    )
+    lead = registry["agents"]["orchestrator"]
+    assert (lead["role"], lead["model"]) == ("orchestrator", ROSTER["orchestrator"]["model"])
+    assert all(a["tmux_target"].startswith("%") for a in registry["agents"].values())
+
+
+def test_a_seat_left_running_keeps_the_model_it_was_launched_with(env):
+    st = state(env)
+    st["sessions"] = {name: {"window": f"@{i}", "argv": []} for i, name in enumerate(SEATS)}
+    # agent2's selected window was launched with model X; the registry says another window's Y
+    x = {"cli": "claude", "model": "X", "reasoning": "high", "model_window": "x", "command": "claude --model X"}
+    st["sessions"]["agent2"]["@orchestra-launch"] = json.dumps(x)
+    env["state"].write_text(json.dumps(st))
+    env["registry"].parent.mkdir()
+    env["registry"].write_text(
+        json.dumps(
+            {
+                "agents": {
+                    "orchestrator": {"model": "claude-fable-5", "command": "old"},
+                    "agent2": {"model": "Y", "command": "claude --model Y"},
+                }
+            }
+        )
+    )
+    r = start(env, "--missing-only", "--refresh-routing", str(env["work"]))
+    assert r.returncode == 0, r.stderr
+    registry = json.loads(env["registry"].read_text())["agents"]
+    lead = registry["orchestrator"]
+    assert (lead["model"], lead["command"]) == ("claude-fable-5", "old")  # what really runs
+    assert lead["tmux_target"].startswith("%") and lead["role"] == "orchestrator"
+    assert (registry["agent2"]["model"], registry["agent2"]["command"]) == ("X", "claude --model X")
+    # a running seat with no record takes the lineup's, the best there is to go on
+    assert registry["agent1"]["model"] == ROSTER["seats"][0]["model"]
+
+
+def test_missing_only_leaves_a_running_seat_alone(env):
+    st = state(env)
+    st["sessions"] = {name: {"window": "@1", "argv": []} for name in SEATS[:-1]}
+    env["state"].write_text(json.dumps(st))
+    r = start(env, "--missing-only", str(env["work"]))
+    assert r.returncode == 0, r.stderr
+    started = [c for c in state(env)["calls"] if c[0] == "new-session"]
+    assert [c[c.index("-s") + 1] for c in started] == [SEATS[-1]]

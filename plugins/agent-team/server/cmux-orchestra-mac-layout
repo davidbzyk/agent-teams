@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Called over ssh by server/cmux-server-orchestra on the Mac, from this repo's checkout on the server.
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+
+setup=(--missing-only)
+if [[ "${1-}" == --directory ]]; then
+    if [[ -z "${2-}" ]]; then
+        printf '%s\n' 'Usage: cmux-orchestra-mac-layout [--directory path] ssh-destination' >&2
+        exit 2
+    fi
+    setup=("$2")
+    shift 2
+fi
+if [[ -z "${1-}" ]]; then
+    printf '%s\n' 'Usage: cmux-orchestra-mac-layout [--directory path] ssh-destination' >&2
+    exit 2
+fi
+destination=$1
+
+here=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
+"$here/cmux-orchestra-start-agents" --refresh-routing "${setup[@]}"
+names=$("$here/cmux-orchestra-start-agents" --names | jq -Rn '[inputs]')
+jq -cn --arg destination "$destination" --argjson names "$names" '
+    def ssh_attach($name):
+        ("exec env -u TMUX -u TMUX_PANE /usr/bin/tmux -L default attach-session -E -t "
+            + (("=" + $name) | @sh)) as $remote
+        | "ssh -tt -- \($destination | @sh) \($remote | @sh)";
+
+    {pane: {surfaces: [
+        $names[] as $name
+        | {type: "terminal", name: $name, command: ssh_attach($name), focus: ($name == "orchestrator")}
+    ]}}
+'

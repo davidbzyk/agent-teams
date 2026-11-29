@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Start (or top up) the issue lanes on this Mac: one cmux local-tmux session per seat of
+# issue-lanes' lineups/lanes.json.
+#   launch/lanes [--dry-run] [--fresh] [--roster] [more lanes_up.py options]
+# Run it in a terminal inside this Mac's cmux, never over ssh. --dry-run starts nothing.
+set -euo pipefail
+
+plugin=$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/.." && pwd -P)
+# A checkout keeps plugins/issue-lanes beside plugins/agent-team; a plugin install keeps
+# <marketplace>/issue-lanes/<version> beside <marketplace>/agent-team/<version>.
+lanes_up=${ISSUE_LANES_DIR:+$ISSUE_LANES_DIR/scripts/lanes_up.py}
+if [[ -z $lanes_up && -f $plugin/../issue-lanes/scripts/lanes_up.py ]]; then
+    lanes_up=$plugin/../issue-lanes/scripts/lanes_up.py
+fi
+if [[ -z $lanes_up ]]; then
+    lanes_up=$(ls -td "$plugin"/../../issue-lanes/*/scripts/lanes_up.py 2>/dev/null | head -n 1 || true)
+fi
+if [[ -z $lanes_up || ! -f $lanes_up ]]; then
+    echo 'launch/lanes: issue-lanes not found; install the issue-lanes plugin or set ISSUE_LANES_DIR' >&2
+    exit 1
+fi
+exec python3 "$lanes_up" "$@"

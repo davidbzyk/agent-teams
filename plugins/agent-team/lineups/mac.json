@@ -1,0 +1,10 @@
+{
+  "lineup": "mac",
+  "host": "this Mac: tabs of the cmux app (launch/mac, orchestra.py up)",
+  "roster": "mac-roster.json",
+  "seat": "agent",
+  "workspace": "Mac Orchestra",
+  "store": "postgresql:///agent_team",
+  "board_port": 8797,
+  "board_bind": "127.0.0.1"
+}

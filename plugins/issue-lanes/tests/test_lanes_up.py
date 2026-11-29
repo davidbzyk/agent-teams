@@ -1,0 +1,511 @@
+"""lanes_up.py on this Mac: `cmux local-tmux start <seat>` per seat, which opens one tab per seat
+in the lanes workspace, the start line typed into each new session, and a roster that T send
+reads over tmux."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import stat
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+PLUGIN = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PLUGIN / "scripts"))
+sys.path.insert(0, str(PLUGIN.parent / "agent-team" / "scripts"))
+import lanes_up
+import team
+
+SOCK = "/fake/.cmux/local-tmux/server.sock"
+
+# cmux 0.65: `local-tmux start NAME` from outside a terminal opens a tab attached to NAME next to
+# the caller ($CMUX_WORKSPACE_ID), or reuses NAME and its tab when they exist; a new workspace
+# comes with one blank tab; closing a tab leaves its session running
+FAKE_CMUX = r"""#!{python}
+import json, os, sys
+from pathlib import Path
+
+path = Path(os.environ["FAKE_STATE"])
+st = json.loads(path.read_text()) if path.exists() else {"sessions": [], "workspaces": [], "n": 0}
+argv = sys.argv[1:]
+sock = os.environ["FAKE_SOCK"]
+
+
+def ref(kind):
+    st["n"] += 1
+    return "%s:%d" % (kind, st["n"])
+
+
+def surfaces():
+    return [s for w in st["workspaces"] for s in w["panes"][0]["surfaces"]]
+
+
+if argv[:2] == ["local-tmux", "start"]:
+    name, cwd = argv[2], argv[argv.index("--cwd") + 1]
+    assert "CMUX_SURFACE_ID" not in os.environ and "CMUX_PANEL_ID" not in os.environ
+    ws = next(w for w in st["workspaces"] if w["id"] == os.environ["CMUX_WORKSPACE_ID"])
+    sess = next((s for s in st["sessions"] if s["name"] == name), None)
+    if not sess:
+        sess = {"name": name, "cwd": cwd, "typed": "", "entered": False, "surface": None}
+        st["sessions"].append(sess)
+    if not any(s["id"] == sess["surface"] for s in surfaces()):
+        sid = "UUID-" + ref("s")
+        ws["panes"][0]["surfaces"].append({"ref": ref("surface"), "id": sid, "title": "Terminal"})
+        sess["surface"] = sid
+    print("OK session=%s surface=%s mode=local-tmux" % (name, sess["surface"]))
+elif argv[:1] == ["rename-tab"]:
+    sid = argv[argv.index("--surface") + 1]
+    next(s for s in surfaces() if s["id"] == sid)["title"] = argv[-1]
+elif argv[:1] == ["close-surface"]:
+    r = argv[argv.index("--surface") + 1]
+    for w in st["workspaces"]:
+        w["panes"][0]["surfaces"] = [s for s in w["panes"][0]["surfaces"] if s["ref"] != r]
+elif argv[:2] == ["local-tmux", "close"]:
+    st["sessions"] = [s for s in st["sessions"] if s["name"] != argv[2]]
+    st.setdefault("closed", []).append(argv[2])
+    print("OK closed session=" + argv[2])
+elif argv[:3] == ["local-tmux", "list", "--json"]:
+    rows = [{"session_name": s["name"], "live": True} for s in st["sessions"]]
+    rows.append({"session_name": "lane5", "live": False})  # a dead row is not a session
+    rows.append({"session_name": "someone-else", "live": True})
+    print(json.dumps({"count": len(rows), "sessions": rows, "socket_path": sock}))
+elif argv[:1] == ["tree"]:
+    print(json.dumps({"caller": {}, "windows": [{"ref": "window:1", "workspaces": st["workspaces"]}]}))
+elif argv[:2] == ["workspace", "create"]:
+    st["workspaces"].append({"ref": ref("workspace"), "id": "WS-" + ref("w"),
+                             "title": argv[argv.index("--name") + 1],
+                             "panes": [{"ref": ref("pane"), "surfaces": [
+                                 {"ref": ref("surface"), "id": "blank", "title": "Terminal"}]}]})
+    print("OK " + st["workspaces"][-1]["ref"])
+elif argv[:1] == ["close-workspace"]:
+    r = argv[argv.index("--workspace") + 1]
+    st["workspaces"] = [w for w in st["workspaces"] if w["ref"] != r]
+else:
+    sys.exit(3)
+path.write_text(json.dumps(st))
+"""
+
+FAKE_TMUX = r"""#!{python}
+import json, os, sys
+from pathlib import Path
+
+path = Path(os.environ["FAKE_STATE"])
+st = json.loads(path.read_text())
+argv = sys.argv[1:]
+assert argv[:2] == ["-S", os.environ["FAKE_SOCK"]], argv
+if argv[2] == "display-message":
+    name = argv[argv.index("-t") + 1].strip("=:")
+    print(next(s for s in st["sessions"] if s["name"] == name).get("created", "100"))
+    sys.exit(0)
+assert argv[2:4] == ["send-keys", "-t"], argv
+s = next(s for s in st["sessions"] if s["name"] == argv[4])
+if argv[5:7] == ["-l", "--"]:
+    s["typed"] += argv[7]
+else:
+    s["entered"] = argv[5] == "Enter"
+path.write_text(json.dumps(st))
+"""
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    for name, src in (("cmux", FAKE_CMUX), ("tmux", FAKE_TMUX)):
+        (bindir / name).write_text(src.replace("{python}", sys.executable))
+    for cli in ("claude", "codex", "agy", "pi"):
+        (bindir / cli).write_text("#!/bin/sh\nexit 0\n")
+    for p in bindir.iterdir():
+        p.chmod(p.stat().st_mode | stat.S_IXUSR)
+    monkeypatch.setenv("PATH", f"{bindir}:/usr/bin:/bin")
+    monkeypatch.setenv("LANES_CMUX", str(bindir / "cmux"))
+    monkeypatch.setenv("LANES_TMUX", str(bindir / "tmux"))
+    monkeypatch.setenv("LANES_HOST", "MacBookPro")
+    monkeypatch.setenv("ORCHESTRA_WATCH", "0")  # no background watcher in tests
+    monkeypatch.setenv("BOARD_LIVE", "0")
+    monkeypatch.setenv(
+        "CMUX_SURFACE_ID", "the-callers-tab"
+    )  # the start calls must drop it
+    monkeypatch.setenv("CMUX_SOCKET_PATH", "/fake/cmux.sock")  # a terminal inside cmux
+    monkeypatch.setenv("FAKE_STATE", str(tmp_path / "state.json"))
+    monkeypatch.setenv("FAKE_SOCK", SOCK)
+    monkeypatch.setenv("LANES_PAUSE", "0")
+    monkeypatch.setenv("LANES_TAILSCALE", str(bindir / "no-tailscale"))  # no tailnet
+    work = tmp_path / "work"
+    work.mkdir()
+    return {"tmp": tmp_path, "work": work, "runs": tmp_path / "runs"}
+
+
+def up(env, *extra: str) -> int:
+    return lanes_up.main(
+        ["--dir", str(env["work"]), "--runs-root", str(env["runs"]), *extra]
+    )
+
+
+def state(env) -> dict:
+    return json.loads((env["tmp"] / "state.json").read_text())
+
+
+def save(env, st: dict) -> None:
+    (env["tmp"] / "state.json").write_text(json.dumps(st))
+
+
+def sessions(env) -> dict[str, dict]:
+    return {s["name"]: s for s in state(env)["sessions"]}
+
+
+def tabs(env, title: str = "Issue Lanes") -> list[str]:
+    (ws,) = [w for w in state(env)["workspaces"] if w["title"] == title]
+    return [s["title"] for s in ws["panes"][0]["surfaces"]]
+
+
+SEATS = ["orchestrator", *(f"lane{n}" for n in range(1, 12)), "watch"]
+ALL = [*SEATS, "board"]
+
+
+def test_one_tab_per_seat_named_after_it_and_no_blank_tab(env, capsys):
+    assert up(env) == 0
+    assert (
+        "workspace 'Issue Lanes': started 14, 0 were running" in capsys.readouterr().out
+    )
+    assert tabs(env) == ALL
+
+
+def test_the_start_line_is_typed_into_each_new_session(env, capsys):
+    assert up(env) == 0
+    run = Path(capsys.readouterr().out.splitlines()[0])
+    assert run.parent == env["runs"] and run.name.endswith("-macbookpro")
+    got = sessions(env)
+    assert list(got) == ALL
+    for tab in SEATS:
+        s = got[tab]
+        assert s["cwd"] == str(env["work"]) and s["entered"]
+        assert s["typed"].startswith(f"export TEAM_SEAT={tab} TEAM_RUN={run}; ")
+    assert "board.py" in got["board"]["typed"]
+    assert (run / "brief.md").read_text().startswith(f"# Lane brief, run {run.name}")
+
+
+def test_the_roster_lets_t_send_reach_each_seat_by_its_session(env, capsys):
+    assert up(env) == 0
+    run = Path(capsys.readouterr().out.splitlines()[0])
+    roster = json.loads((run / "agents.json").read_text())
+    assert (roster["transport"], roster["tmux_socket"]) == ("tmux", SOCK)
+    assert roster["agents"]["lane9"]["tmux_target"] == "lane9"
+    term = team.terminal(team.parse_roster(roster))
+    assert isinstance(term, team.Tmux) and term.base[-2:] == ["-S", SOCK]
+
+
+def test_running_it_again_with_the_tabs_open_changes_nothing(env, capsys):
+    assert up(env) == 0
+    first = capsys.readouterr().out.splitlines()[0]
+    assert up(env) == 0
+    out = capsys.readouterr().out
+    assert out.splitlines()[0] == first  # the same run folder
+    assert "started 0, 14 were running" in out
+    assert tabs(env) == ALL  # no tab doubled
+
+
+def test_after_the_tabs_close_a_rerun_reopens_them_and_types_only_new_seats(
+    env, capsys
+):
+    assert up(env) == 0
+    capsys.readouterr()
+    st = state(env)
+    st["workspaces"] = []  # the user closed the workspace: the sessions keep running
+    st["sessions"] = [s for s in st["sessions"] if s["name"] != "lane4"]
+    next(s for s in st["sessions"] if s["name"] == "lane1")["typed"] = "already running"
+    save(env, st)
+    assert up(env) == 0
+    assert "started 1, 13 were running" in capsys.readouterr().out
+    assert tabs(env) == ALL
+    assert sessions(env)["lane4"]["typed"].startswith("export TEAM_SEAT=lane4 ")
+    assert sessions(env)["lane1"]["typed"] == "already running"
+
+
+def test_fresh_closes_the_seats_and_starts_the_lineup_in_a_new_run(env, capsys):
+    assert up(env) == 0
+    first = capsys.readouterr().out.splitlines()[0]
+    assert up(env, "--fresh") == 0
+    second = capsys.readouterr().out.splitlines()[0]
+    assert second != first and Path(first).exists()  # the old run folder is kept
+    got = sessions(env)
+    assert len(got) == 14 and f"TEAM_RUN={second}" in got["lane1"]["typed"]
+    assert sorted(state(env)["closed"]) == sorted(ALL)  # never someone else's session
+    assert tabs(env) == ALL
+
+
+def test_a_dry_run_opens_nothing(env, capsys):
+    assert up(env, "--dry-run") == 0
+    out = capsys.readouterr().out
+    assert (
+        "local-tmux start lane1 --cwd" in out and "then types: export TEAM_SEAT" in out
+    )
+    assert state(env)["workspaces"] == [] and not env["runs"].exists()
+
+
+def test_outside_a_cmux_terminal_it_starts_nothing(env, capsys, monkeypatch):
+    assert up(env) == 0
+    capsys.readouterr()
+    before = state(env)
+    monkeypatch.delenv("CMUX_SOCKET_PATH")  # an ssh shell, say
+    assert up(env, "--fresh") == 2
+    assert "inside this Mac's cmux" in capsys.readouterr().err
+    assert state(env) == before  # not even --fresh closed a seat
+    assert up(env, "--dry-run") == 0  # a dry run still works anywhere
+
+
+def test_the_workspace_title_can_be_set(env, capsys):
+    assert up(env, "--workspace", "Lanes") == 0
+    assert tabs(env, "Lanes") == ALL
+
+
+def hand_started(env, names: list[str]) -> None:
+    """Seats the user started by hand: local-tmux sessions named after them, no tab of ours."""
+    rows = [{"name": t, "cwd": "~", "typed": "", "entered": True} for t in names]
+    save(env, {"sessions": rows, "workspaces": [], "n": 0})
+
+
+def tailnet(env, monkeypatch, port: str = "9") -> None:
+    fake = env["tmp"] / "bin" / "tailscale-fake"
+    me = {"Self": {"TailscaleIPs": ["127.0.0.1", "fd7a::1"], "DNSName": ""}}
+    fake.write_text(f"#!/bin/sh\necho '{json.dumps(me)}'\n")
+    fake.chmod(0o755)
+    monkeypatch.setenv("LANES_TAILSCALE", str(fake))
+    monkeypatch.setenv("LANES_BOARD_PORT", port)  # nothing listens there
+
+
+def test_roster_writes_the_team_for_seats_started_by_hand_and_touches_none(
+    env, capsys, monkeypatch
+):
+    monkeypatch.delenv("CMUX_SOCKET_PATH")  # it starts nothing, so it runs anywhere
+    hand_started(env, ALL[:-2])  # watch and board not started
+    assert up(env, "--roster") == 0
+    out = capsys.readouterr().out.splitlines()
+    run = Path(out[0])
+    assert out[1] == "roster: " + " ".join(ALL[:-2])
+    assert out[2] == "not running, so not in the roster: watch board"
+    roster = json.loads((run / "agents.json").read_text())
+    assert list(roster["agents"]) == SEATS[:-1]
+    assert (roster["transport"], roster["tmux_socket"]) == ("tmux", SOCK)
+    assert roster["agents"]["lane9"]["tmux_target"] == "lane9"
+    assert (run / "brief.md").exists() and (run / "board.md").exists()
+    assert all(not s["typed"] for s in sessions(env).values())  # nothing typed
+    assert state(env)["workspaces"] == [] and "closed" not in state(env)
+
+
+def test_roster_says_so_when_no_seat_is_running(env, capsys):
+    assert up(env, "--roster") == 2
+    assert "no seat of this lineup is running here" in capsys.readouterr().err
+
+
+def test_roster_cannot_be_fresh(env, capsys):
+    hand_started(env, ALL)
+    assert up(env, "--roster", "--fresh") == 2
+    assert "can't be --fresh" in capsys.readouterr().err
+    assert len(sessions(env)) == len(ALL)  # nothing closed
+
+
+def test_roster_gives_the_board_line_when_the_board_page_is_not_served(
+    env, capsys, monkeypatch
+):
+    tailnet(env, monkeypatch)
+    hand_started(env, ALL)
+    assert up(env, "--roster") == 0
+    out = capsys.readouterr().out
+    assert "the board page isn't served yet" in out
+    assert "-m http.server 9 --bind 127.0.0.1 --directory" in out
+
+
+def test_the_board_session_serves_the_board_page_on_the_tailnet(
+    env, capsys, monkeypatch
+):
+    tailnet(env, monkeypatch, "8799")
+    assert up(env) == 0
+    out = capsys.readouterr().out
+    run = Path(out.splitlines()[0])
+    typed = sessions(env)["board"]["typed"]
+    assert f"-m http.server 8799 --bind 127.0.0.1 --directory {run}" in typed
+    assert "board.py" in typed  # and it still shows the board
+    assert (
+        "board page from any Mac on the tailnet: http://127.0.0.1:8799/board.html"
+        in out
+    )
+
+
+def test_without_tailscale_the_board_only_shows(env, capsys):
+    assert up(env) == 0
+    capsys.readouterr()
+    typed = sessions(env)["board"]["typed"]
+    assert "http.server" not in typed and "board.py" in typed
+
+
+def test_roster_replaces_an_old_roster_that_names_other_sessions_and_models(
+    env, capsys
+):
+    hand_started(env, ALL)
+    old = env["runs"] / "11-18-26-studio-e"
+    old.mkdir(parents=True)
+    stale = {
+        "run": old.name,
+        "transport": "tmux",
+        "tmux_socket": SOCK,
+        "lanes_workspace": "Issue Lanes",
+        "agents": {
+            t: {"tmux_target": f"lanes-{t}", "model": "deepseek-v4-pro"} for t in SEATS
+        },
+    }
+    (old / "agents.json").write_text(json.dumps(stale))
+    assert up(env, "--roster", "--run", old.name) == 0
+    out = capsys.readouterr().out
+    assert "roster changed: the old one is kept as" in out
+    roster = json.loads((old / "agents.json").read_text())
+    assert {a["tmux_target"] for a in roster["agents"].values()} == set(SEATS)
+    assert roster["agents"]["lane11"]["model"] == "deepseek-flash"
+    assert all(not s["typed"] for s in sessions(env).values())  # still touches no seat
+
+
+def test_roster_keeps_the_model_a_running_seat_was_started_with(env, capsys):
+    assert up(env) == 0
+    run = Path(capsys.readouterr().out.splitlines()[0])
+    path = run / "agents.json"
+    recorded = json.loads(path.read_text())
+    was = {
+        "model": "gpt-6.2-sol",
+        "command": "codex --model gpt-6.2-sol",
+        "cli": "codex",
+    }
+    recorded["agents"]["lane3"] |= was  # lane3 was started before the lineup changed
+    path.write_text(json.dumps(recorded))
+    assert up(env, "--roster") == 0
+    out = capsys.readouterr().out
+    assert (
+        "kept the model each was started with: lane3 (gpt-6.2-sol, the lineup has"
+        in out
+    )
+    after = json.loads(path.read_text())["agents"]
+    assert {k: after["lane3"][k] for k in was} == was
+    assert (
+        after["lane4"] == recorded["agents"]["lane4"]
+    )  # an unchanged seat is as it was
+    # lane3 is closed and started again: a new session, so it takes the lineup's model
+    st = state(env)
+    next(s for s in st["sessions"] if s["name"] == "lane3")["created"] = "200"
+    save(env, st)
+    assert up(env, "--roster") == 0
+    assert "kept the model" not in capsys.readouterr().out
+    assert json.loads(path.read_text())["agents"]["lane3"]["model"] != "gpt-6.2-sol"
+
+
+TRIAGE = (
+    Path(lanes_up.__file__).resolve().parents[2]
+    / "agent-team"
+    / "lineups"
+    / "alert-triage.json"
+)
+TRIAGE_SEATS = [
+    "orchestrator",
+    "opus",
+    "sonnet",
+    "haiku",
+    "sol",
+    "terra",
+    "luna",
+    "deepseek",
+    "grok",
+]
+
+
+def triage_env(env):
+    for cli in ("grok",):
+        exe = env["tmp"] / "bin" / cli
+        exe.write_text("#!/bin/sh\nexit 0\n")
+        exe.chmod(0o755)
+
+
+def test_alert_triage_runs_beside_another_team_on_the_same_mac(env, capsys):
+    triage_env(env)
+    assert up(env) == 0  # the lanes: sessions orchestrator, lane1, ..., board
+    capsys.readouterr()
+    assert up(env, "--lineup", str(TRIAGE)) == 0
+    out = capsys.readouterr().out
+    assert "workspace 'Alert Triage': started 10, 0 were running" in out
+    run = Path(out.splitlines()[0])
+    assert tabs(env, "Alert Triage") == [
+        *TRIAGE_SEATS,
+        "board",
+    ]  # tabs keep the plain names
+    got = sessions(env)
+    for seat in TRIAGE_SEATS:
+        assert got[f"triage-{seat}"]["typed"].startswith(
+            f"export TEAM_SEAT={seat} TEAM_RUN={run}; "
+        )
+    assert "http.server" not in got["triage-board"]["typed"]  # no tailnet in tests
+    assert (
+        str(run) not in got["orchestrator"]["typed"]
+    )  # the lanes' own seats are untouched
+    roster = json.loads((run / "agents.json").read_text())
+    assert roster["agents"]["grok"]["tmux_target"] == "triage-grok"
+    assert (
+        (run / "brief.md")
+        .read_text()
+        .startswith(f"# Alert Triage brief, run {run.name}")
+    )
+    assert roster["agents"]["terra"]["reasoning"] == "high"
+    assert tabs(env) == ALL
+    assert up(env, "--lineup", str(TRIAGE)) == 0  # again: nothing new
+    assert "started 0, 10 were running" in capsys.readouterr().out
+
+
+def test_alert_triage_serves_its_board_on_its_own_port(env, capsys, monkeypatch):
+    triage_env(env)
+    tailnet(env, monkeypatch)
+    monkeypatch.delenv("LANES_BOARD_PORT")
+    assert up(env, "--lineup", str(TRIAGE)) == 0
+    assert "http.server 8798 " in sessions(env)["triage-board"]["typed"]
+    monkeypatch.setitem(lanes_up.PORT, "lineup", 0)
+
+
+def test_a_bad_sessions_prefix_is_refused(env, capsys):
+    triage_env(env)
+    bad = env["tmp"] / "bad.json"
+    bad.write_text(
+        json.dumps({**json.loads(TRIAGE.read_text()), "sessions": "has space"})
+    )
+    assert up(env, "--lineup", str(bad)) == 2
+    assert "`sessions` must be a short name" in capsys.readouterr().err
+
+
+def test_agent_team_is_found_in_a_plugin_install(tmp_path):
+    # Claude Code installs each plugin at <cache>/<marketplace>/<plugin>/<version>; the newest
+    # agent-team beside issue-lanes is the one the lanes run on.
+    mkt = tmp_path / "cache" / "agent-teams"
+    here = mkt / "issue-lanes" / "0.3.0" / "scripts"
+    here.mkdir(parents=True)
+    shutil.copy(lanes_up.__file__, here / "lanes_up.py")
+    real = PLUGIN.parent / "agent-team" / "scripts"
+    for version, age in (("0.7.0", 1000), ("0.8.0", 0)):
+        d = mkt / "agent-team" / version
+        d.mkdir(parents=True)
+        (d / "scripts").symlink_to(real, target_is_directory=True)
+        os.utime(d, (time.time() - age, time.time() - age))
+    env = {k: v for k, v in os.environ.items() if k != "AGENT_TEAM_DIR"}
+    got = subprocess.run(
+        [sys.executable, str(here / "lanes_up.py"), "--agent-team"],
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    assert got.returncode == 0 and got.stdout == f"{mkt / 'agent-team' / '0.8.0'}\n"
+    env["AGENT_TEAM_DIR"] = str(PLUGIN.parent / "agent-team")
+    got = subprocess.run(
+        [sys.executable, str(here / "lanes_up.py"), "--agent-team"],
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    assert got.stdout == f"{(PLUGIN.parent / 'agent-team').resolve()}\n"

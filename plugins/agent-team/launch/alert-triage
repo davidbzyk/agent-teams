@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Start (or top up) the Alert Triage team on this Mac: one cmux local-tmux session per seat of
+# lineups/alert-triage.json, each a tab of the "Alert Triage" workspace, plus the board.
+#   launch/alert-triage [--dry-run] [--fresh] [--roster] [--dir REPO] [more lanes_up.py options]
+# Run it in a terminal inside this Mac's cmux, never over ssh. --dry-run starts nothing.
+# The sessions are named triage-<seat>, so this team can run beside any other team on the Mac.
+# Running it again after a restart reopens the missing tabs and starts only the seats that are gone.
+set -euo pipefail
+
+plugin=$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/.." && pwd -P)
+exec "$plugin/launch/lanes" --lineup "$plugin/lineups/alert-triage.json" "$@"

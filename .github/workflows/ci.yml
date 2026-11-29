@@ -1,0 +1,27 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Postgres server binaries for the store tests
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q postgresql
+          echo "/usr/lib/postgresql/$(ls /usr/lib/postgresql | sort -rn | head -n 1)/bin" >> "$GITHUB_PATH"
+      - name: Tests
+        run: uvx --python ${{ matrix.python }} pytest -q -p no:cacheprovider plugins/agent-team/tests plugins/issue-lanes/tests

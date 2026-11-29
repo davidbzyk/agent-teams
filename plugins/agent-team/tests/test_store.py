@@ -1,0 +1,94 @@
+"""store.py on Postgres: comments are the team's and kept in order, and a team's run is found by
+the workspace its roster names."""
+
+from __future__ import annotations
+
+import sys
+from datetime import datetime
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import store
+
+
+def make(tmp: Path, dsn: str, run_id: str, team: str = "mac") -> store.PgStore:
+    return store.new_run(tmp / run_id, dsn, team, run_id, tmp / f"{team}.lock")
+
+
+def test_comments_are_kept_in_order_per_ticket(tmp_path, pg_dsn):
+    s = make(tmp_path, pg_dsn, "r1")
+    s.append_comment("T1", "user", "Use the newest-first sort")
+    s.append_comment("T2", "agent1", "on it")
+    s.append_comment("T1", "agent1", "line one\nline two")
+    got = s.comments("T1")
+    assert [(c["by"], c["body"]) for c in got] == [
+        ("user", "Use the newest-first sort"),
+        ("agent1", "line one\nline two"),
+    ]
+    assert all(c["ticket"] == "T1" for c in got) and got[0]["n"] < got[1]["n"]
+    every = s.comments()
+    assert [c["ticket"] for c in every] == ["T1", "T2", "T1"]
+    assert all(isinstance(datetime.fromisoformat(c["ts"]), datetime) for c in every)
+
+
+def test_comments_are_the_teams_not_the_runs(tmp_path, pg_dsn):
+    make(tmp_path, pg_dsn, "r1").append_comment("T1", "user", "first run")
+    assert [c["body"] for c in make(tmp_path, pg_dsn, "r2").comments("T1")] == ["first run"]
+    assert make(tmp_path, pg_dsn, "b1", team="server").comments() == []
+
+
+def test_run_for_workspace_prefers_the_ref_then_the_newest_title(tmp_path, pg_dsn):
+    r1 = make(tmp_path, pg_dsn, "r1")
+    r1.write_roster({"workspace": "workspace:1", "workspace_title": "Mac Orchestra", "agents": {}})
+    r2 = make(tmp_path, pg_dsn, "r2")
+    r2.write_roster({"workspace": "workspace:2", "workspace_title": "Mac Orchestra", "agents": {}})
+    other = make(tmp_path, pg_dsn, "b1", team="server")
+    other.write_roster({"workspace": "workspace:9", "workspace_title": "Mac Orchestra", "agents": {}})
+
+    find = lambda ref, title="Mac Orchestra": store.run_for_workspace(pg_dsn, "mac", ref, title)  # noqa: E731
+    assert find("workspace:1") == tmp_path / "r1"
+    assert find("workspace:9") == tmp_path / "r2"  # the server's workspace:9 is not this team's
+    assert find("workspace:9", "Another") is None
+    (tmp_path / "r2" / "store.json").unlink()
+    assert find("workspace:9") == tmp_path / "r1"
+    assert find(None, None) is None
+
+
+def test_run_for_workspace_needs_the_title_with_the_ref(tmp_path, pg_dsn):
+    r1 = make(tmp_path, pg_dsn, "r1")
+    r1.write_roster({"workspace": "workspace:1", "workspace_title": "Mac Orchestra", "agents": {}})
+    # after a cmux restart workspace:1 can be another workspace: the ref alone is not this run's
+    assert store.run_for_workspace(pg_dsn, "mac", "workspace:1", "Another") is None
+
+
+def test_run_ids_and_team_has_runs(tmp_path, pg_dsn):
+    assert store.run_ids(pg_dsn) == set() and not store.team_has_runs(pg_dsn, "mac")
+    make(tmp_path, pg_dsn, "r1")
+    make(tmp_path, pg_dsn, "b1", team="server")
+    assert store.run_ids(pg_dsn) == {"r1", "b1"}
+    assert store.team_has_runs(pg_dsn, "mac") and not store.team_has_runs(pg_dsn, "other")
+
+
+def test_a_file_runs_logbook_rows_leave_out_the_tables_header(tmp_path):
+    template = Path(__file__).resolve().parents[1] / "templates" / "team-run" / "logbook.md"
+    text = template.read_text() + "\n| 11-27 10:00 | agent1 | started | T1 |\n"
+    (tmp_path / "logbook.md").write_text(text)
+    assert store.FileStore(tmp_path).log_rows(0) == ["| 11-27 10:00 | agent1 | started | T1 |"]
+    (tmp_path / "logbook.md").write_text("| when | who | event | detail |\n|---|---|---|---|\n")
+    assert store.FileStore(tmp_path).log_rows(0) == []
+
+
+def test_run_for_workspace_prefers_the_workspace_id(tmp_path, pg_dsn):
+    # a ref is reused after a cmux restart; the workspace's id is its own
+    make(tmp_path, pg_dsn, "r1").write_roster({
+        "workspace": "workspace:1", "workspace_id": "ID-A", "workspace_title": "Mac Orchestra",
+        "agents": {}})
+    make(tmp_path, pg_dsn, "r2").write_roster({
+        "workspace": "workspace:2", "workspace_id": "ID-B", "workspace_title": "Mac Orchestra",
+        "agents": {}})
+    find = lambda ref, wid, title="Mac Orchestra": store.run_for_workspace(  # noqa: E731
+        pg_dsn, "mac", ref, title, wid)
+    assert find("workspace:1", "ID-B") == tmp_path / "r2"  # r2's workspace got r1's old ref
+    assert find("workspace:2", "ID-A") == tmp_path / "r1"  # the older run, by its id
+    assert find("workspace:1", "ID-C") == tmp_path / "r2"  # an id no run recorded: the newest
+    assert find("workspace:7", "ID-A", "Renamed") == tmp_path / "r1"  # the id outlives a rename

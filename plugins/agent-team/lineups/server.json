@@ -1,0 +1,10 @@
+{
+  "lineup": "server",
+  "host": "the Linux server: one tmux session per seat (launch/server, server/tmux-orchestra, server/cmux-orchestra)",
+  "roster": "server-roster.json",
+  "seat": "agent",
+  "store": "postgresql:///agent_team?port=5433",
+  "board_port": 8797,
+  "ssh_host": "server",
+  "host_repo": "~/Projects/agent-teams"
+}

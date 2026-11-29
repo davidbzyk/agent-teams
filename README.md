@@ -1,0 +1,115 @@
+# agent-teams
+
+Run a mixed team of coding agents on one large change, or on a queue of GitHub issues, without losing track of who is doing what.
+
+Running subagents with minimal visibility doesn't always end well. Keeping them coordinated is the hard part: who holds which ticket, which seat went quiet an hour ago, whose PR is waiting on review, and which model actually did the work well. These two Claude Code plugins give the team a shared board, a message path between seats, and a record of every run. One orchestrator seat assigns the work and merges the PRs. You can switch tabs in cmux to see what they are up to. The orchestrator grades each agent so you can keep track of who does what best.
+
+[![The demo at four times speed: a Mac team of eleven seats in one cmux workspace, then the same view of a Linux server's team](docs/media/agent-teams-demo.gif)](docs/media/agent-teams-demo.mp4)
+
+▶ **[Watch the full 50-second demo](docs/media/agent-teams-demo.mp4)**: a Mac team of eleven seats in one cmux workspace, then the same view of a Linux server's team. Parts of the recording are blurred.
+
+| The live board | Tickets and grades |
+|---|---|
+| ![The live board: seats, what each one holds, and report cards per seat](docs/media/board.png) | ![The board during a Mac run: tickets taken, questions waiting on the user, and scores by model](docs/media/board-tickets.png) |
+
+## What's in it
+
+| Plugin | What it does |
+|---|---|
+| [`agent-team`](plugins/agent-team) | Plans a large change as an epic of one-PR specs (question-and-answer rounds, a recommendation on every question), then builds it with a team of seats. Seats run as tabs of one cmux workspace on a Mac, or as tmux sessions on a Linux server you watch from the Mac. Includes the board, report cards, messages and recovery tools. |
+| [`issue-lanes`](plugins/issue-lanes) | Carries GitHub issues to ready-to-merge PRs, one issue per lane, each lane a cmux local-tmux session on one Mac. Lanes check that the issue still happens, plan, build, open the PR and carry it through review. They never merge. |
+
+The seats can be any mix of Claude Code, Codex, Antigravity (`agy`), Grok and pi. Each seat's model and command come from a roster file you edit.
+
+## How it works
+
+```
+lineup.json ──> roster.json ──> seats (one tab or tmux session each)
+                                  │
+            orchestrator ─ board.py take/put/block ─┤
+                                  │                 │
+                         team.py send (messages)    store: Postgres or files
+                                  │                 │
+                                  └──> live board page (comments go to the seat holding the ticket)
+```
+
+- A **lineup** names the machine, the roster and where the run's record lives. A **roster** lists each seat's CLI, model, reasoning level and start command.
+- Every seat starts with `TEAM_SEAT` and `TEAM_RUN` set. Seats take and put back tickets with `board.py`, and message each other with `team.py send`.
+- The **board** is a page drawn from the run's record on every request. It shows each seat's ticket, how long since its last update, and report cards per seat and per model. On a Postgres run, every ticket has a comment box, and a comment is delivered to the seat holding that ticket.
+- A run folder keeps the brief, the messages, the plans and the logbook, so a dead session can be restarted into the same run and a lost worktree can be recovered.
+
+## Requirements
+
+- macOS with the cmux terminal app for the Mac and issue-lanes setups. Linux with tmux for the server setup.
+- Python 3.11 or newer. The scripts use only the standard library.
+- Postgres (the `psql` client, plus a server where the run's record lives) for the board's comment boxes and the server setup. Without a `store` in the lineup, a run keeps its record in files.
+- `git` and the GitHub CLI `gh`, signed in.
+- The agent CLIs your roster names. Drop the seats for any CLI you don't have.
+- [Tailscale](https://tailscale.com), only if you want to open the board from another machine.
+
+## Install
+
+In Claude Code:
+
+```
+/plugin marketplace add davidbzyk/agent-teams
+/plugin install agent-team@agent-teams
+/plugin install issue-lanes@agent-teams
+```
+
+Or clone the repo and run the launchers from it:
+
+```
+git clone https://github.com/davidbzyk/agent-teams
+```
+
+## Quick start (one Mac)
+
+The commands below use `agent-team/` for the plugin's folder: `plugins/agent-team` in your clone, or the installed copy under `~/.claude/plugins/cache/agent-teams/agent-team/<version>/`.
+
+1. Edit `agent-team/lineups/mac-roster.json` so it lists only CLIs and models you have.
+2. Once per Mac, install Postgres and create the run database:
+   ```
+   brew install postgresql@18 && brew link --force postgresql@18 && brew services start postgresql@18
+   agent-team/launch/mac --setup-db
+   ```
+   To skip Postgres and keep the record in files, see [running on files](plugins/agent-team/docs/mac.md#running-on-files-instead).
+3. In a terminal inside cmux, from the folder of the project the team should work on: `agent-team/launch/mac --dry-run` shows the tabs it would open. Run it again without `--dry-run` to start them. In Claude Code, `/agent-team:orchestra` does the same.
+4. In the orchestrator tab, run `/agent-team:start-team` and say what you want built.
+
+Set `AGENT_TEAM_HUMAN` to your name so the board says "Waiting on Sam" instead of "Waiting on the user".
+
+The [agent-team README](plugins/agent-team/README.md) covers the Linux server team, alert triage, lineups and rosters, the board, and recovery. The [issue-lanes README](plugins/issue-lanes/README.md) covers the issue lanes.
+
+## Settings
+
+| Variable | What it changes |
+|---|---|
+| `AGENT_TEAM_HUMAN` | Your name on the board and in questions. Your seat is the name in lowercase. Default: `user`. |
+| `AGENT_TEAM_MAC_LINEUP` | The lineup `launch/mac` uses, if you keep your own outside the repo. |
+| `AGENT_TEAM_SERVER_LINEUP` | The lineup the server scripts use. A lineup's `host_lineup` key gives its path on the server. |
+| `TEAM_RUNS_ROOT` | Where run folders go on a Mac (default `~/.local/state/agent-team/mac/runs`) and for issue lanes and alert triage (default `~/.local/state/agent-team/lanes/runs`). |
+| `AGENT_TEAM_STATE` | The Linux server's state folder; its runs go under `<state>/server/runs`. Default: `~/.local/state/agent-team`. |
+| `AGENT_TEAM_DIR`, `ISSUE_LANES_DIR` | Where each plugin finds the other, if neither the repo layout nor the plugin cache does. |
+
+## Before you run it
+
+- **The shipped rosters start every agent CLI with its permission prompts off** (`claude --dangerously-skip-permissions`, `codex --dangerously-bypass-approvals-and-sandbox`, `agy --dangerously-skip-permissions`, `grok --always-approve`). Each seat's `command` in the roster is yours to change. Agents run as you, with your credentials, in the repo you point them at.
+- **The board listens on the network.** On the Mac it binds to 127.0.0.1 unless the lineup's `board_bind` changes it. The Linux server and the issue lanes serve on the machine's Tailscale address. Anyone your tailnet lets reach that machine can read the board, and for issue lanes the whole run folder. Only devices of the tailnet user running the board can post comments. See [SECURITY.md](SECURITY.md).
+
+## Repository layout
+
+```
+.claude-plugin/marketplace.json   the marketplace both plugins install from
+plugins/agent-team/               the team plugin: scripts, launchers, lineups, skills, tests
+plugins/issue-lanes/              the issue-lanes plugin
+docs/media/                       the screenshots and demo video
+```
+
+## Contributing
+
+Bug reports and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first. Report security problems privately as [SECURITY.md](SECURITY.md) describes, not in public issues.
+
+## License
+
+[MIT](LICENSE)

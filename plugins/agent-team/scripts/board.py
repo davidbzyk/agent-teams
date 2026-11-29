@@ -1,0 +1,2159 @@
+#!/usr/bin/env python3
+"""board: the team's ticket board, kept in the run folder and changed only through this tool.
+
+  board.py [--run RUN_DIR] add TITLE [--id ID] [--needs IDS] [--prio N] [--spec PATH]
+                                     [--branch B] [--worktree PATH] [--pr N]
+  board.py [--run RUN_DIR] import-epic FOLDER
+  board.py [--run RUN_DIR] take [ID]
+  board.py [--run RUN_DIR] note ID TEXT [--branch B] [--worktree PATH] [--pr N]
+  board.py [--run RUN_DIR] put ID [NOTE] [--pr N] [--done]
+  board.py [--run RUN_DIR] drop ID WHY
+  board.py [--run RUN_DIR] block ID WHY [--human]
+  board.py [--run RUN_DIR] done ID [NOTE]
+  board.py [--run RUN_DIR] reopen ID [NOTE]
+  board.py [--run RUN_DIR] grade ID A|B|C|D|F [NOTE]
+  board.py [--run RUN_DIR] comment ID TEXT|-
+  board.py [--run RUN_DIR] comments ID [--json]
+  board.py [--run RUN_DIR] show [--json]
+  board.py [--run RUN_DIR] cards [--json]
+  board.py [--run RUN_DIR] render
+  board.py [--run RUN_DIR] watch [--every SECONDS] [--once]
+  board.py [--run RUN_DIR] recover --repo REPO [--since DATE] [--base REF] [--projects DIR]
+                                     [--json] [--add]
+
+Every command that changes the board acts as --seat, default env TEAM_SEAT (the orchestra
+launcher sets it in each tab). The person running the team is the seat $AGENT_TEAM_HUMAN names
+(human.py; `user` when unset). RUN_DIR defaults to env TEAM_RUN.
+
+The source of truth is RUN_DIR/tickets.jsonl: one JSON event per line, appended under
+RUN_DIR/locks/board.lock and never rewritten. board.md and board.html are views rebuilt after every
+change; board.html reloads itself every 10 s, so a browser tab on it stays current. A change that
+cannot build the views appends nothing. In a run whose board.md was written by hand, the first
+change keeps that file as board.before-tickets.md.
+
+A ticket is open, taken, review, blocked, waiting (a question for the person) or done.
+  take    claims a ticket: the one named, or the first ready one (open, every `needs` done) by
+          prio, then age. A ticket that also needs an outside PR (`#1234`) is only taken by name,
+          with --outside-merged once that PR merged. A seat holds one ticket at a time: it puts
+          one back before it takes one.
+  note    one line of progress. --branch, --worktree and --pr record where the work lives, so a
+          seat that takes the ticket over knows where to go. Any seat may note any ticket.
+  put     hands the ticket back: to review (a PR is up, the merge is pending) or, with --done, done.
+  drop    puts it back unfinished and open, keeping its branch and worktree for the next seat.
+  block   puts it back blocked, or waiting on the person with --human; WHY is required.
+  done    closes a ticket (merged, or nothing left to do). reopen sends it back to open.
+  grade   A to F on a ticket in review or done, credited to the seat that last held it and to that
+          seat's model at the time. Only `orchestrator` and the person grade.
+put, drop and block need the holder, `orchestrator` or the person; done and reopen need the seat
+that last held it, `orchestrator` or the person. When RUN_DIR/agents.json exists, --seat must be
+one of its tabs (or orchestrator or the person), and take records the seat's model there, so scores follow the
+model when a tab is relaunched with another one.
+
+comment adds a comment to a ticket as --seat (TEXT, or - to read it from stdin); comments prints a
+ticket's comments, oldest first. A comment is 1 to 2000 characters after trimming, newlines and tabs
+allowed and no other control character, on a ticket that is on the board. Comments are append only
+and change no ticket's state. They live in the Postgres record (store.json in RUN_DIR), with the
+team's other rows; a run that keeps its record in files has none. take prints the ticket's latest
+comments, and show and the views count them. The person comments from the board page (board_server.py).
+
+cards prints the report cards, per seat and per model: tickets taken, put back to review or done,
+dropped, blocked, finally done, the mean grade and the median minutes from take to put. A seat
+holding a ticket with no event on it for $BOARD_QUIET_MIN minutes (default 20) shows as quiet.
+
+The seats on the board are the tabs that are open right now, not only the ones agents.json
+lists. Every rebuild asks cmux for the run's workspace (by its ref, else by its title) and shows a
+row for each terminal tab; a seat whose tab is closed shows as gone, and a ticket it still holds is
+flagged. A tmux run asks its tmux server which sessions are live. When neither can be asked (cmux
+is not running, the run belongs to another machine) the board falls back to agents.json and says
+so. $BOARD_LIVE=0 switches the check off.
+
+watch keeps that current between changes: every --every seconds (default 10) it reads the tabs
+again and, when they changed, rewrites agents.json for a cmux run (new tabs added with the model
+the run's lineup gives that tab name or model name, closed tabs removed, moved surfaces updated;
+the old file is kept as agents.<utc>.json; a Postgres run's roster is its seats rows, which keep
+their history themselves) and rebuilds the views. One watcher per run; a second
+one exits. It stops when the run folder is gone. --once checks one time and exits.
+
+recover lists the repo's worktrees that still hold unfinished work: uncommitted changes, or commits
+past --base (default origin/main) with no merged or closed PR. Each comes with its branch, PR, last
+commit, and the newest Claude session under --projects (default ~/.claude/projects) whose cwd was
+inside it ("ended there" when its last cwd was), with the command that resumes that session.
+--since YYYY-MM-DD skips worktrees with neither git activity nor such a session since that day.
+--add puts a `Take over <branch>` ticket on the board for each one no ticket names yet.
+
+Exit 0 ok, 1 refused (not the holder, nothing ready, the seat already holds one), 2 bad input.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import fcntl
+import html
+import json
+import os
+import re
+import shlex
+import shutil
+import statistics
+import subprocess
+import sys
+import time
+from collections.abc import Callable, Iterable, Iterator
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import epic
+import human
+import pg
+import store
+
+STATES = ("open", "taken", "review", "blocked", "waiting", "done")
+GRADES = {"A": 4, "B": 3, "C": 2, "D": 1, "F": 0}
+
+
+def chiefs() -> tuple[str, str]:
+    """The seats that may act on any ticket and grade: the orchestrator and the person."""
+    return ("orchestrator", human.seat())
+
+
+TICKET_ID = re.compile(r"^[A-Za-z0-9][\w.-]{0,31}$")
+SEAT_NAME = re.compile(r"^[A-Za-z][\w.-]{0,31}$")
+CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f\x80-\x9f  ]")
+CWD = re.compile(
+    rb'"cwd":\s*"((?:[^"\\]|\\.){1,1000})"'
+)  # a JSON string, escapes included
+PR_LIMIT = "100000"  # gh pages through every PR; a repo can have more than 1000
+LOCK_WAIT = 30  # seconds to wait for another writer
+RELOAD_S = 10  # board.html reloads itself this often
+COMMENT_MAX = 2000  # characters in one comment
+TAKE_COMMENTS = 10  # take prints this many of a ticket's latest comments
+OP_TEXT = {
+    "add": "added",
+    "take": "taken",
+    "put": "put back for review",
+    "drop": "dropped",
+    "block": "blocked",
+    "done": "done",
+    "reopen": "reopened",
+    "grade": "graded",
+    "note": "note",
+}
+
+
+class BoardError(Exception):
+    """Bad input: exit 2."""
+
+
+class Refused(Exception):
+    """A board rule said no: exit 1."""
+
+
+# ---------------------------------------------------------------------------------------- events
+
+
+def now() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def parse_ts(ts: str) -> datetime | None:
+    try:
+        return datetime.fromisoformat(ts)
+    except (TypeError, ValueError):
+        return None
+
+
+def read_events(run: Path) -> tuple[list[dict[str, Any]], int]:
+    """Every event in the run's store (tickets.jsonl, or the team's Postgres events), and how many
+    records could not be read."""
+    events, bad = [], 0
+    for ln in store.store_for(run).event_lines():
+        if not ln.strip():
+            continue
+        try:
+            e = json.loads(ln)
+        except ValueError:
+            bad += 1
+            continue
+        if (
+            isinstance(e, dict)
+            and isinstance(e.get("op"), str)
+            and e["op"] in OP_TEXT
+            and e.get("id")
+        ):
+            events.append(e)
+        else:
+            bad += 1
+    return events, bad
+
+
+@contextlib.contextmanager
+def locked(run: Path) -> Iterator[None]:
+    """The board lock: one writer at a time across every seat."""
+    try:
+        path = store.store_for(run).lock_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        f = path.open("a")
+    except OSError as e:
+        raise BoardError(f"cannot take the board lock in {run}: {e.strerror}")
+    wait = float(os.environ.get("BOARD_LOCK_WAIT") or LOCK_WAIT)
+    with f:
+        deadline = time.monotonic() + wait
+        while True:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise BoardError(
+                        f"another seat held the board lock for {wait:g}s; try again"
+                    )
+                time.sleep(0.05)
+        try:
+            yield
+        finally:
+            fcntl.flock(f, fcntl.LOCK_UN)
+
+
+def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """The tickets as the events leave them."""
+    tickets: dict[str, dict[str, Any]] = {}
+    for e in events:
+        tid, op, ts, by = (
+            str(e["id"]),
+            e["op"],
+            str(e.get("ts") or ""),
+            str(e.get("by") or ""),
+        )
+        if op == "add":
+            if tid in tickets:
+                continue
+            tickets[tid] = {
+                "id": tid,
+                "title": e.get("title") or "",
+                "needs": [str(n) for n in e.get("needs") or []],
+                "waits_on": list(e.get("waits_on") or []),
+                "prio": e.get("prio") if isinstance(e.get("prio"), int) else 50,
+                "spec": e.get("spec"),
+                "branch": e.get("branch"),
+                "worktree": e.get("worktree"),
+                "pr": e.get("pr"),
+                "state": "open",
+                "seat": None,
+                "owner": None,
+                "model": None,
+                "taken_at": None,
+                "added": ts,
+                "grade": None,
+                "order": len(tickets),
+                "last": {"ts": ts, "by": by, "text": e.get("text") or "added"},
+            }
+            continue
+        t = tickets.get(tid)
+        if t is None:
+            continue
+        for key in ("branch", "worktree", "pr"):
+            if e.get(key) not in (None, ""):
+                t[key] = e[key]
+        if op == "take":
+            t.update(
+                state="taken", seat=by, owner=by, model=e.get("model"), taken_at=ts
+            )
+        elif op == "put":
+            t.update(state="done" if e.get("done") else "review", seat=None)
+        elif op in ("drop", "reopen"):
+            t.update(state="open", seat=None)
+        elif op == "block":
+            # Runs recorded before 0.8.0 marked a question with the person's seat as the key.
+            asks = e.get("human") or e.get(human.seat())
+            t.update(state="waiting" if asks else "blocked", seat=None)
+        elif op == "done":
+            t.update(state="done", seat=None)
+        elif op == "grade":
+            t["grade"] = e.get("grade")
+        t["last"] = {"ts": ts, "by": by, "text": e.get("text") or OP_TEXT[op]}
+    return tickets
+
+
+def ready(t: dict[str, Any], tickets: dict[str, dict[str, Any]]) -> bool:
+    return t["state"] == "open" and all(
+        tickets.get(n, {}).get("state") == "done" for n in t["needs"]
+    )
+
+
+def waiting_on(t: dict[str, Any], tickets: dict[str, dict[str, Any]]) -> list[str]:
+    out = []
+    for n in t["needs"]:
+        other = tickets.get(n)
+        if other is None:
+            out.append(f"{n} (not on the board)")
+        elif other["state"] != "done":
+            out.append(f"{n} ({other['state']})")
+    return out
+
+
+def roster(run: Path) -> dict[str, dict[str, Any]]:
+    """The run's agents (agents.json, or its seats in Postgres) by tab, or {} when it has none."""
+    data = store.store_for(run).roster_data()
+    if data is None:
+        return {}
+    raws = data.get("agents") if isinstance(data, dict) else data
+    pairs = raws.items() if isinstance(raws, dict) else ((None, r) for r in raws or [])
+    out = {}
+    for key, r in pairs:
+        if isinstance(r, dict) and (r.get("tab_title") or key):
+            out[str(r.get("tab_title") or key)] = r
+    return out
+
+
+# ------------------------------------------------------------------------------------------ live
+
+
+def roster_file(run: Path) -> dict[str, Any]:
+    data = store.store_for(run).roster_data()
+    return data if isinstance(data, dict) else {}
+
+
+def ask(argv: list[str]) -> str | None:
+    """A read-only command's output, or None when it cannot be run or fails."""
+    try:
+        r = subprocess.run(
+            argv,
+            capture_output=True,
+            check=False,
+            text=True,
+            timeout=10,
+            env={**os.environ, "CMUX_QUIET": "1"},
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return r.stdout if r.returncode == 0 else None
+
+
+def live_tabs(run: Path) -> dict[str, str] | None:
+    """The run's seats as they are right now, {tab: surface or session}, in workspace order.
+    None when that cannot be told: no roster, the check is off, cmux or tmux does not answer, or
+    the run's workspace is not on this machine."""
+    data = roster_file(run)
+    if not data or os.environ.get("BOARD_LIVE") == "0":
+        return None
+    if data.get("transport") == "tmux":
+        sock = str(data.get("tmux_socket") or "")
+        # a path (cmux local-tmux's server.sock) is -S and must exist; a bare name is -L
+        if not sock or ("/" in sock and not Path(sock).exists()):
+            return None
+        exe = shlex.split(
+            os.environ.get("LANES_TMUX")
+            or shutil.which("tmux")
+            or "/opt/homebrew/bin/tmux"  # the same lookup as lanes_up.py
+        )
+        flag = "-S" if "/" in sock else "-L"
+        # a seat's tmux_target is a session name (issue lanes) or a pane id (the server's %N); a
+        # seat is live when its target or its own session is
+        out = ask([*exe, flag, sock, "list-panes", "-a", "-F", "#{session_name}\t#{pane_id}"])
+        if out is None:
+            return None
+        alive = {part for line in out.splitlines() for part in line.split("\t") if part}
+        return {
+            tab: str(a.get("tmux_target") or tab)
+            for tab, a in roster(run).items()
+            if tab in alive or str(a.get("tmux_target") or "") in alive
+        }
+    if data.get("transport") != "cmux" or data.get("ssh"):
+        return None
+    exe = shlex.split(os.environ.get("ORCHESTRA_CMUX") or "cmux")
+    out = ask([*exe, "tree", "--all", "--json", "--id-format", "both"])
+    try:
+        tree = json.loads(out or "")
+    except ValueError:
+        return None
+    spaces = [
+        w
+        for win in (tree.get("windows") if isinstance(tree, dict) else None) or []
+        for w in win.get("workspaces") or []
+    ]
+    # cmux's id for the workspace is the workspace, renamed or not. The ref alone is not: after a
+    # cmux restart it can name someone else's, so when the roster recorded a title the ref must
+    # carry it, and else the title finds it
+    title = data.get("workspace_title")
+    wid = data.get("workspace_id")
+    found = [w for w in spaces if wid and w.get("id") == wid]
+    if not found:
+        found = [
+            w
+            for w in spaces
+            if store.names_workspace(data, w) and (not title or w.get("title") == title)
+        ]
+    if not found and title:
+        found = [w for w in spaces if w.get("title") == title]
+    if len(found) != 1:
+        return None
+    tabs: dict[str, str] = {}
+    for pane in found[0].get("panes") or []:
+        for surf in pane.get("surfaces") or []:
+            title = str(surf.get("title") or "")
+            if title and surf.get("type") == "terminal":
+                tabs.setdefault(title, str(surf.get("ref") or ""))
+    return tabs
+
+
+def lineup_seat(run: Path, tab: str) -> dict[str, Any]:
+    """What the run's lineup says a tab of this name runs: the seat of that name, else the seat
+    whose model_window is that name (a tab added by hand is usually named after its model).
+    The lineup's `agents` may be an object or a list, as orchestra.py accepts."""
+    try:
+        data = json.loads((run / "lineup.json").read_text())
+    except (OSError, ValueError):
+        return {}
+    raws = data.get("agents") if isinstance(data, dict) else data
+    pairs = raws.items() if isinstance(raws, dict) else ((None, r) for r in raws or [])
+    named = {
+        str(r.get("tab_title") or key or ""): r
+        for key, r in pairs
+        if isinstance(r, dict)
+    }
+    hit = named.get(tab) or next(
+        (r for r in named.values() if r.get("model_window") == tab), None
+    )
+    keys = ("cli", "model", "reasoning", "model_window", "command")
+    return {k: hit[k] for k in keys if k in hit} if hit else {}
+
+
+def renamed_tabs(run: Path, live: dict[str, str] | None) -> dict[str, str]:
+    """{seat: the open tab it is in now} for seats whose tab no longer carries their name: the
+    roster entry's surface is open under a title no seat has (the tab was renamed by hand), or
+    the entry was edited to a new tab_title and its key is the old seat name."""
+    listed = roster_file(run).get("agents")
+    if not live or not isinstance(listed, dict):
+        return {}
+    entries = {k: a for k, a in listed.items() if isinstance(a, dict)}
+    titles = {str(a.get("tab_title") or k) for k, a in entries.items()}
+    by_surface = {ref: title for title, ref in live.items() if ref}
+    out = {}
+    for key, a in entries.items():
+        title = str(a.get("tab_title") or key)
+        if title in live:
+            if key != title:
+                out[key] = title
+            continue
+        now = by_surface.get(str(a.get("surface") or ""))
+        if now and now not in titles:
+            out[title] = now
+    return out
+
+
+def sync_roster(run: Path, tabs: dict[str, str]) -> list[str]:
+    """Make a cmux run's agents.json match the open tabs. Returns what changed, one line each.
+    A seat whose tab was renamed keeps its entry and its name: the surface is still its own."""
+    data = roster_file(run)
+    agents = data.get("agents")
+    if (
+        data.get("transport") != "cmux"
+        or data.get("ssh")
+        or not isinstance(agents, dict)
+    ):
+        return []
+    if not tabs:
+        return []  # an empty workspace is more likely a bad read than a team that left
+    renamed = renamed_tabs(run, tabs)
+    title_of = {
+        key: str(a.get("tab_title") or key)
+        for key, a in agents.items()
+        if isinstance(a, dict)
+    }
+    changed = []
+    for key, title in title_of.items():
+        if title in tabs:
+            if tabs[title] and agents[key].get("surface") != tabs[title]:
+                agents[key]["surface"] = tabs[title]
+                changed.append(f"{title}: now {tabs[title]}")
+        elif title not in renamed:
+            del agents[key]
+            changed.append(f"{title}: tab closed, left the roster")
+    for title, surface in tabs.items():
+        if title in title_of.values() or title in renamed.values():
+            continue
+        role = "orchestrator" if title == "orchestrator" else "agent"
+        agents[title] = {
+            "tab_title": title,
+            "role": role,
+            "surface": surface,
+            **lineup_seat(run, title),
+        }
+        changed.append(
+            f"{title}: new tab, joined the roster as {agents[title].get('model') or 'an unknown model'}"
+        )
+    if changed:
+        st = store.store_for(run)
+        if st.pg:  # the seats table keeps every seat's history; there is no file to keep
+            st.write_roster(data)
+            return changed
+        dst = run / "agents.json"
+        keep = run / f"agents.{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}.json"
+        if not keep.exists():
+            keep.write_text(dst.read_text())
+        write_atomic(dst, json.dumps(data, indent=2) + "\n")
+    return changed
+
+
+# --------------------------------------------------------------------------------------- changes
+
+
+def one_line(text: str | None, what: str, limit: int = 300) -> str:
+    text = (text or "").strip()
+    if not text or "\n" in text:
+        raise BoardError(f"{what} must be one non-empty line")
+    if CONTROL.search(text):
+        raise BoardError(f"{what} holds a control character")
+    if len(text) > limit:
+        raise BoardError(
+            f"{what} is over {limit} characters: put the detail in a file and name it"
+        )
+    return text
+
+
+def seat_of(args: argparse.Namespace, run: Path) -> str:
+    seat = (args.seat or os.environ.get("TEAM_SEAT") or "").strip()
+    if not seat:
+        raise BoardError("say who you are: --seat SEAT, or set TEAM_SEAT")
+    if not SEAT_NAME.match(seat):
+        raise BoardError(f"seat {seat!r} is not a seat name")
+    seats = roster(run)
+    if seats and seat not in seats and seat not in chiefs():
+        raise BoardError(
+            f"seat {seat!r} is not in the run's roster; seats: {', '.join(seats)}"
+        )
+    return seat
+
+
+def ticket(tickets: dict[str, dict[str, Any]], tid: str) -> dict[str, Any]:
+    if tid not in tickets:
+        raise BoardError(f"no ticket {tid!r} on the board")
+    return tickets[tid]
+
+
+def holder_or_chief(seat: str, t: dict[str, Any], verb: str) -> None:
+    if seat in chiefs() or seat == t["seat"]:
+        return
+    who = t["seat"] or "nobody"
+    raise Refused(
+        f"{t['id']} is held by {who}; only its holder or the orchestrator can {verb}"
+    )
+
+
+def owner_or_chief(seat: str, t: dict[str, Any], verb: str) -> None:
+    if seat in chiefs() or seat == (t["seat"] or t["owner"]):
+        return
+    raise Refused(
+        f"{t['id']} was last held by {t['owner'] or 'nobody'}; only that seat or the orchestrator"
+        f" can {verb}"
+    )
+
+
+def change(
+    run: Path, build: Callable[[dict[str, dict[str, Any]]], list[dict[str, Any]]]
+) -> list[dict[str, Any]]:
+    """Under the lock: fold the log, let `build` validate and return new events, build the views
+    from the result, and only then append the events and write the views. A view that fails to
+    build stops the change before anything is written."""
+    if not run.is_dir():
+        raise BoardError(f"run folder {run} is missing; start the run first")
+    st = store.store_for(run)
+    with locked(run):
+        events, _ = read_events(run)
+        new = build(fold(events))
+        md, page = views(run, events + new)
+        st.append_events(new)
+        if not st.writes_views:  # the board server draws the page from the store
+            return new
+        try:
+            write_views(run, md, page)
+        except OSError as e:  # the events are recorded; only the views are stale
+            print(
+                f"warning: recorded, but the board views were not written ({e}); "
+                "run `board.py render`, do not repeat the command",
+                file=sys.stderr,
+            )
+    return new
+
+
+def event(seat: str, op: str, tid: str, **fields: Any) -> dict[str, Any]:
+    """One event; fields that are None, empty, or False are left out (0 is kept: `0 == False`)."""
+    return {"ts": now(), "by": seat, "op": op, "id": tid} | {
+        k: v
+        for k, v in fields.items()
+        if not (v is None or v is False or (isinstance(v, (str, list)) and not v))
+    }
+
+
+def where(args: argparse.Namespace) -> dict[str, Any]:
+    """--branch, --worktree and --pr as event fields (a worktree as an absolute path)."""
+    out: dict[str, Any] = {}
+    if getattr(args, "branch", None):
+        out["branch"] = one_line(args.branch, "branch", 200)
+    if getattr(args, "worktree", None):
+        out["worktree"] = str(Path(args.worktree).expanduser().resolve())
+    if getattr(args, "pr", None) is not None:
+        out["pr"] = args.pr
+    return out
+
+
+def split_ids(text: str | None) -> list[str]:
+    ids = [x.strip() for x in (text or "").replace(" ", ",").split(",") if x.strip()]
+    for x in ids:
+        if not TICKET_ID.match(x):
+            raise BoardError(f"{x!r} is not a ticket id")
+    return ids
+
+
+def cmd_add(run: Path, args: argparse.Namespace) -> int:
+    seat = seat_of(args, run)
+    title = one_line(args.title, "title", 200)
+    needs = split_ids(args.needs)
+    spec = str(Path(args.spec).expanduser().resolve()) if args.spec else None
+
+    def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+        tid = args.id or next_id(tickets)
+        if not TICKET_ID.match(tid):
+            raise BoardError(f"{tid!r} is not a ticket id (letters, digits, . _ -)")
+        if tid in tickets:
+            raise BoardError(f"ticket {tid} is already on the board")
+        missing = [n for n in needs if n not in tickets]
+        if missing:
+            raise BoardError(
+                f"needs names tickets not on the board: {', '.join(missing)}"
+            )
+        return [
+            event(
+                seat,
+                "add",
+                tid,
+                title=title,
+                needs=needs,
+                prio=args.prio,
+                spec=spec,
+                **where(args),
+            )
+        ]
+
+    e = change(run, build)[0]
+    print(f"added {e['id']}: {title}")
+    return 0
+
+
+def next_id(tickets: dict[str, dict[str, Any]]) -> str:
+    nums = [int(t[1:]) for t in tickets if re.fullmatch(r"T\d+", t)]
+    return f"T{max(nums, default=0) + 1}"
+
+
+def cmd_import_epic(run: Path, args: argparse.Namespace) -> int:
+    seat = seat_of(args, run)
+    try:
+        specs = epic.load(Path(args.folder).expanduser())
+    except epic.EpicError as e:
+        raise BoardError(str(e))
+
+    def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+        out = []
+        for s in specs:
+            if s.status in epic.STOPPED or s.pr in tickets:
+                continue
+            if not TICKET_ID.match(s.pr):
+                raise BoardError(f"{s.path.name}: pr {s.pr!r} cannot be a ticket id")
+            needs, outside = [], []
+            for ref in s.needs:
+                got = epic.resolve(ref, specs)
+                if got is None:
+                    raise BoardError(
+                        f"{s.path.name}: needs {ref!r} names no spec (run epic.py check)"
+                    )
+                if ref.startswith("#"):
+                    outside.append(ref)
+                needs += [g for g in got if g != s.pr and g not in needs]
+            title = re.sub(r"^PR\s+\S+?:\s*", "", s.title) or s.path.stem
+            out.append(
+                event(
+                    seat,
+                    "add",
+                    s.pr,
+                    title=title[:200],
+                    needs=needs,
+                    waits_on=outside,
+                    prio=int(s.tier) if s.tier.isdigit() else 99,
+                    spec=str(s.path.resolve()),
+                    branch=s.branch or None,
+                )
+            )
+        return out
+
+    new = change(run, build)
+    skipped = len(specs) - len(new)
+    print(
+        f"added {len(new)} tickets from {len(specs)} specs ({skipped} already on the board or held)"
+    )
+    stopped = {s.pr: s.status for s in specs if s.status in epic.STOPPED}
+    for e in new:
+        for n in e.get("needs") or []:
+            if n in stopped:
+                print(
+                    f"warning: {e['id']} needs {n}, which is {stopped[n]} and not on the board"
+                )
+    return 0
+
+
+def cmd_take(run: Path, args: argparse.Namespace) -> int:
+    seat = seat_of(args, run)
+    model = roster(run).get(seat, {}).get("model")
+
+    def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+        held = [
+            t["id"]
+            for t in tickets.values()
+            if t["state"] == "taken" and t["seat"] == seat
+        ]
+        if held:
+            raise Refused(
+                f"{seat} holds {held[0]}: put it back (put, drop or block) before taking another"
+            )
+        if args.id:
+            t = ticket(tickets, args.id)
+            if t["state"] == "taken":
+                raise Refused(f"{t['id']} is taken by {t['seat']}")
+            if t["state"] != "open":
+                raise Refused(f"{t['id']} is {t['state']}, not open")
+            if not ready(t, tickets):
+                raise Refused(f"{t['id']} waits on {', '.join(waiting_on(t, tickets))}")
+            if t["waits_on"] and not args.outside_merged:
+                prs = ", ".join(t["waits_on"])
+                raise Refused(
+                    f"{t['id']} needs outside PR {prs}: check it merged (gh pr view), "
+                    f"then take {t['id']} --outside-merged"
+                )
+        else:
+            # a ticket that also needs an outside PR is taken only by name, once that PR merged
+            free = sorted(
+                (
+                    t
+                    for t in tickets.values()
+                    if ready(t, tickets) and not t["waits_on"]
+                ),
+                key=lambda t: (t["prio"], t["order"]),
+            )
+            if not free:
+                counts = {
+                    s: sum(t["state"] == s for t in tickets.values()) for s in STATES
+                }
+                raise Refused(
+                    "nothing is ready to take ("
+                    + ", ".join(f"{n} {s}" for s, n in counts.items() if n)
+                    + "); tell the orchestrator you are free"
+                )
+            t = free[0]
+        return [event(seat, "take", t["id"], model=model)]
+
+    e = change(run, build)[0]
+    events, _ = read_events(run)
+    t = fold(events)[e["id"]]
+    print(f"{seat} took {t['id']}: {t['title']}")
+    for key in ("spec", "branch", "worktree", "pr"):
+        if t.get(key):
+            print(f"  {key}: {t[key]}")
+    if t["waits_on"]:
+        print(f"  outside PR {', '.join(t['waits_on'])}: confirmed merged by {seat}")
+    history = [
+        x for x in events if x["id"] == t["id"] and x["op"] in ("note", "drop", "block")
+    ]
+    if history:
+        print("  earlier on this ticket:")
+        for x in history[-6:]:
+            print(
+                f"    {local(x['ts'])} {x['by']}: {x.get('text') or OP_TEXT[x['op']]}"
+            )
+    st = store.store_for(run)
+    said = st.comments(t["id"]) if st.pg else []
+    if said:
+        print("  comments:")
+        for c in said[-TAKE_COMMENTS:]:
+            print(f"    {comment_text(c, '      ')}")
+        if len(said) > TAKE_COMMENTS:
+            print(f"    ({len(said) - TAKE_COMMENTS} earlier: board.py comments {t['id']})")
+    return 0
+
+
+# -------------------------------------------------------------------------------------- comments
+
+
+def clean_comment(text: str | None) -> str:
+    """A comment as it is kept: line ends made \\n, trimmed, 1 to COMMENT_MAX characters, and no
+    control character but newline and tab."""
+    text = (text or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not text:
+        raise BoardError("a comment must not be empty")
+    if len(text) > COMMENT_MAX:
+        raise BoardError(f"a comment is at most {COMMENT_MAX} characters; this one is {len(text)}")
+    if CONTROL.search(text):
+        raise BoardError("a comment holds a control character (newlines and tabs are fine)")
+    return text
+
+
+def pg_store(run: Path) -> store.PgStore:
+    st = store.store_for(run)
+    if not st.pg:
+        raise BoardError("comments need the Postgres record; this run keeps its record in files")
+    return st
+
+
+def add_comment(run: Path, seat: str, tid: str, text: str | None) -> dict[str, Any]:
+    """Save `seat`'s comment on ticket `tid` and return the ticket. A comment changes no ticket's
+    state, so it is not an event and takes no lock."""
+    st = pg_store(run)
+    body = clean_comment(text)
+    t = ticket(fold(read_events(run)[0]), tid)
+    st.append_comment(tid, seat, body)
+    return t
+
+
+def recipient(t: dict[str, Any], seats: Iterable[str]) -> str:
+    """Who hears about a comment on `t`: its holder while taken, the seat that put it back while it
+    is in review, else the orchestrator (also when that seat has left the roster)."""
+    pick = {"taken": t.get("seat"), "review": t.get("owner")}.get(t["state"])
+    return pick if pick and pick in set(seats) else "orchestrator"
+
+
+def comment_text(c: dict[str, Any], indent: str) -> str:
+    return f"{local(c['ts'])} {c['by']}: " + c["body"].replace("\n", "\n" + indent)
+
+
+def cmd_comment(run: Path, args: argparse.Namespace) -> int:
+    seat = seat_of(args, run)
+    text = sys.stdin.read() if args.text == "-" else args.text
+    t = add_comment(run, seat, args.id, text)
+    print(f"{seat} commented on {t['id']}: {t['title']}")
+    return 0
+
+
+def cmd_comments(run: Path, args: argparse.Namespace) -> int:
+    st = pg_store(run)
+    ticket(fold(read_events(run)[0]), args.id)
+    said = st.comments(args.id)
+    if args.json:
+        print(json.dumps(said, indent=2, ensure_ascii=False))
+    elif not said:
+        print(f"no comments on {args.id}")
+    for c in [] if args.json else said:
+        print(comment_text(c, "  "))
+    return 0
+
+
+def cmd_note(run: Path, args: argparse.Namespace) -> int:
+    seat = seat_of(args, run)
+    text = one_line(args.text, "note")
+    fields = where(args)
+
+    def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+        ticket(tickets, args.id)
+        return [event(seat, "note", args.id, text=text, **fields)]
+
+    change(run, build)
+    print(f"{args.id}: {text}")
+    return 0
+
+
+def cmd_put(run: Path, args: argparse.Namespace) -> int:
+    seat = seat_of(args, run)
+    text = one_line(args.note, "note") if args.note else None
+
+    def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+        t = ticket(tickets, args.id)
+        if t["state"] != "taken":
+            raise Refused(f"{t['id']} is {t['state']}; only a taken ticket is put back")
+        holder_or_chief(seat, t, "put it back")
+        return [event(seat, "put", t["id"], text=text, done=args.done, pr=args.pr)]
+
+    change(run, build)
+    print(
+        f"{args.id}: {'done' if args.done else 'in review'}, {seat} is free to take the next one"
+    )
+    return 0
+
+
+def cmd_drop(run: Path, args: argparse.Namespace) -> int:
+    seat = seat_of(args, run)
+    why = one_line(args.why, "why")
+
+    def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+        t = ticket(tickets, args.id)
+        if t["state"] != "taken":
+            raise Refused(f"{t['id']} is {t['state']}; only a taken ticket is dropped")
+        holder_or_chief(seat, t, "drop it")
+        return [event(seat, "drop", t["id"], text=why)]
+
+    change(run, build)
+    print(f"{args.id}: back to open ({why})")
+    return 0
+
+
+def cmd_block(run: Path, args: argparse.Namespace) -> int:
+    seat = seat_of(args, run)
+    why = one_line(args.why, "why")
+
+    def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+        t = ticket(tickets, args.id)
+        if t["state"] == "taken":
+            holder_or_chief(seat, t, "block it")
+        elif t["state"] == "open":
+            if seat not in chiefs():
+                raise Refused(
+                    f"{t['id']} is open; only the orchestrator blocks an open ticket"
+                )
+        else:
+            raise Refused(
+                f"{t['id']} is {t['state']}; only a taken or open ticket is blocked"
+            )
+        return [event(seat, "block", t["id"], text=why, human=args.human)]
+
+    change(run, build)
+    print(f"{args.id}: {'waiting on ' + human.name() if args.human else 'blocked'} ({why})")
+    return 0
+
+
+def cmd_done(run: Path, args: argparse.Namespace) -> int:
+    seat = seat_of(args, run)
+    text = one_line(args.note, "note") if args.note else None
+
+    def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+        t = ticket(tickets, args.id)
+        if t["state"] == "done":
+            raise Refused(f"{t['id']} is already done")
+        owner_or_chief(seat, t, "close it")
+        return [event(seat, "done", t["id"], text=text)]
+
+    change(run, build)
+    print(f"{args.id}: done")
+    return 0
+
+
+def cmd_reopen(run: Path, args: argparse.Namespace) -> int:
+    seat = seat_of(args, run)
+    text = one_line(args.note, "note") if args.note else None
+
+    def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+        t = ticket(tickets, args.id)
+        if t["state"] in ("open", "taken"):
+            raise Refused(f"{t['id']} is {t['state']}; nothing to reopen")
+        owner_or_chief(seat, t, "reopen it")
+        return [event(seat, "reopen", t["id"], text=text)]
+
+    change(run, build)
+    print(f"{args.id}: open again")
+    return 0
+
+
+def cmd_grade(run: Path, args: argparse.Namespace) -> int:
+    seat = seat_of(args, run)
+    grade = args.grade.upper()
+    if grade not in GRADES:
+        raise BoardError(f"grade {args.grade!r} is not one of {', '.join(GRADES)}")
+    text = one_line(args.note, "note") if args.note else None
+
+    def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+        if seat not in chiefs():
+            raise Refused(f"only the orchestrator or {human.name()} grades")
+        t = ticket(tickets, args.id)
+        if t["state"] not in ("review", "done") or not t["owner"]:
+            raise Refused(
+                f"{t['id']} is {t['state']}; grade a ticket once it is put back"
+            )
+        return [
+            event(
+                seat,
+                "grade",
+                t["id"],
+                grade=grade,
+                for_seat=t["owner"],
+                model=t["model"],
+                text=text,
+            )
+        ]
+
+    change(run, build)
+    print(f"{args.id}: {grade}")
+    return 0
+
+
+# ----------------------------------------------------------------------------------------- cards
+
+
+def cards(
+    events: list[dict[str, Any]], tickets: dict[str, dict[str, Any]]
+) -> dict[str, Any]:
+    """Report cards per seat and per model, from the event log."""
+
+    def blank() -> dict[str, Any]:
+        return {
+            "taken": 0,
+            "put": 0,
+            "dropped": 0,
+            "blocked": 0,
+            "done": 0,
+            "minutes": [],
+            "grades": [],
+            "models": set(),
+            "last": "",
+        }
+
+    seats: dict[str, dict[str, Any]] = {}
+    models: dict[str, dict[str, Any]] = {}
+    held: dict[str, tuple[str, str, str]] = {}  # ticket -> (seat, model, taken at)
+    grades: dict[
+        str, tuple[str, str, str]
+    ] = {}  # ticket -> (seat, model, grade), the last one
+    for e in events:
+        op, tid, by, ts = (
+            e["op"],
+            str(e["id"]),
+            str(e.get("by") or ""),
+            str(e.get("ts") or ""),
+        )
+        if by and by != human.seat():
+            card = seats.setdefault(by, blank())
+            card["last"] = max(card["last"], ts)
+        if op == "take":
+            model = str(e.get("model") or "?")
+            held[tid] = (by, model, ts)
+            for card in (
+                seats.setdefault(by, blank()),
+                models.setdefault(model, blank()),
+            ):
+                card["taken"] += 1
+            seats[by]["models"].add(model)
+        elif op in ("put", "drop", "block") and tid in held:
+            seat, model, t0 = held.pop(tid)
+            key = {"put": "put", "drop": "dropped", "block": "blocked"}[op]
+            a, b = parse_ts(t0), parse_ts(ts)
+            for card in (
+                seats.setdefault(seat, blank()),
+                models.setdefault(model, blank()),
+            ):
+                card[key] += 1
+                if op == "put" and a and b:
+                    card["minutes"].append((b - a).total_seconds() / 60)
+        elif op == "grade" and e.get("grade") in GRADES:
+            grades[tid] = (
+                str(e.get("for_seat") or ""),
+                str(e.get("model") or "?"),
+                e["grade"],
+            )
+    for seat, model, grade in grades.values():
+        for card in (
+            seats.setdefault(seat, blank()),
+            models.setdefault(model, blank()),
+        ):
+            card["grades"].append(grade)
+    for t in tickets.values():
+        if t["state"] == "done" and t["owner"]:
+            seats.setdefault(t["owner"], blank())["done"] += 1
+            models.setdefault(str(t["model"] or "?"), blank())["done"] += 1
+
+    def finish(card: dict[str, Any]) -> dict[str, Any]:
+        pts = [GRADES[g] for g in card["grades"]]
+        mean = sum(pts) / len(pts) if pts else None
+        return {
+            **{
+                k: card[k]
+                for k in ("taken", "put", "dropped", "blocked", "done", "last")
+            },
+            "models": sorted(card["models"]),
+            "graded": len(pts),
+            "grade": letter(mean),
+            "grade_points": round(mean, 2) if mean is not None else None,
+            "median_minutes": round(statistics.median(card["minutes"]), 1)
+            if card["minutes"]
+            else None,
+        }
+
+    return {
+        "seats": {k: finish(v) for k, v in sorted(seats.items())},
+        "models": {k: finish(v) for k, v in sorted(models.items())},
+    }
+
+
+def letter(points: float | None) -> str | None:
+    if points is None:
+        return None
+    return min(GRADES, key=lambda g: abs(GRADES[g] - points))
+
+
+# ---------------------------------------------------------------------------------------- render
+
+
+def local(ts: str) -> str:
+    d = parse_ts(ts)
+    return d.astimezone().strftime("%m-%d %H:%M") if d else "?"
+
+
+def age(ts: str, at: datetime | None = None) -> str:
+    d = parse_ts(ts)
+    if not d:
+        return "?"
+    mins = int(((at or datetime.now(UTC)) - d).total_seconds() // 60)
+    if mins < 60:
+        return f"{max(mins, 0)}m"
+    if mins < 48 * 60:
+        return f"{mins // 60}h {mins % 60:02d}m"
+    return f"{mins // 1440}d"
+
+
+def quiet_min() -> float:
+    return float(os.environ.get("BOARD_QUIET_MIN") or 20)
+
+
+def quiet(t: dict[str, Any], at: datetime) -> bool:
+    d = parse_ts(t["last"]["ts"])
+    return bool(
+        t["state"] == "taken" and d and (at - d).total_seconds() / 60 >= quiet_min()
+    )
+
+
+def live_age(ts: str) -> str:
+    """An age in the page, kept current by its script between rebuilds."""
+    return f'<span data-since="{esc(ts)}">{age(ts)}</span>'
+
+
+def live_quiet(t: dict[str, Any], at: datetime) -> str:
+    """The quiet flag in the page: shown when due now, and switched on by its script once due."""
+    hidden = "" if quiet(t, at) else " hidden"
+    return f'<span class="quiet" data-last="{esc(t["last"]["ts"])}"{hidden}> · quiet</span>'
+
+
+def columns(tickets: dict[str, dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    by_order = sorted(tickets.values(), key=lambda t: (t["prio"], t["order"]))
+    return {
+        "taken": [t for t in by_order if t["state"] == "taken"],
+        "waiting": [t for t in by_order if t["state"] == "waiting"],
+        "blocked": [t for t in by_order if t["state"] == "blocked"],
+        # a ticket that needs an outside PR waits under "later" until it is taken by name
+        "ready": [t for t in by_order if ready(t, tickets) and not t["waits_on"]],
+        "review": [t for t in by_order if t["state"] == "review"],
+        "later": [
+            t
+            for t in by_order
+            if t["state"] == "open" and (not ready(t, tickets) or t["waits_on"])
+        ],
+        "done": sorted(
+            (t for t in by_order if t["state"] == "done"),
+            key=lambda t: t["last"]["ts"],
+            reverse=True,
+        ),
+    }
+
+
+HEADINGS = {
+    "taken": "Taken",
+    "waiting": "Waiting on {human}",
+    "blocked": "Blocked",
+    "ready": "Ready to take",
+    "review": "In review",
+    "later": "Not ready yet",
+    "done": "Done",
+}
+
+
+def headings() -> dict[str, str]:
+    """The board's column headings, with the person's name in "Waiting on ..."."""
+    return {k: h.format(human=human.name()) for k, h in HEADINGS.items()}
+
+
+UNREAD: Any = (
+    object()
+)  # "read the tabs yourself", as opposed to None: they cannot be read
+
+
+def board_view(
+    run: Path, events: list[dict[str, Any]], live: Any = UNREAD
+) -> dict[str, Any]:
+    tickets = fold(events)
+    seats = roster(run)
+    st = store.store_for(run)
+    said: dict[str, list[dict[str, Any]]] = {}  # ticket -> its comments, oldest first
+    for c in st.comments() if st.pg else []:
+        said.setdefault(c["ticket"], []).append(c)
+    if live is UNREAD:
+        live = live_tabs(run)
+    rc = cards(events, tickets)
+    at = datetime.now(UTC)
+    now_held = {t["seat"]: t for t in tickets.values() if t["state"] == "taken"}
+    known = list(seats) + [s for s in rc["seats"] if s not in seats]
+    renamed = renamed_tabs(run, live)  # seat -> the tab it is in now
+    seat_in = {tab: seat for seat, tab in renamed.items()}
+
+    def open_now(name: str) -> bool:
+        return live is not None and (name in live or renamed.get(name) in live)
+
+    if live is None:
+        order = known
+    else:
+        # open tabs first, in the workspace's order. A renamed tab is its seat's row, unless the
+        # new name has tickets of its own: then both names show, as the record has both.
+        order = []
+        for tab in live:
+            own = tab in rc["seats"] or tab in now_held
+            name = tab if own or tab not in seat_in else seat_in[tab]
+            if name not in order:
+                order.append(name)
+        order += [
+            s
+            for s in known
+            if s not in order
+            and s not in seat_in
+            and (s in rc["seats"] or s in now_held)
+        ]
+    seat_rows = []
+    empty = {
+        "taken": 0,
+        "put": 0,
+        "dropped": 0,
+        "blocked": 0,
+        "done": 0,
+        "graded": 0,
+        "grade": None,
+        "grade_points": None,
+        "median_minutes": None,
+        "last": "",
+        "models": [],
+    }
+    for tab in order:
+        card = rc["seats"].get(tab) or empty
+        seat_rows.append(
+            {
+                "seat": tab,
+                "tab": renamed.get(tab)
+                if open_now(tab) and tab not in (live or {})
+                else None,
+                "model": str(
+                    seats.get(tab, {}).get("model")
+                    or seats.get(renamed.get(tab, ""), {}).get("model")
+                    or ",".join(card["models"])
+                    or "-"
+                ),
+                "now": now_held.get(tab),
+                "quiet": bool(now_held.get(tab) and quiet(now_held[tab], at)),
+                "live": None if live is None else open_now(tab),
+                **card,
+            }
+        )
+    return {
+        "run": run.name,
+        "at": at,
+        "live": live,
+        "gone": set() if live is None else {s for s in known if not open_now(s)},
+        "tickets": tickets,
+        "cols": columns(tickets),
+        "seats": seat_rows,
+        "models": rc["models"],
+        "events": events,
+        "record": "Postgres" if st.pg else "tickets.jsonl",
+        "comments": said,
+    }
+
+
+def write_atomic(path: Path, text: str) -> None:
+    tmp = path.with_name(f".{path.name}.tmp")
+    tmp.write_text(text)
+    tmp.replace(path)
+
+
+def views(
+    run: Path,
+    events: list[dict[str, Any]],
+    live: Any = UNREAD,
+    *,
+    server: bool = False,
+    notice: str | None = None,
+) -> tuple[str, str]:
+    """board.md and board.html for these events. `server` is the board server's page: each ticket
+    shows its comments and a box to add one, and `notice` (a POST's outcome) is one line on top."""
+    v = board_view(run, events, live)
+    v["server"], v["notice"] = server, notice
+    return render_md(v), render_html(v)
+
+
+def generated(path: Path) -> bool:
+    """Whether a board.md was written by this tool (its first line is the generated heading)."""
+    try:
+        with path.open() as f:
+            return f.readline().startswith("# Board, run ")
+    except OSError:
+        return False
+
+
+def write_views(run: Path, md: str, page: str) -> None:
+    """Write board.md and board.html; a hand-written board.md (an older run's) is moved aside first.
+    A Postgres-backed run writes no views: its board server draws them from the store."""
+    if not store.store_for(run).writes_views:
+        return
+    old = run / "board.md"
+    if old.exists() and not generated(old):
+        keep = run / "board.before-tickets.md"
+        utc = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+        old.rename(
+            keep if not keep.exists() else run / f"board.before-tickets.{utc}.md"
+        )
+    write_atomic(run / "board.md", md)
+    write_atomic(run / "board.html", page)
+
+
+def render(run: Path, events: list[dict[str, Any]], live: Any = UNREAD) -> None:
+    write_views(run, *views(run, events, live))
+
+
+def ticket_line(t: dict[str, Any], v: dict[str, Any]) -> str:
+    bits = [f"**{t['id']}** {t['title']}"]
+    if t["state"] == "taken":
+        gone = " (SEAT GONE: its tab is closed)" if t["seat"] in v["gone"] else ""
+        bits.append(f"{t['seat']}{gone}, {age(t['taken_at'] or '')}")
+    if t["pr"]:
+        bits.append(f"PR {t['pr']}")
+    if t["state"] == "open" and t["needs"] and not ready(t, v["tickets"]):
+        bits.append("waits on " + ", ".join(waiting_on(t, v["tickets"])))
+    if t["state"] == "open" and t["waits_on"]:
+        bits.append("outside PR " + ", ".join(t["waits_on"]))
+    last = t["last"]
+    if last["text"] not in ("added",):
+        bits.append(f"{local(last['ts'])} {last['by']}: {last['text']}")
+    n = len(v["comments"].get(t["id"], []))
+    if n:
+        bits.append(f"{n} comment" + ("s" if n != 1 else ""))
+    return " · ".join(bits)
+
+
+def seats_line(v: dict[str, Any]) -> str:
+    """Where the seat list came from, in one sentence."""
+    if v["live"] is None:
+        return "Seats are the ones agents.json lists; the open tabs could not be read."
+    gone = sorted(v["gone"] & {s["seat"] for s in v["seats"]})
+    text = f"Seats are the {len(v['live'])} tabs open now."
+    if gone:
+        text += f" Gone (tab closed): {', '.join(gone)}."
+    return text
+
+
+def render_md(v: dict[str, Any]) -> str:
+    out = [
+        f"# Board, run {v['run']}",
+        "",
+        (
+            f"Updated {v['at'].astimezone().strftime('%Y-%m-%d %H:%M %Z')}."
+            + (
+                " Drawn from the record on each request; the record is Postgres."
+                if v["record"] == "Postgres"
+                else " Rebuilt by board.py after every change; the record is tickets.jsonl."
+            )
+            + " Do not edit this file."
+        ),
+        "",
+        seats_line(v),
+        "",
+        "## Report cards",
+        "",
+        "| Seat | Model | Now | Taken | Put | Done | Dropped | Blocked | Grade | Median |",
+        "|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    for s in v["seats"]:
+        now_ = (
+            f"{s['now']['id']} ({age(s['now']['last']['ts'])} since update)"
+            if s["now"]
+            else "free"
+        )
+        if s["quiet"]:
+            now_ += " QUIET"
+        if s["live"] is False:
+            now_ += " · SEAT GONE"
+        grade = f"{s['grade']} ({s['graded']})" if s["grade"] else "-"
+        med = f"{s['median_minutes']:g}m" if s["median_minutes"] is not None else "-"
+        if s["tab"]:
+            now_ += f" · in tab {s['tab']}"
+        out.append(
+            f"| {s['seat']} | {s['model']} | {now_} | {s['taken']} | {s['put']} | {s['done']} | {s['dropped']} | {s['blocked']} | {grade} | {med} |"
+        )
+    out += [
+        "",
+        "## Scores by model",
+        "",
+        "| Model | Taken | Put | Done | Dropped | Grade | Median |",
+        "|---|---|---|---|---|---|---|",
+    ]
+    for name, m in v["models"].items():
+        grade = f"{m['grade']} ({m['graded']})" if m["grade"] else "-"
+        med = f"{m['median_minutes']:g}m" if m["median_minutes"] is not None else "-"
+        out.append(
+            f"| {name} | {m['taken']} | {m['put']} | {m['done']} | {m['dropped']} | {grade} | {med} |"
+        )
+    for key, heading in headings().items():
+        rows = v["cols"][key][:25] if key == "done" else v["cols"][key]
+        out += ["", f"## {heading} ({len(v['cols'][key])})", ""]
+        out += [f"- {ticket_line(t, v)}" for t in rows] or ["(none)"]
+    return "\n".join(out) + "\n"
+
+
+CSS = """
+:root{--bg:#f7f7f4;--panel:#ffffff;--line:#dedcd3;--fg:#1a1a17;--fg2:#57564f;--fg3:#85847b;
+--taken:#2a78d6;--ready:#1b8f63;--review:#6250d6;--blocked:#c2410c;--waiting:#b7791f;--done:#6b6a62;--quiet:#c2410c;
+--mono:"IBM Plex Mono",ui-monospace,Menlo,monospace;--sans:"IBM Plex Sans",system-ui,-apple-system,sans-serif}
+@media (prefers-color-scheme:dark){:root{--bg:#151614;--panel:#1d1e1b;--line:#33342f;--fg:#efeee9;--fg2:#c2c1b6;--fg3:#8f8e85;
+--taken:#4b93ec;--ready:#2fb47f;--review:#9085e9;--blocked:#f07a45;--waiting:#e0a43a;--done:#a3a298;--quiet:#f07a45;color-scheme:dark}}
+body{background:var(--bg);color:var(--fg);font:14px/1.45 var(--sans);margin:0}
+.wrap{max-width:1280px;margin:0 auto;padding:20px max(16px,env(safe-area-inset-right,0px)) 48px max(16px,env(safe-area-inset-left,0px));display:grid;gap:22px}
+h1{font-size:22px;margin:0;font-weight:600}h2{font-size:14px;margin:0 0 8px;font-weight:600;letter-spacing:.02em}
+.sub{color:var(--fg2);margin:4px 0 0;font-family:var(--mono);font-size:12px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.chip{font:12px var(--mono);padding:2px 8px;border-radius:10px;border:1px solid var(--line);background:var(--panel)}
+.chip b{font-weight:600}
+.box{overflow-x:auto;background:var(--panel);border:1px solid var(--line);border-radius:6px}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{text-align:left;padding:6px 9px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--fg2);font-weight:600;white-space:nowrap}
+td.n{text-align:right;font-family:var(--mono);font-variant-numeric:tabular-nums}
+.mono{font-family:var(--mono);font-size:12px;color:var(--fg2)}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}
+.col{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:10px 12px;min-width:0}
+.col h2 span{color:var(--fg3);font-weight:400}
+.t{border-left:3px solid var(--line);padding:5px 0 5px 9px;margin:6px 0;min-width:0;overflow-wrap:anywhere}
+.t .id{font-family:var(--mono);font-weight:600}.t .meta{color:var(--fg2);font-size:12px;margin-top:2px}
+.st-taken{border-color:var(--taken)}.st-ready{border-color:var(--ready)}.st-review{border-color:var(--review)}
+.st-blocked{border-color:var(--blocked)}.st-waiting{border-color:var(--waiting)}.st-done{border-color:var(--done)}.st-later{border-color:var(--line)}
+.quiet{color:var(--quiet);font-weight:600}
+.feed{list-style:none;margin:0;padding:0;font-size:12.5px}
+.feed li{display:grid;grid-template-columns:7.5em 7em minmax(0,1fr);gap:8px;padding:4px 0;border-bottom:1px solid var(--line)}
+.feed li>*{min-width:0;overflow-wrap:anywhere}
+.empty{color:var(--fg3);font-size:12.5px}
+.notice{margin:10px 0 0;padding:6px 10px;border:1px solid var(--line);border-left:3px solid var(--review);border-radius:4px;background:var(--panel);font-size:13px}
+.more>summary{cursor:pointer;color:var(--fg3);font-size:12.5px;margin-top:6px}
+.cm{margin-top:4px;font-size:12.5px}
+.cm summary{cursor:pointer;color:var(--fg2);font:12px var(--mono)}
+.cm ol{list-style:none;margin:6px 0;padding:0;display:grid;gap:6px}
+.cm li{border-top:1px solid var(--line);padding-top:4px;min-width:0}
+.cm-body{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:2px}
+.cm form{display:grid;gap:6px;margin-top:6px}
+.cm textarea{font:13px/1.4 var(--sans);color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:6px;resize:vertical;min-height:3.5em;width:100%;box-sizing:border-box}
+.cm button{justify-self:start;font:12px var(--mono);padding:3px 10px;border:1px solid var(--line);border-radius:4px;background:var(--panel);color:var(--fg);cursor:pointer}
+"""
+
+
+def esc(x: Any) -> str:
+    return html.escape(str(x if x is not None else ""))
+
+
+def html_ticket(t: dict[str, Any], key: str, v: dict[str, Any]) -> str:
+    meta = []
+    if t["state"] == "taken":
+        gone = (
+            ' <span class="quiet">· seat gone</span>' if t["seat"] in v["gone"] else ""
+        )
+        meta.append(
+            f"{esc(t['seat'])}{gone} · {live_age(t['taken_at'] or '')}{live_quiet(t, v['at'])}"
+        )
+    if t["pr"]:
+        meta.append(f"PR {esc(t['pr'])}")
+    if t["branch"]:
+        meta.append(f'<span class="mono">{esc(t["branch"])}</span>')
+    if key == "later" and waiting_on(t, v["tickets"]):
+        meta.append("waits on " + esc(", ".join(waiting_on(t, v["tickets"]))))
+    if t["state"] == "open" and t["waits_on"]:
+        meta.append("outside PR " + esc(", ".join(t["waits_on"])))
+    if t["grade"]:
+        meta.append(f"grade {esc(t['grade'])}")
+    last = t["last"]
+    note = (
+        ""
+        if last["text"] == "added"
+        else f'<div class="meta">{esc(local(last["ts"]))} {esc(last["by"])}: {esc(last["text"])}</div>'
+    )
+    return (
+        f'<div class="t st-{key}" id="t-{esc(t["id"])}"><span class="id">{esc(t["id"])}</span>'
+        f' {esc(t["title"])}<div class="meta">{" · ".join(meta)}</div>{note}'
+        f'{html_comments(t, v) if v.get("server") else ""}</div>'
+    )
+
+
+def html_comments(t: dict[str, Any], v: dict[str, Any]) -> str:
+    """A ticket's comments, folded, with the box that posts a new one to the board server."""
+    said = v["comments"].get(t["id"], [])
+    n = len(said)
+    summary = f"{n} comment" + ("s" if n != 1 else "") if n else "add a comment"
+    items = "".join(
+        f'<li><span class="mono">{esc(local(c["ts"]))} {esc(c["by"])}</span>'
+        f'<div class="cm-body">{esc(c["body"])}</div></li>'
+        for c in said
+    )
+    return (
+        f'<details class="cm"><summary>{summary}</summary>'
+        + (f"<ol>{items}</ol>" if items else "")
+        + '<form method="post" action="/comment">'
+        f'<input type="hidden" name="id" value="{esc(t["id"])}">'
+        f'<textarea name="text" maxlength="{COMMENT_MAX}" required rows="3"'
+        f' placeholder="Comment on {esc(t["id"])}; the seat on it is told"></textarea>'
+        "<button>Add comment</button></form></details>"
+    )
+
+
+def render_html(v: dict[str, Any]) -> str:
+    counts = {k: len(rows) for k, rows in v["cols"].items()}
+    chips = "".join(
+        f'<span class="chip">{headings()[k].lower()} <b>{n}</b></span>'
+        for k, n in counts.items()
+    )
+    seat_rows = []
+    for s in v["seats"]:
+        if s["now"]:
+            now_ = f"<b>{esc(s['now']['id'])}</b> {esc(s['now']['title'][:60])}"
+            now_ += f'<div class="mono">{live_age(s["now"]["last"]["ts"])} since update'
+            now_ += live_quiet(s["now"], v["at"]) + "</div>"
+        else:
+            now_ = '<span class="empty">free</span>'
+        grade = (
+            f'{esc(s["grade"])} <span class="mono">({s["graded"]})</span>'
+            if s["grade"]
+            else "-"
+        )
+        med = f"{s['median_minutes']:g}m" if s["median_minutes"] is not None else "-"
+        gone = ' <span class="quiet">tab closed</span>' if s["live"] is False else ""
+        if s["tab"]:
+            gone = f' <span class="mono">in tab {esc(s["tab"])}</span>'
+        seat_rows.append(
+            f'<tr><td><b>{esc(s["seat"])}</b>{gone}</td><td class="mono">{esc(s["model"])}</td><td>{now_}</td>'
+            + "".join(
+                f'<td class="n">{s[k]}</td>'
+                for k in ("taken", "put", "done", "dropped", "blocked")
+            )
+            + f'<td>{grade}</td><td class="n">{med}</td></tr>'
+        )
+    model_rows = []
+    for name, m in v["models"].items():
+        grade = (
+            f'{esc(m["grade"])} <span class="mono">({m["graded"]})</span>'
+            if m["grade"]
+            else "-"
+        )
+        med = f"{m['median_minutes']:g}m" if m["median_minutes"] is not None else "-"
+        model_rows.append(
+            f'<tr><td class="mono">{esc(name)}</td>'
+            + "".join(
+                f'<td class="n">{m[k]}</td>'
+                for k in ("taken", "put", "done", "dropped", "blocked")
+            )
+            + f'<td>{grade}</td><td class="n">{med}</td></tr>'
+        )
+    cols = []
+    for key, heading in headings().items():
+        rows = v["cols"][key][:20] if key in ("done", "later") else v["cols"][key]
+        more = len(v["cols"][key]) - len(rows)
+        body = (
+            "".join(html_ticket(t, key, v) for t in rows)
+            or '<div class="empty">none</div>'
+        )
+        if more > 0 and v.get("server"):
+            # the rest fold away with their comment boxes, so every ticket can take a comment
+            rest = "".join(html_ticket(t, key, v) for t in v["cols"][key][len(rows) :])
+            body += f'<details class="more"><summary>and {more} more</summary>{rest}</details>'
+        elif more > 0:
+            body += f'<div class="empty">and {more} more in board.md</div>'
+        cols.append(
+            f'<section class="col"><h2>{heading} <span>{len(v["cols"][key])}</span></h2>{body}</section>'
+        )
+    feed = (
+        "".join(
+            f'<li><span class="mono">{esc(local(e["ts"]))}</span><span class="mono">{esc(e["by"])}</span>'
+            f"<span><b>{esc(e['id'])}</b> {esc(e.get('text') or OP_TEXT[e['op']])}"
+            + (f" ({esc(e['grade'])})" if e["op"] == "grade" else "")
+            + "</span></li>"
+            for e in reversed(v["events"][-40:])
+        )
+        or '<li class="empty">no activity yet</li>'
+    )
+    head = "<tr><th>Seat</th><th>Model</th><th>Now</th><th>Taken</th><th>Put</th><th>Done</th><th>Dropped</th><th>Blocked</th><th>Grade</th><th>Median</th></tr>"
+    mhead = "<tr><th>Model</th><th>Taken</th><th>Put</th><th>Done</th><th>Dropped</th><th>Blocked</th><th>Grade</th><th>Median</th></tr>"
+    updated = v["at"].astimezone().strftime("%Y-%m-%d %H:%M %Z")
+    notice = (
+        f'<p class="notice" role="status">{esc(v["notice"])}</p>' if v.get("notice") else ""
+    )
+    if v.get("server"):
+        # reload unless a comment is being written or read, or a column's folded tickets are
+        # open; after a POST the page lands on the ticket (its #t-ID), and the outcome in the
+        # query is dropped so it is shown once
+        reload = (
+            f"const RELOAD={RELOAD_S * 1000};\n"
+            "function busy(){const a=document.activeElement;"
+            "return [...document.querySelectorAll('textarea')].some(t=>t.value.trim()||t===a)"
+            "||!!document.querySelector('details.cm[open],details.more[open]')}\n"
+            "function tick(){if(busy())return setTimeout(tick,RELOAD);"
+            "try{sessionStorage.setItem('board-y',String(scrollY))}catch(e){}location.reload()}\n"
+            "if(location.search||location.hash)history.replaceState(null,'',location.pathname);\n"
+            "setTimeout(tick,RELOAD);"
+        )
+        # landing on a ticket opens its fold (if it is past a column's first 20) and its
+        # comments, so the one just posted shows; the open list holds the reload (busy) until it
+        # is closed
+        restore = (
+            "const at=location.hash&&document.getElementById(location.hash.slice(1));\n"
+            "if(at){const more=at.closest('details.more');if(more)more.open=true;"
+            "const cm=at.querySelector('details.cm');if(cm)cm.open=true;"
+            "at.scrollIntoView({block:'center'})}"
+            "else try{const y=sessionStorage.getItem('board-y');if(y)scrollTo(0,+y)}catch(e){}"
+        )
+    else:
+        reload = (
+            "setTimeout(()=>{try{sessionStorage.setItem('board-y',String(scrollY))}catch(e){}"
+            f"location.reload()}},{RELOAD_S * 1000});"
+        )
+        restore = "try{const y=sessionStorage.getItem('board-y');if(y)scrollTo(0,+y)}catch(e){}"
+    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Board {esc(v["run"])}</title>
+<link rel="stylesheet" referrerpolicy="no-referrer" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;600&display=swap">
+<style>{CSS}</style></head><body><div class="wrap">
+<header><h1>Board · run {esc(v["run"])}</h1>
+<p class="sub">updated {esc(updated)} · reloads every {RELOAD_S}s · record: {esc(v["record"])}</p>
+<p class="sub">{esc(seats_line(v))}</p>
+<div class="chips">{chips}</div>{notice}</header>
+<section><h2>Report cards</h2><div class="box"><table>{head}{"".join(seat_rows) or '<tr><td colspan="10" class="empty">no seats yet</td></tr>'}</table></div></section>
+<section><h2>Scores by model</h2><div class="box"><table>{mhead}{"".join(model_rows) or '<tr><td colspan="8" class="empty">no tickets taken yet</td></tr>'}</table></div></section>
+<div class="cols">{"".join(cols)}</div>
+<section class="col"><h2>Activity</h2><ul class="feed">{feed}</ul></section>
+</div><script>
+{restore}
+const mins=s=>Math.max(0,Math.floor((Date.now()-Date.parse(s))/60000));
+const ago=m=>m<60?m+'m':m<2880?Math.floor(m/60)+'h '+String(m%60).padStart(2,'0')+'m':Math.floor(m/1440)+'d';
+document.querySelectorAll('[data-since]').forEach(e=>{{if(!isNaN(Date.parse(e.dataset.since)))e.textContent=ago(mins(e.dataset.since))}});
+document.querySelectorAll('[data-last]').forEach(e=>{{if(mins(e.dataset.last)>={quiet_min():g})e.hidden=false}});
+{reload}
+</script></body></html>
+"""
+
+
+def cmd_show(run: Path, args: argparse.Namespace) -> int:
+    events, bad = read_events(run)
+    tickets = fold(events)
+    if args.json:
+        print(
+            json.dumps(
+                {"tickets": list(tickets.values()), "unreadable_lines": bad},
+                indent=2,
+                default=str,
+            )
+        )
+        return 0
+    v = board_view(run, events)
+    print(render_md(v), end="")
+    if bad:
+        print(f"\n{bad} unreadable lines in tickets.jsonl", file=sys.stderr)
+    return 0
+
+
+def cmd_cards(run: Path, args: argparse.Namespace) -> int:
+    events, _ = read_events(run)
+    rc = cards(events, fold(events))
+    if args.json:
+        print(json.dumps(rc, indent=2))
+        return 0
+    v = board_view(run, events)
+    text = render_md(v)
+    print(
+        text[
+            text.index("## Report cards") : text.index(
+                "\n## ", text.index("## Scores by model") + 1
+            )
+        ]
+    )
+    return 0
+
+
+def cmd_render(run: Path, args: argparse.Namespace) -> int:
+    if not run.is_dir():
+        raise BoardError(f"run folder {run} is missing")
+    if not store.store_for(run).writes_views:
+        print("this run's board is drawn from Postgres by its board server; nothing to render")
+        return 0
+    with locked(run):
+        render(run, read_events(run)[0])
+    print(run / "board.html")
+    return 0
+
+
+def cmd_watch(run: Path, args: argparse.Namespace) -> int:
+    if not run.is_dir():
+        raise BoardError(f"run folder {run} is missing")
+    (run / "locks").mkdir(parents=True, exist_ok=True)
+    with (run / "locks" / "watch.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            print(f"{run.name}: already being watched")
+            return 0
+        unseen = [("", "")]  # never equal to a real reading
+        seen: list[tuple[str, str]] | None = unseen
+        while run.is_dir():
+            try:  # every step of a poll reads the store, and Postgres may be restarting
+                tabs = live_tabs(run)
+                # tab order is part of the reading: the board lists seats in it
+                reading = None if tabs is None else list(tabs.items())
+                if reading != seen:
+                    with locked(run):
+                        for line in sync_roster(run, tabs) if tabs else []:
+                            print(
+                                f"{datetime.now().strftime('%H:%M:%S')} {line}",
+                                flush=True,
+                            )
+                        md = run / "board.md"
+                        if not md.exists() or generated(
+                            md
+                        ):  # a hand-written board stays
+                            render(run, read_events(run)[0], tabs)
+                    seen = reading  # only once the views for this reading are written
+            except (BoardError, OSError, pg.PgError) as e:
+                print(f"watch: {e}", file=sys.stderr, flush=True)
+                seen = unseen  # try again on the next poll
+            if args.once:
+                break
+            time.sleep(max(args.every, 2))
+    return 0
+
+
+# --------------------------------------------------------------------------------------- recover
+
+
+def git(path: str | Path, *args: str) -> str | None:
+    r = subprocess.run(
+        ["git", "-C", str(path), *args], check=False, capture_output=True, text=True
+    )
+    return r.stdout.strip() if r.returncode == 0 else None
+
+
+def list_worktrees(repo: Path) -> list[dict[str, Any]]:
+    out = git(repo, "worktree", "list", "--porcelain")
+    if out is None:
+        raise BoardError(f"{repo} is not a git repository")
+    rows = []
+    for i, block in enumerate(out.split("\n\n")):
+        d: dict[str, str] = {}
+        for ln in block.splitlines():
+            key, _, value = ln.partition(" ")
+            d[key] = value
+        if i == 0 or "worktree" not in d or "prunable" in d or "bare" in d:
+            continue
+        rows.append(
+            {
+                "path": d["worktree"],
+                "branch": d.get("branch", "").removeprefix("refs/heads/") or None,
+            }
+        )
+    return rows
+
+
+def git_touched(path: str) -> float | None:
+    """When git last wrote the worktree's index or HEAD."""
+    try:
+        text = (Path(path) / ".git").read_text()
+        gitdir = Path(text.split("gitdir:", 1)[1].strip())
+    except (OSError, IndexError):
+        return None
+    if not gitdir.is_absolute():
+        gitdir = (Path(path) / gitdir).resolve()
+    times = [
+        p.stat().st_mtime for p in (gitdir / "index", gitdir / "HEAD") if p.exists()
+    ]
+    return max(times) if times else None
+
+
+def session_cwds(projects: Path, since: float | None) -> list[dict[str, Any]]:
+    """For each top-level Claude session file: its id, mtime, first and last cwd, every cwd."""
+    out = []
+    for f in projects.glob("*/*.jsonl"):
+        try:
+            mtime = f.stat().st_mtime
+            if since and mtime < since:
+                continue
+            data = f.read_bytes()
+        except OSError:
+            continue
+        cwds = []
+        for m in CWD.finditer(data):
+            try:
+                cwd = json.loads(b'"' + m.group(1) + b'"')  # undo \" and \\ escapes
+            except ValueError:
+                continue
+            cwds.append(cwd)
+        if cwds:
+            out.append(
+                {
+                    "session": f.stem,
+                    "mtime": mtime,
+                    "first": cwds[0],
+                    "last": cwds[-1],
+                    "all": set(cwds),
+                }
+            )
+    return out
+
+
+def inside(cwd: str, path: str) -> bool:
+    return cwd == path or cwd.startswith(path.rstrip("/") + "/")
+
+
+def pr_states(repo: Path) -> dict[str, dict[str, Any]] | None:
+    r = (
+        subprocess.run(
+            [
+                "gh",
+                "pr",
+                "list",
+                "--state",
+                "all",
+                "--limit",
+                PR_LIMIT,
+                "--json",
+                "number,state,headRefName,headRefOid",
+            ],
+            cwd=repo,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        if _have("gh")
+        else None
+    )
+    if r is None or r.returncode != 0:
+        return None
+    try:
+        prs = json.loads(r.stdout)
+    except ValueError:
+        return None
+    best: dict[str, dict[str, Any]] = {}
+    rank = {"OPEN": 3, "MERGED": 2, "CLOSED": 1}  # an open PR on a reused branch wins
+    for p in prs:
+        b = p.get("headRefName") or ""
+        if b and (
+            b not in best or rank.get(p["state"], 0) > rank.get(best[b]["state"], 0)
+        ):
+            best[b] = p
+    return best
+
+
+def _have(cmd: str) -> bool:
+    return any(
+        (Path(d) / cmd).is_file()
+        for d in os.environ.get("PATH", "").split(os.pathsep)
+        if d
+    )
+
+
+def recover(
+    repo: Path, since: float | None, base: str, projects: Path
+) -> list[dict[str, Any]]:
+    worktrees = list_worktrees(repo)
+    base_sha = git(repo, "rev-parse", "--verify", "-q", f"{base}^{{commit}}")
+    if not base_sha:
+        raise BoardError(
+            f"--base {base!r} is not a ref in {repo}; pass the main branch's ref"
+        )
+    prs = pr_states(repo)
+    sessions = session_cwds(projects, since) if projects.is_dir() else []
+    found = []
+    for w in worktrees:
+        path = w["path"]
+        if not Path(path).is_dir():
+            continue
+        mine = [s for s in sessions if any(inside(c, path) for c in s["all"])]
+        touched = git_touched(path)
+        if since and not mine and (touched or 0) < since:
+            continue
+        status = git(path, "status", "--porcelain")
+        dirty = len(status.splitlines()) if status else 0
+        ahead_s = git(path, "rev-list", "--count", f"{base_sha}..HEAD")
+        ahead = int(ahead_s) if ahead_s and ahead_s.isdigit() else 0
+        # pushed: the branch's own ref on the remote holds HEAD (its upstream may be origin/main)
+        remote = base.split("/", 1)[0] if "/" in base else "origin"
+        theirs = f"refs/remotes/{remote}/{w['branch']}" if w["branch"] else None
+        unpushed_s = (
+            git(path, "rev-list", "--count", f"{theirs}..HEAD")
+            if theirs and git(path, "rev-parse", "--verify", "-q", theirs) is not None
+            else None
+        )
+        pr = (prs or {}).get(w["branch"] or "")
+        state = pr["state"] if pr else (None if prs is not None else "unknown")
+        # a merged or closed PR settles the branch only when HEAD has nothing past that PR's head
+        settled = (
+            state in ("MERGED", "CLOSED")
+            and bool(pr.get("headRefOid"))
+            and git(path, "merge-base", "--is-ancestor", "HEAD", pr["headRefOid"])
+            is not None
+        )
+        if not dirty and not (ahead and not settled):
+            continue
+        last = (git(path, "log", "-1", "--format=%h%x09%cI%x09%s") or "").split("\t")
+        best = (
+            max(mine, key=lambda s: s["mtime"]) if mine else None
+        )  # the newest session
+        ended = bool(best and inside(best["last"], path))
+        found.append(
+            {
+                "worktree": path,
+                "branch": w["branch"],
+                "dirty": dirty,
+                "ahead": ahead,
+                "pushed": None if unpushed_s is None else unpushed_s == "0",
+                "pr": pr["number"] if pr else None,
+                "pr_state": state.lower() if state else None,
+                "last_commit": {"sha": last[0], "at": last[1], "subject": last[2]}
+                if len(last) == 3
+                else None,
+                "session": None
+                if not best
+                else {
+                    "id": best["session"],
+                    "at": datetime.fromtimestamp(best["mtime"], UTC).isoformat(
+                        timespec="seconds"
+                    ),
+                    "ended_there": bool(ended),
+                    "resume": f"cd {shlex.quote(best['first'])} && claude --resume {best['session']}",
+                },
+            }
+        )
+    return sorted(
+        found, key=lambda r: (r["session"] or {}).get("at") or "", reverse=True
+    )
+
+
+def cmd_recover(run: Path | None, args: argparse.Namespace) -> int:
+    repo = Path(args.repo).expanduser().resolve()
+    since = None
+    if args.since:
+        try:
+            since = datetime.fromisoformat(args.since).astimezone().timestamp()
+        except ValueError:
+            raise BoardError(f"--since {args.since!r} is not a date (YYYY-MM-DD)")
+    rows = recover(repo, since, args.base, Path(args.projects).expanduser())
+    if args.json:
+        print(json.dumps(rows, indent=2))
+    else:
+        print(f"{len(rows)} worktrees with unfinished work in {repo}")
+        for r in rows:
+            pr = (
+                f"PR {r['pr']} {r['pr_state']}"
+                if r["pr"]
+                else f"no PR{' (gh failed)' if r['pr_state'] == 'unknown' else ''}"
+            )
+            pushed = {True: "pushed", False: "not all pushed", None: "never pushed"}[
+                r["pushed"]
+            ]
+            print(
+                f"\n{r['branch'] or '(detached)'}  ·  {r['dirty']} changed files · {r['ahead']} commits past {args.base} · {pushed} · {pr}"
+            )
+            print(f"  worktree: {r['worktree']}")
+            if r["last_commit"]:
+                c = r["last_commit"]
+                print(f"  last commit: {c['sha']} {local(c['at'])} {c['subject'][:80]}")
+            s = r["session"]
+            if s:
+                print(
+                    f"  session: {s['id']} last active {local(s['at'])}{' (ended there)' if s['ended_there'] else ' (visited)'}"
+                )
+                print(f"  resume: {s['resume']}")
+    if args.add:
+        if run is None:
+            raise BoardError("--add needs --run (or TEAM_RUN)")
+        seat = seat_of(args, run)
+
+        def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+            # one take-over per worktree (compared resolved) and per branch still being worked
+            have = {
+                str(Path(t["worktree"]).resolve())
+                for t in tickets.values()
+                if t["worktree"]
+            }
+            live = {
+                t["branch"]
+                for t in tickets.values()
+                if t["branch"] and t["state"] != "done"
+            }
+            new, taken_ids = [], set(tickets)
+            for r in rows:
+                if str(Path(r["worktree"]).resolve()) in have or (
+                    r["branch"] and r["branch"] in live
+                ):
+                    continue
+                tid = next_id({k: {} for k in taken_ids})
+                taken_ids.add(tid)
+                what = (
+                    f"{r['dirty']} changed files, {r['ahead']} commits past {args.base}"
+                )
+                if r["session"]:
+                    what += f"; last session {r['session']['id']} ({r['session']['resume']})"
+                new.append(
+                    event(
+                        seat,
+                        "add",
+                        tid,
+                        title=f"Take over {r['branch'] or Path(r['worktree']).name}",
+                        prio=0,
+                        branch=r["branch"],
+                        worktree=r["worktree"],
+                        pr=r["pr"],
+                    )
+                )
+                new.append(event(seat, "note", tid, text=what[:300]))
+            return new
+
+        added = [e for e in change(run, build) if e["op"] == "add"]
+        print(  # stdout stays one JSON document under --json
+            f"\nput {len(added)} take-over tickets on the board",
+            file=sys.stderr if args.json else sys.stdout,
+        )
+    return 0
+
+
+# ------------------------------------------------------------------------------------------ main
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="board.py",
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    p.add_argument("--run", help="run folder (default: env TEAM_RUN)")
+    p.add_argument("--seat", help="who is acting (default: env TEAM_SEAT)")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    def command(name: str, help: str, seat: bool = True) -> argparse.ArgumentParser:
+        c = sub.add_parser(name, help=help)
+        if (
+            seat
+        ):  # before or after the subcommand; SUPPRESS keeps a value given before it
+            c.add_argument("--seat", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
+        return c
+
+    def place(c: argparse.ArgumentParser) -> None:
+        c.add_argument("--branch")
+        c.add_argument("--worktree")
+        c.add_argument("--pr", type=int)
+
+    c = command(
+        "watch", "keep the seats and the views in step with the open tabs", seat=False
+    )
+    c.add_argument("--every", type=float, default=10)
+    c.add_argument("--once", action="store_true")
+    c = command("add", "put a new ticket on the board")
+    c.add_argument("title")
+    c.add_argument("--id")
+    c.add_argument("--needs", help="ticket ids, comma separated")
+    c.add_argument("--prio", type=int, default=50, help="lower is sooner (default 50)")
+    c.add_argument("--spec")
+    place(c)
+    c = command("import-epic", "one ticket per spec in an epic folder")
+    c.add_argument("folder")
+    c = command("take", "claim a ticket (the first ready one when no ID)")
+    c.add_argument("id", nargs="?")
+    c.add_argument(
+        "--outside-merged",
+        action="store_true",
+        help="the outside PRs the named ticket needs are merged (you checked)",
+    )
+    c = command("note", "one line of progress")
+    c.add_argument("id")
+    c.add_argument("text")
+    place(c)
+    c = command("put", "hand a taken ticket back: review, or done with --done")
+    c.add_argument("id")
+    c.add_argument("note", nargs="?")
+    c.add_argument("--pr", type=int)
+    c.add_argument("--done", action="store_true")
+    c = command("drop", "put a taken ticket back unfinished")
+    c.add_argument("id")
+    c.add_argument("why")
+    c = command("block", "put a ticket back blocked, or waiting on the person with --human")
+    c.add_argument("id")
+    c.add_argument("why")
+    c.add_argument("--human", action="store_true")
+    for name, help in (
+        ("done", "close a ticket"),
+        ("reopen", "send a ticket back to open"),
+    ):
+        c = command(name, help)
+        c.add_argument("id")
+        c.add_argument("note", nargs="?")
+    c = command("comment", "comment on a ticket (Postgres runs)")
+    c.add_argument("id")
+    c.add_argument("text", help="the comment, or - to read it from stdin")
+    c = command("comments", "print a ticket's comments (Postgres runs)", seat=False)
+    c.add_argument("id")
+    c.add_argument("--json", action="store_true")
+    c = command("grade", "grade a ticket that was put back (orchestrator or the person)")
+    c.add_argument("id")
+    c.add_argument("grade")
+    c.add_argument("note", nargs="?")
+    for name, help in (
+        ("show", "print the board"),
+        ("cards", "print the report cards"),
+    ):
+        c = command(name, help, seat=False)
+        c.add_argument("--json", action="store_true")
+    command("render", "rebuild board.md and board.html", seat=False)
+    c = command(
+        "recover", "worktrees with unfinished work, and the session that was in each"
+    )
+    c.add_argument("--repo", required=True)
+    c.add_argument("--since", help="YYYY-MM-DD")
+    c.add_argument("--base", default="origin/main")
+    c.add_argument("--projects", default="~/.claude/projects")
+    c.add_argument("--json", action="store_true")
+    c.add_argument(
+        "--add",
+        action="store_true",
+        help="put a take-over ticket on the board for each",
+    )
+    return p
+
+
+HANDLERS = {
+    "add": cmd_add,
+    "import-epic": cmd_import_epic,
+    "take": cmd_take,
+    "note": cmd_note,
+    "put": cmd_put,
+    "drop": cmd_drop,
+    "block": cmd_block,
+    "done": cmd_done,
+    "reopen": cmd_reopen,
+    "grade": cmd_grade,
+    "comment": cmd_comment,
+    "comments": cmd_comments,
+    "show": cmd_show,
+    "cards": cmd_cards,
+    "render": cmd_render,
+    "watch": cmd_watch,
+}
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    run_s = args.run or os.environ.get("TEAM_RUN")
+    run = Path(run_s).expanduser().resolve() if run_s else None
+    try:
+        if args.cmd == "recover":
+            return cmd_recover(run, args)
+        if run is None:
+            raise BoardError("which run? pass --run RUN_DIR or set TEAM_RUN")
+        return HANDLERS[args.cmd](run, args)
+    except Refused as e:
+        print(f"refused: {e}", file=sys.stderr)
+        return 1
+    except (BoardError, pg.PgError) as e:
+        print(f"board: {e}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

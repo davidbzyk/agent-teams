@@ -1,0 +1,113 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    printf 'Usage: %s [--headless] [directory]\n' "${0##*/}"
+}
+
+headless=false
+if [[ "${1-}" == --headless ]]; then
+    headless=true
+    shift
+fi
+case "${1-}" in
+    -h|--help) usage; exit 0 ;;
+esac
+if (( $# > 1 )); then
+    usage >&2
+    exit 2
+fi
+
+directory=$(CDPATH='' cd -- "${1:-$HOME}" && pwd -P)
+required=(npx jq flock systemctl systemd-run)
+if [[ "$headless" == false ]]; then
+    required+=(busctl ptyxis)
+fi
+for tool in "${required[@]}"; do
+    if ! command -v "$tool" >/dev/null; then
+        printf '%s is required.\n' "$tool" >&2
+        exit 1
+    fi
+done
+
+npx_bin=$(command -v npx)
+package=cmux@0.13.4
+session=orchestra
+# The seats come from the plugin: lineups/server.json (or $AGENT_TEAM_SERVER_LINEUP) and its roster.
+here=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
+mapfile -t tab_names < <("$here/cmux-orchestra-start-agents" --names)
+
+# Serialize setup. The detached server must not inherit the lock descriptor.
+exec 9>"${XDG_RUNTIME_DIR:?Run this from your desktop session}/cmux-orchestra.lock"
+flock 9
+
+# npx reads .npmrc from its working directory, so it never runs inside the repo the seats work in.
+cmux() (
+    cd -- "$HOME"
+    "$npx_bin" --yes "$package" --session "$session" --json "$@" 9>&-
+)
+
+"$here/cmux-orchestra-start-agents" --refresh-routing "$directory" 9>&-
+if ! cmux server status >/dev/null 2>&1; then
+    # cmux 0.13.4 kills the detached owner after ten seconds. Large journals take longer to load.
+    owner_unit=cmux-orchestra-recover.service
+    if ! systemctl --user is-active --quiet "$owner_unit"; then
+        systemd-run --user --unit="$owner_unit" --collect --working-directory="$HOME" \
+            -E PATH -E XDG_RUNTIME_DIR -E XDG_CONFIG_HOME -E XDG_STATE_HOME \
+            -E CMUX_TUI_CONFIG -E CMUX_MUX_CONFIG \
+            "$npx_bin" --yes "$package" server start --session "$session" 9>&- >/dev/null
+    fi
+    printf 'Waiting for cmux to load the Orchestra session...\n' >&2
+    deadline=$((SECONDS + 120))
+    until cmux server status >/dev/null 2>&1; do
+        if (( SECONDS >= deadline )) || ! systemctl --user is-active --quiet "$owner_unit"; then
+            printf 'cmux did not become ready. See journalctl --user -u %s.\n' "$owner_unit" >&2
+            exit 1
+        fi
+        sleep 1
+    done
+fi
+workspace=$(cmux workspace list | jq -r 'first(.[] | select(.name == "Orchestra") | .id) // empty')
+if [[ -z "$workspace" ]]; then
+    workspace=$(cmux workspace create --name Orchestra --empty | jq -er '.value.workspace_id')
+fi
+
+screens=$(cmux workspace "$workspace" screen list)
+panes=$(cmux pane list | jq -c --argjson screens "$screens" \
+    '[.[] | .screen_id as $id | select(any($screens[]; .id == $id))]')
+tabs=$(cmux tab list | jq -c --argjson panes "$panes" \
+    '[.[] | .pane_id as $id | select(any($panes[]; .id == $id))]')
+
+pane=$(jq -r 'first(.[] | select(.name == "orchestrator") | .pane_id) // empty' <<< "$tabs")
+if [[ -z "$pane" ]]; then
+    pane=$(jq -r '.[0].id // empty' <<< "$panes")
+fi
+focus_tab=$(jq -r 'first(.[] | select(.focused) | .id) // empty' <<< "$tabs")
+
+for tab in "${tab_names[@]}"; do
+    if jq -e --arg name "$tab" 'any(.[]; .name == $name and .content_kind == "terminal")' <<< "$tabs" >/dev/null; then
+        continue
+    fi
+    parent=(workspace "$workspace")
+    if [[ -n "$pane" ]]; then
+        parent=(pane "$pane")
+    fi
+    created=$(cmux "${parent[@]}" run --name "$tab" --cwd "$directory" --on-exit keep \
+        -- env -u TMUX -u TMUX_PANE /usr/bin/tmux -L default attach-session -t "=$tab")
+    pane=$(jq -er '.value.pane_id' <<< "$created")
+    if [[ -z "$focus_tab" ]]; then
+        focus_tab=$(jq -er '.value.tab_id' <<< "$created")
+    fi
+done
+
+cmux workspace "$workspace" focus >/dev/null
+cmux tab "$focus_tab" focus >/dev/null
+exec 9>&-
+
+if [[ "$headless" == true ]]; then
+    exit 0
+fi
+busctl --user call org.freedesktop.DBus /org/freedesktop/DBus \
+    org.freedesktop.DBus StartServiceByName su org.gnome.Ptyxis 0 >/dev/null
+ptyxis --new-window --maximize --title 'cmux Orchestra' --working-directory "$HOME" \
+    -- env -u TMUX -u TMUX_PANE "PATH=$PATH" "$npx_bin" --yes "$package" attach --session "$session"
