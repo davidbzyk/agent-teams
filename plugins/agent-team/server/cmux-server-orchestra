@@ -59,17 +59,39 @@ print(content, end="")
 """
 
 
+class CommandFailed(RuntimeError):
+    def __init__(self, message, returncode):
+        super().__init__(message)
+        self.returncode = returncode
+
+
 def run(argv, input_text=None):
     result = subprocess.run(argv, text=True, input=input_text, capture_output=True, timeout=40,
                             stdin=subprocess.DEVNULL if input_text is None else None)
     if result.returncode:
-        raise RuntimeError(result.stderr.strip() or result.stdout.strip() or f"{argv[0]} failed")
+        raise CommandFailed(result.stderr.strip() or result.stdout.strip() or f"{argv[0]} failed",
+                            result.returncode)
     return result.stdout.strip()
 
 
+def on_server(command, input_text=None):
+    """COMMAND run on the server over ssh. ssh exits 255 when it cannot reach the server itself
+    (unknown host, no key login), and then the error says where the host name comes from."""
+    try:
+        return run(["/usr/bin/ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", HOST, command],
+                   input_text)
+    except CommandFailed as error:
+        if error.returncode != 255:
+            raise
+        raise RuntimeError(
+            f"{error}\nThe Mac reaches the server as the ssh host {HOST!r} (ssh_host in {LINEUP_FILE}). "
+            f"Add a 'Host {HOST}' entry with key login to ~/.ssh/config, or set ssh_host in a copy "
+            "of that lineup and point AGENT_TEAM_SERVER_LINEUP at the copy."
+        ) from None
+
+
 def server_ssh(*args, input_text=None):
-    return run(["/usr/bin/ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8",
-                HOST, shlex.join(args)], input_text)
+    return on_server(shlex.join(args), input_text)
 
 
 def server_script(name, *args):
@@ -78,7 +100,7 @@ def server_script(name, *args):
     command = f"{SERVER_DIR}/{name}" + "".join(" " + shlex.quote(a) for a in args)
     if HOST_LINEUP:
         command = f"AGENT_TEAM_SERVER_LINEUP={shlex.quote(HOST_LINEUP)} {command}"
-    return run(["/usr/bin/ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", HOST, command])
+    return on_server(command)
 
 
 def board_url():

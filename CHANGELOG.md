@@ -5,6 +5,9 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 ## Unreleased
 
 - Python 3.14 is the floor, on the Mac and on the Linux server. CI tests 3.14 and 3.15.
+- The quick starts run as written from the root of a fresh clone.
+- `.env.example` lists every setting with its default, for copying into `~/.zshenv`.
+- `launch/server-from-mac`: when ssh cannot reach the server, the error names the ssh host, the lineup it came from, and the two ways to fix it.
 
 ## agent-team 0.8.0 and issue-lanes 0.3.0 (first public release)
 

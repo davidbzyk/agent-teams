@@ -99,6 +99,8 @@ The [agent-team README](plugins/agent-team/README.md) covers the Linux server te
 
 ## Settings
 
+Settings are plain environment variables, all optional. [.env.example](.env.example) lists every one with its default. Nothing reads that file, so copy the lines you want into `~/.zshenv`, which reaches your terminal and every seat.
+
 | Variable | What it changes |
 |---|---|
 | `AGENT_TEAM_HUMAN` | Your name on the board and in questions. Your seat is the name in lowercase. Default: `user`. |
@@ -106,6 +108,7 @@ The [agent-team README](plugins/agent-team/README.md) covers the Linux server te
 | `AGENT_TEAM_SERVER_LINEUP` | The lineup the server scripts use. A lineup's `host_lineup` key gives its path on the server. |
 | `TEAM_RUNS_ROOT` | Where run folders go on a Mac (default `~/.local/state/agent-team/mac/runs`) and for issue lanes and alert triage (default `~/.local/state/agent-team/lanes/runs`). |
 | `AGENT_TEAM_STATE` | The Linux server's state folder; its runs go under `<state>/server/runs`. Default: `~/.local/state/agent-team`. |
+| `AGENT_TEAM_PSQL` | The `psql` to run, if Homebrew's `postgresql@18` is not linked onto your `PATH`. Default: `psql`. |
 | `AGENT_TEAM_DIR`, `ISSUE_LANES_DIR` | Where each plugin finds the other, if neither the repo layout nor the plugin cache does. |
 
 ## Before you run it
