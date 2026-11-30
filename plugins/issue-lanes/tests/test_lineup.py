@@ -36,8 +36,6 @@ def test_the_lineup_puts_claude_lanes_on_this_mac():
         "lane7",
         "lane8",
         "lane9",
-        "lane10",
-        "lane11",
         "watch",
     ]
     # the lanes' own roster's seats in its order, then the watch seat
@@ -61,8 +59,6 @@ def test_the_lineup_puts_claude_lanes_on_this_mac():
         ],
         "codex": ["gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"],
         "agy": [
-            "gemini-4-carbon-high",
-            "gemini-4-argon-high",
             "gemini-4-hydrogen-high",
             "gemini-4-neon-high",
         ],

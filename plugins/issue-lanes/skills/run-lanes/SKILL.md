@@ -31,7 +31,7 @@ Each seat runs in its own cmux local-tmux session named after its tab (`orchestr
 The seats come from the lanes' own roster, `lineups/lanes-roster.json`, which has no Grok seat (add one if this Mac has the grok CLI): Claude, Codex, Gemini and DeepSeek seats, so the report cards compare vendors on the same kind of issue. The run's `agents.json` (`T roster`) is the record of which lane runs which model; read it before assigning, since the roster can change.
 
 - **hard** (`lane1`, Opus): an unclear cause, interacting parts, a new interface, concurrency, and anything touching auth, scoring or money.
-- **build** (`lane2` Sonnet, `lane4`–`lane6` Codex Sol, Terra and Luna, `lane7`–`lane9` Gemini Carbon, Argon and Hydrogen, `lane10` Gemini Neon, `lane11` DeepSeek on pi): bounded work with a known pattern or a settled plan. A build seat whose grades hold up on hard work may take it.
+- **build** (`lane2` Sonnet, `lane4`–`lane6` Codex Sol, Terra and Luna, `lane7` Gemini Hydrogen, `lane8` Gemini Neon, `lane9` DeepSeek on pi): bounded work with a known pattern or a settled plan. A build seat whose grades hold up on hard work may take it.
 - **mechanical** (`lane3` and `watch`, both Haiku): `lane3` takes renames, one-file fixes and boilerplate. `watch` does `PR status` and `PR threads` summaries for the lanes' PRs, board upkeep and the memory check below, and writes nothing outside the run folder.
 - Each round, give one seat a kind of issue it has no grade for yet.
 
