@@ -48,6 +48,10 @@ def surfaces():
 if argv[:2] == ["local-tmux", "start"]:
     name, cwd = argv[2], argv[argv.index("--cwd") + 1]
     assert "CMUX_SURFACE_ID" not in os.environ and "CMUX_PANEL_ID" not in os.environ
+    if name in st.get("dead", []):  # a registry row whose session died with a restart
+        print("Error: local-tmux session identity changed; refusing to operate on "
+              "replacement session: " + name, file=sys.stderr)
+        sys.exit(1)
     ws = next(w for w in st["workspaces"] if w["id"] == os.environ["CMUX_WORKSPACE_ID"])
     sess = next((s for s in st["sessions"] if s["name"] == name), None)
     if not sess:
@@ -71,9 +75,12 @@ elif argv[:2] == ["local-tmux", "close"]:
     print("OK closed session=" + argv[2])
 elif argv[:3] == ["local-tmux", "list", "--json"]:
     rows = [{"session_name": s["name"], "live": True} for s in st["sessions"]]
-    rows.append({"session_name": "lane5", "live": False})  # a dead row is not a session
+    rows += [{"session_name": d, "live": False, "stale": True} for d in st.get("dead", [])]
     rows.append({"session_name": "someone-else", "live": True})
     print(json.dumps({"count": len(rows), "sessions": rows, "socket_path": sock}))
+elif argv[:3] == ["local-tmux", "cleanup", "--prune"]:  # removes only dead rows
+    st.setdefault("pruned", []).extend(st.pop("dead", []))
+    print("Removed %d stale local tmux session(s)" % len(st["pruned"]))
 elif argv[:1] == ["tree"]:
     print(json.dumps({"caller": {}, "windows": [{"ref": "window:1", "workspaces": st["workspaces"]}]}))
 elif argv[:2] == ["workspace", "create"]:
@@ -648,3 +655,48 @@ def test_view_from_cannot_be_fresh_or_roster(mac1, capsys):
         assert view(flag) == 2
         assert "--view-from only attaches" in capsys.readouterr().err
     assert len(sessions(mac1)) == len(ALL) and state(mac1)["workspaces"] == []
+
+
+def after_a_restart(env, dead: list[str], live: list[str] = ()) -> None:
+    """The Mac restarted: each seat's registry row outlived its session (cmux lists it as not
+    live and refuses to start that name again until the row is pruned)."""
+    rows = [
+        {"name": t, "cwd": "~", "typed": "", "entered": True, "surface": None}
+        for t in live
+    ]
+    save(env, {"sessions": rows, "workspaces": [], "n": 0, "dead": dead})
+
+
+def test_after_a_restart_the_dead_rows_are_pruned_and_every_seat_starts(env, capsys):
+    after_a_restart(env, ALL)
+    assert up(env) == 0
+    assert "removed dead sessions left from before a restart" in capsys.readouterr().err
+    assert state(env)["pruned"] == ALL and "dead" not in state(env)
+    got = sessions(env)
+    assert set(got) == set(ALL)
+    assert all(got[t]["typed"] for t in ALL)  # each seat got its start line
+    assert tabs(env) == ALL
+
+
+def test_a_dead_row_is_not_a_running_seat_and_a_live_one_is_kept(env, capsys):
+    after_a_restart(env, ["lane5"], live=["lane3"])
+    assert up(env) == 0
+    out = capsys.readouterr().out
+    assert "started 12, 1 were running" in out
+    assert sessions(env)["lane3"]["typed"] == ""  # the running seat is not typed into
+    assert sessions(env)["lane5"]["typed"]  # the dead one starts again
+    assert "closed" not in state(env)  # pruning closes no live session
+
+
+def test_a_dry_run_says_it_would_prune_and_prunes_nothing(env, capsys):
+    after_a_restart(env, ["orchestrator", "lane1"])
+    assert up(env, "--dry-run") == 0
+    assert "first removes dead sessions: lane1, orchestrator" in capsys.readouterr().out
+    assert state(env)["dead"] == ["orchestrator", "lane1"] and "pruned" not in state(
+        env
+    )
+
+
+def test_nothing_is_pruned_when_no_seat_is_dead(env):
+    assert up(env) == 0
+    assert "pruned" not in state(env)
