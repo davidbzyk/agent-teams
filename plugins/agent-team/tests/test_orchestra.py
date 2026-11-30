@@ -334,7 +334,7 @@ def test_the_rosters_reasoning_is_what_runs(env, capsys):
     assert up(env, lineup=roster_lineup(env, pick)) == 0
     run = Path(capsys.readouterr().out.splitlines()[0])
     by = {s["title"]: s["command"] for s in surfaces(env)}
-    assert by["orchestrator"].endswith("--model claude-fable-5-2 --effort medium")
+    assert by["orchestrator"].endswith("--model claude-opus-5-5 --effort medium")
     assert by["agent1"].endswith("--model claude-opus-5-5 --effort high")
     assert by["agent4"].endswith("--model gpt-6.2-sol -c 'model_reasoning_effort=\"low\"'")
     assert by["agent7"].endswith("--model gemini-4-carbon-low")

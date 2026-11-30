@@ -2,9 +2,9 @@
   "roster": "The lanes' models, read by issue-lanes' lineups/lanes.json. No Grok seat (add one if this Mac has the grok CLI). Each machine has its own roster, so a change here changes only the lanes.",
   "orchestrator": {
     "cli": "claude",
-    "model": "claude-fable-5-2",
+    "model": "claude-opus-5-5",
     "reasoning": "high",
-    "model_window": "fable",
+    "model_window": "opus",
     "command": "claude --dangerously-skip-permissions --teammate-mode in-process --model {model} --effort {reasoning}"
   },
   "seats": [
