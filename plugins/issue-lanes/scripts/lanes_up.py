@@ -139,6 +139,7 @@ class Lanes:
     def __init__(self, cmux: list[str], tabs: list[str], prefix: str = ""):
         self.cmux, self.tabs, self.prefix = cmux, tabs, prefix
         self.socket: str | None = None
+        self.dead: set[str] = set()  # tabs whose session's registry row outlived it
 
     def name(self, tab: str) -> str:
         return self.prefix + tab
@@ -153,12 +154,26 @@ class Lanes:
         except ValueError:
             raise Error(f"cmux local-tmux list gave no JSON: {r.stdout[:160]}")
         self.socket = data.get("socket_path") or self.socket
-        live = {
-            str(s.get("session_name"))
-            for s in data.get("sessions") or []
-            if isinstance(s, dict) and s.get("live")
-        }
+        rows = [s for s in data.get("sessions") or [] if isinstance(s, dict)]
+        live = {str(s.get("session_name")) for s in rows if s.get("live")}
+        dead = {str(s.get("session_name")) for s in rows if not s.get("live")} - live
+        self.dead = {t for t in self.tabs if self.name(t) in dead}
         return {t for t in self.tabs if self.name(t) in live}
+
+    def prune_dead(self) -> None:
+        """A Mac restart leaves each seat's registry row behind with no session, and cmux
+        then refuses to start that name again ("session identity changed"). `cleanup
+        --prune` removes only rows whose session is gone, so no running seat is touched."""
+        if not self.dead:
+            return
+        r = run_cmd([*self.cmux, "local-tmux", "cleanup", "--prune"])
+        if r.returncode != 0:
+            raise Error(f"cmux local-tmux cleanup --prune: {why(r)}")
+        print(
+            f"removed dead sessions left from before a restart: {', '.join(sorted(self.dead))}",
+            file=sys.stderr,
+        )
+        self.dead = set()
 
     def start_argv(self, tab: str, cwd: Path) -> list[str]:
         return [*self.cmux, "local-tmux", "start", self.name(tab), "--cwd", str(cwd)]
@@ -453,6 +468,8 @@ def up(a: argparse.Namespace) -> int:
     if a.dry_run:
         print(run)
         print(f"workspace {title!r}, every seat in {workdir}")
+        if lanes.dead:
+            print(f"  first removes dead sessions: {', '.join(sorted(lanes.dead))}")
         for tab in tabs:
             print(f"  {tab}: {shlex.join(lanes.start_argv(tab, workdir))}")
             print(
@@ -461,6 +478,7 @@ def up(a: argparse.Namespace) -> int:
         return 0
 
     orchestra.prepare_run(run, raw, opts["templates"], opts["paths"])
+    lanes.prune_dead()
     ws_id, blank = lanes_workspace(cm, title, workdir)
     for tab in tabs:
         print(f"starting {tab}", file=sys.stderr, flush=True)  # about a second each
