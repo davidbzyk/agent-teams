@@ -91,7 +91,7 @@ When the code disagrees with a spec, the seat stops and reports. You correct the
 - The board shows each seat's ticket, its last note and its age, and flags a quiet seat. Free seats show as free, so an idle team is visible. Read it instead of asking seats for status.
 - Questions for the user are tickets put to waiting (`board.py block <id> "<question; options; my recommendation>" --human`).
 - The user's comments on tickets arrive as `[from <seat>] <Name> commented on <id> ...` messages (`$AGENT_TEAM_HUMAN` sets the name and seat; unset, `[from user] The user commented on ...`), to you or to the seat holding the ticket. A comment is their instruction for that ticket; act on the ones sent to you, and read `board.py comments <id>` for the whole text.
-- Keep the remaining work in one GitHub issue as well, so nothing is lost if the session is cut off.
+- Keep the remaining work in the run's tracker as well, so nothing is lost if the session is cut off: one master-list GitHub issue, or, on a Linear run, the Linear project itself (`docs/trackers.md`).
 
 ## Spend
 

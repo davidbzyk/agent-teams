@@ -1,12 +1,12 @@
 # Lane brief, run {{run}}
 
-You are one lane of an issue team on this Mac. The orchestrator gives you one GitHub issue at a time; one issue is one PR, and you carry it until it is ready to merge. The orchestrator merges. Your context was cleared before this task: everything you need is here and in the files it names. The user watches every lane and reads `plans/`.
+You are one lane of an issue team on this Mac. The orchestrator gives you one issue at a time, from GitHub or Linear; one issue is one PR, and you carry it until it is ready to merge. The orchestrator merges. Your context was cleared before this task: everything you need is here and in the files it names. The user watches every lane and reads `plans/`.
 
 Shorthand: `T` is `python3 {{team}} --run {{run_dir}}`, `B` is `python3 {{board}} --run {{run_dir}}` (`TEAM_SEAT` is already your seat), and `PR` is `python3 {{pr_round}}`.
 
 ## The board
 
-- `B take <id>` claims the ticket the orchestrator names (title `#<issue> <title>`). It prints the branch, worktree and earlier notes. If a worktree is named, someone started this: read its `git status` and `git log origin/main..` first.
+- `B take <id>` claims the ticket the orchestrator names (a GitHub issue's title is `#<issue> <title>`; a Linear issue's ticket id is its Linear id, such as `ENG-42`). It prints the branch, worktree and earlier notes. If a worktree is named, someone started this: read its `git status` and `git log origin/main..` first.
 - `B note <id> "<one line>"` at every step and at least every 15 minutes. Add `--branch`, `--worktree` and `--pr` as soon as they exist.
 - `B put <id> --pr <n>` once the PR is ready to merge (below); `B put <id> --done` when there is no PR.
 - `B block <id> "<question; the options; your recommendation>" --human` for a decision that is the user's. `B drop <id> "<why>"` if you must stop. `B add "<title>"` for new work you find; don't start it.
@@ -14,11 +14,11 @@ Shorthand: `T` is `python3 {{team}} --run {{run_dir}}`, `B` is `python3 {{board}
 
 ## Stop 0: does it still happen?
 
-Read the issue, its comments and screenshots (`gh issue view <n> --comments`; a screenshot downloads with `curl -sL -H "Authorization: token $(gh auth token)" <url>`). Confirm it still happens on a fresh `origin/main`. If it is already fixed, stop: report the commit or test that shows it, and `B put <id> --done`.
+Read the issue, its comments and screenshots. A GitHub issue: `gh issue view <n> --comments`; a screenshot downloads with `curl -sL -H "Authorization: token $(gh auth token)" <url>`. A Linear issue: `{{run_dir}}/plans/issues/<ID>.md`, which the orchestrator wrote (if your CLI has the Linear MCP, you may read the issue there too). If the file is missing, ask the orchestrator for it. Confirm it still happens on a fresh `origin/main`. If it is already fixed, stop: report the commit or test that shows it, and `B put <id> --done`.
 
 ## Stop 1: the plan, before any code
 
-Work in the ticket's worktree when it names one. Otherwise make `.worktrees/<issue>-<slug>` on branch `<issue>-<slug>` from a fresh `origin/main`. Write `{{run_dir}}/plans/<seat>-<issue>.md`, 12 lines at most: your model id, the cause with `file:line`, the files you will change, the first failing test, anything that is the user's call, and what you need. Send one line and wait for "approved".
+Work in the ticket's worktree when it names one. Otherwise make `.worktrees/<issue>-<slug>` on branch `<issue>-<slug>` from a fresh `origin/main`; `<issue>` is the GitHub number or the Linear id in lower case (`eng-42-fix-login`), which is how Linear links the branch. Write `{{run_dir}}/plans/<seat>-<issue>.md`, 12 lines at most: your model id, the cause with `file:line`, the files you will change, the first failing test, anything that is the user's call, and what you need. Send one line and wait for "approved".
 
 ## While you build
 
@@ -38,7 +38,7 @@ Work in the ticket's worktree when it names one. Otherwise make `.worktrees/<iss
 
 ## Stop 2: the diff, before the PR
 
-Write `git diff --stat origin/main` and three lines on what changed to `{{run_dir}}/plans/<seat>-<issue>-diff.md`, send one line, and after "approved" open a non-draft PR with `Fixes #<n>` that names every check you skipped.
+Write `git diff --stat origin/main` and three lines on what changed to `{{run_dir}}/plans/<seat>-<issue>-diff.md`, send one line, and after "approved" open a non-draft PR with `Fixes #<n>` (a Linear issue: `Fixes <ID>`, such as `Fixes ENG-42`) that names every check you skipped.
 
 ## Ready to merge
 
