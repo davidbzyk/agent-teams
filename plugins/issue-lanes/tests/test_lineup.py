@@ -36,6 +36,7 @@ def test_the_lineup_puts_claude_lanes_on_this_mac():
         "lane7",
         "lane8",
         "lane9",
+        "lane10",
         "watch",
     ]
     # the lanes' own roster's seats in its order, then the watch seat
@@ -49,7 +50,7 @@ def test_the_lineup_puts_claude_lanes_on_this_mac():
         for c in ("claude", "codex", "agy", "pi", "grok")
     }
     assert by_cli == {
-        "grok": [],
+        "grok": ["grok-4.7-build-fast"],
         "claude": [
             "claude-opus-5-5",  # the orchestrator
             "claude-opus-5-5",
@@ -69,6 +70,7 @@ def test_the_lineup_puts_claude_lanes_on_this_mac():
         "claude": "--dangerously-skip-permissions",
         "codex": "--dangerously-bypass-approvals-and-sandbox",
         "agy": "--dangerously-skip-permissions",
+        "grok": "--always-approve",
     }
     assert all(flag[s["cli"]] in s["command"] for s in seats if s["cli"] in flag)
 

@@ -118,7 +118,7 @@ def env(tmp_path, monkeypatch):
     bindir.mkdir()
     for name, src in (("cmux", FAKE_CMUX), ("tmux", FAKE_TMUX)):
         (bindir / name).write_text(src.replace("{python}", sys.executable))
-    for cli in ("claude", "codex", "agy", "pi"):
+    for cli in ("claude", "codex", "agy", "grok", "pi"):
         (bindir / cli).write_text("#!/bin/sh\nexit 0\n")
     for p in bindir.iterdir():
         p.chmod(p.stat().st_mode | stat.S_IXUSR)
@@ -164,14 +164,14 @@ def tabs(env, title: str = "Issue Lanes") -> list[str]:
     return [s["title"] for s in ws["panes"][0]["surfaces"]]
 
 
-SEATS = ["orchestrator", *(f"lane{n}" for n in range(1, 10)), "watch"]
+SEATS = ["orchestrator", *(f"lane{n}" for n in range(1, 11)), "watch"]
 ALL = [*SEATS, "board"]
 
 
 def test_one_tab_per_seat_named_after_it_and_no_blank_tab(env, capsys):
     assert up(env) == 0
     assert (
-        "workspace 'Issue Lanes': started 12, 0 were running" in capsys.readouterr().out
+        "workspace 'Issue Lanes': started 13, 0 were running" in capsys.readouterr().out
     )
     assert tabs(env) == ALL
 
@@ -206,7 +206,7 @@ def test_running_it_again_with_the_tabs_open_changes_nothing(env, capsys):
     assert up(env) == 0
     out = capsys.readouterr().out
     assert out.splitlines()[0] == first  # the same run folder
-    assert "started 0, 12 were running" in out
+    assert "started 0, 13 were running" in out
     assert tabs(env) == ALL  # no tab doubled
 
 
@@ -221,7 +221,7 @@ def test_after_the_tabs_close_a_rerun_reopens_them_and_types_only_new_seats(
     next(s for s in st["sessions"] if s["name"] == "lane1")["typed"] = "already running"
     save(env, st)
     assert up(env) == 0
-    assert "started 1, 11 were running" in capsys.readouterr().out
+    assert "started 1, 12 were running" in capsys.readouterr().out
     assert tabs(env) == ALL
     assert sessions(env)["lane4"]["typed"].startswith("export TEAM_SEAT=lane4 ")
     assert sessions(env)["lane1"]["typed"] == "already running"
@@ -234,7 +234,7 @@ def test_fresh_closes_the_seats_and_starts_the_lineup_in_a_new_run(env, capsys):
     second = capsys.readouterr().out.splitlines()[0]
     assert second != first and Path(first).exists()  # the old run folder is kept
     got = sessions(env)
-    assert len(got) == 12 and f"TEAM_RUN={second}" in got["lane1"]["typed"]
+    assert len(got) == 13 and f"TEAM_RUN={second}" in got["lane1"]["typed"]
     assert sorted(state(env)["closed"]) == sorted(ALL)  # never someone else's session
     assert tabs(env) == ALL
 
@@ -365,7 +365,7 @@ def test_roster_replaces_an_old_roster_that_names_other_sessions_and_models(
     assert "roster changed: the old one is kept as" in out
     roster = json.loads((old / "agents.json").read_text())
     assert {a["tmux_target"] for a in roster["agents"].values()} == set(SEATS)
-    assert roster["agents"]["lane9"]["model"] == "deepseek-flash"
+    assert roster["agents"]["lane10"]["model"] == "deepseek-flash"
     assert all(not s["typed"] for s in sessions(env).values())  # still touches no seat
 
 

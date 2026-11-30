@@ -1,5 +1,5 @@
 {
-  "roster": "The lanes' models, read by issue-lanes' lineups/lanes.json. No Grok seat (add one if this Mac has the grok CLI). Each machine has its own roster, so a change here changes only the lanes.",
+  "roster": "The lanes' models, read by issue-lanes' lineups/lanes.json. The same seats as the Mac and server rosters. Each machine has its own roster, so a change here changes only the lanes.",
   "orchestrator": {
     "cli": "claude",
     "model": "claude-opus-5-5",
@@ -56,6 +56,13 @@
       "reasoning": "high",
       "model_window": "hydrogen",
       "command": "agy --dangerously-skip-permissions --model {model}"
+    },
+    {
+      "cli": "grok",
+      "model": "grok-4.7-build-fast",
+      "reasoning": "high",
+      "model_window": "grok",
+      "command": "grok --always-approve --model {model} --effort {reasoning}"
     },
     {
       "cli": "agy",
