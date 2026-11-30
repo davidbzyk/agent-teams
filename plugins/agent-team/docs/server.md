@@ -11,7 +11,7 @@ Paths below are relative to the `agent-team` folder of your clone of the repo at
    - `tmux`, `jq`, `git`, `gh`, `/usr/bin/python3` 3.14 or newer, `zsh` at `/usr/bin/zsh`
    - `tailscale`, signed in, for the board
    - Ptyxis for the desktop view; for the `--cmux` view, `npx` and systemd
-   - the agent CLIs the roster names: `claude`, `codex`, `agy`, `grok`, `pi`
+   - the agent CLIs the roster names: `claude`, `codex`, `agy`, `cursor-agent`, `pi`
 2. Install agent-team and issue-lanes in Claude Code on the server, so the orchestrator has its slash commands (see the [README](../README.md#install)).
 3. Set up the database:
    ```

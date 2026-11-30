@@ -6,7 +6,7 @@ Paths below are relative to the `agent-team` folder of your clone of the repo, s
 
 ## Set up (once per Mac)
 
-1. Install the [cmux](https://github.com/manaflow-ai/cmux) app, `python3` 3.14 or newer (the macOS system Python is older; Homebrew's works), `git`, `gh`, and the agent CLIs the roster names: `claude`, `codex`, `agy`, `grok`, `pi`. The launcher refuses to start when one is missing; see the README on [dropping a CLI](../README.md#drop-a-cli-you-dont-have).
+1. Install the [cmux](https://github.com/manaflow-ai/cmux) app, `python3` 3.14 or newer (the macOS system Python is older; Homebrew's works), `git`, `gh`, and the agent CLIs the roster names: `claude`, `codex`, `agy`, `cursor-agent`, `pi`. The launcher refuses to start when one is missing; see the README on [dropping a CLI](../README.md#drop-a-cli-you-dont-have).
 2. A Postgres server on this Mac's local socket:
    ```
    brew install postgresql@18 && brew link --force postgresql@18 && brew services start postgresql@18

@@ -118,7 +118,7 @@ def env(tmp_path, monkeypatch):
     bindir.mkdir()
     for name, src in (("cmux", FAKE_CMUX), ("tmux", FAKE_TMUX)):
         (bindir / name).write_text(src.replace("{python}", sys.executable))
-    for cli in ("claude", "codex", "agy", "grok", "pi"):
+    for cli in ("claude", "codex", "agy", "cursor-agent", "pi"):
         (bindir / cli).write_text("#!/bin/sh\nexit 0\n")
     for p in bindir.iterdir():
         p.chmod(p.stat().st_mode | stat.S_IXUSR)
@@ -416,12 +416,12 @@ TRIAGE_SEATS = [
     "terra",
     "luna",
     "deepseek",
-    "grok",
+    "cursor",
 ]
 
 
 def triage_env(env):
-    for cli in ("grok",):
+    for cli in ("cursor-agent",):
         exe = env["tmp"] / "bin" / cli
         exe.write_text("#!/bin/sh\nexit 0\n")
         exe.chmod(0o755)
@@ -449,7 +449,7 @@ def test_alert_triage_runs_beside_another_team_on_the_same_mac(env, capsys):
         str(run) not in got["orchestrator"]["typed"]
     )  # the lanes' own seats are untouched
     roster = json.loads((run / "agents.json").read_text())
-    assert roster["agents"]["grok"]["tmux_target"] == "triage-grok"
+    assert roster["agents"]["cursor"]["tmux_target"] == "triage-cursor"
     assert (
         (run / "brief.md")
         .read_text()

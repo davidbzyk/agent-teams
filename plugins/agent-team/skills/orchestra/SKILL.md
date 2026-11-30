@@ -1,6 +1,6 @@
 ---
 name: orchestra
-description: "[Mac] Use when starting, restarting or restoring a mixed team of coding agents (Claude, Codex, Antigravity, Grok) as tabs of one cmux workspace on this Mac with orchestra.py, when seats take and put tickets on the run's board, when grading seats for report cards, or when worktrees from a session that died need to be found and taken over."
+description: "[Mac] Use when starting, restarting or restoring a mixed team of coding agents (Claude, Codex, Antigravity, Cursor) as tabs of one cmux workspace on this Mac with orchestra.py, when seats take and put tickets on the run's board, when grading seats for report cards, or when worktrees from a session that died need to be found and taken over."
 ---
 
 # Orchestra: the team on this Mac, its board and its report cards
@@ -11,7 +11,7 @@ description: "[Mac] Use when starting, restarting or restoring a mixed team of c
 
 ## Start the team
 
-The lineup is a file the user names. Each machine has its own roster of models. `lineups/mac-roster.json` is this Mac's: the orchestrator on Opus at high effort, then Opus, Sonnet, Haiku, Codex (Sol, Terra, Luna), Antigravity (Hydrogen), Grok, Antigravity (Neon) and pi (DeepSeek V4.1 Flash at max). The server's is `lineups/server-roster.json` and the issue lanes' is issue-lanes' `lineups/lanes-roster.json`; read them for their seats. A change to one roster changes only that machine. Each machine has a small lineup that points at its roster: `lineups/mac.json` (this Mac, seats `agent1`...), `lineups/server.json` (the server) and issue-lanes' `lanes.json` (issue lanes on a Mac, seats `lane1`..., plus `watch`). A lineup's `without` leaves a seat out and `extra` adds a tab. Each machine starts its team with `launch/mac`, `launch/lanes` or `launch/server`. Never pick a lineup the user did not name. The one default is theirs: `/agent-team:orchestra` with no lineup named starts `lineups/mac.json` and says so in one line.
+The lineup is a file the user names. Each machine has its own roster of models. `lineups/mac-roster.json` is this Mac's: the orchestrator on Opus at high effort, then Opus, Sonnet, Haiku, Codex (Sol, Terra, Luna), Antigravity (Hydrogen), Cursor (Grok 4.7 High), Antigravity (Neon) and pi (DeepSeek V4.1 Flash at max). The server's is `lineups/server-roster.json` and the issue lanes' is issue-lanes' `lineups/lanes-roster.json`; read them for their seats. A change to one roster changes only that machine. Each machine has a small lineup that points at its roster: `lineups/mac.json` (this Mac, seats `agent1`...), `lineups/server.json` (the server) and issue-lanes' `lanes.json` (issue lanes on a Mac, seats `lane1`..., plus `watch`). A lineup's `without` leaves a seat out and `extra` adds a tab. Each machine starts its team with `launch/mac`, `launch/lanes` or `launch/server`. Never pick a lineup the user did not name. The one default is theirs: `/agent-team:orchestra` with no lineup named starts `lineups/mac.json` and says so in one line.
 
 1. `O up --lineup <lineup> --runs-root <runs root> --dir <repo> --dry-run`: check the run folder and the commands.
 2. `O up --lineup <lineup> --runs-root <runs root> --dir <repo>`. It prints RUN_DIR first, then each tab with its model and surface, then the board URL. Exit 1 names a missing tab.
@@ -44,9 +44,9 @@ A lineup with `ssh: <host>` (or `O up --ssh <host>`) puts every seat on that Mac
 | claude | a cmux agent message, any time; an idle seat wakes |
 | codex, busy | a cmux agent message, taken when its turn stops |
 | codex, idle | typed into its prompt |
-| agy, grok | typed into its prompt, only when idle; `T send` refuses a busy one (`--force` overrides) |
+| agy, cursor-agent, grok | typed into its prompt, only when idle; `T send` refuses a busy one (`--force` overrides) |
 
-cmux's doc names only Claude, Codex and Kiro as message receivers, so agy and grok seats are typed to, as on the server. Their busy shapes in `team.py` were captured live on the server. Every seat replies with `T send orchestrator "<line>"`, which reaches the orchestrator as a message from that seat (`T` signs it with `TEAM_SEAT`).
+cmux's doc names only Claude, Codex and Kiro as message receivers, so agy, Cursor and grok seats are typed to, as on the server. Their busy shapes in `team.py` were captured live. Cursor's agent keeps the last prompt in its input, so `T` sends Ctrl-U before typing to it. Every seat replies with `T send orchestrator "<line>"`, which reaches the orchestrator as a message from that seat (`T` signs it with `TEAM_SEAT`).
 
 ## The board
 

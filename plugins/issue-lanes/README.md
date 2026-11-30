@@ -29,7 +29,7 @@ You get the `Issue Lanes` workspace: `orchestrator`, `lane1` to `lane11`, `watch
 
 or a master-list issue URL, or `pick up where we left off`. `/issue-lanes:start-lanes` is the same command.
 
-Requirements: macOS with cmux, `tmux`, `python3` 3.14 or newer, `gh` logged in, and the CLIs in `lineups/lanes-roster.json` (`claude`, `codex`, `agy`, `grok`, `pi`). The roster starts the CLIs with their permission prompts off (`claude --dangerously-skip-permissions`, `codex --dangerously-bypass-approvals-and-sandbox`, `agy --dangerously-skip-permissions`, `grok --always-approve`). Each seat's `command` is yours to edit, and the lanes run with your own credentials in the repo you give them. Changing models and restarting seats work as in [agent-team's README](../agent-team/README.md#lineups-and-rosters).
+Requirements: macOS with cmux, `tmux`, `python3` 3.14 or newer, `gh` logged in, and the CLIs in `lineups/lanes-roster.json` (`claude`, `codex`, `agy`, `cursor-agent`, `pi`). The roster starts the CLIs with their permission prompts off (`claude --dangerously-skip-permissions`, `codex --dangerously-bypass-approvals-and-sandbox`, `agy --dangerously-skip-permissions`, `cursor-agent --yolo`). Each seat's `command` is yours to edit, and the lanes run with your own credentials in the repo you give them. Changing models and restarting seats work as in [agent-team's README](../agent-team/README.md#lineups-and-rosters).
 
 ## Runs and the board
 

@@ -17,7 +17,7 @@ Knowing these facts helps you decide where to run a team and what to keep out of
 | Claude Code | `--dangerously-skip-permissions` |
 | Codex | `--dangerously-bypass-approvals-and-sandbox` |
 | Antigravity | `--dangerously-skip-permissions` |
-| Grok | `--always-approve` |
+| Cursor (`cursor-agent`) | `--yolo` |
 
 Every seat's `command` lives in its roster file (`plugins/*/lineups/*-roster.json`) and is yours to edit. The agents run as your user, with your credentials, your `gh` login and your shell environment, in the repo you point them at.
 

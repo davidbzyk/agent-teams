@@ -9,7 +9,7 @@ The cmux port of the Linux server's starter (server/cmux-orchestra and
 server/cmux-orchestra-start-agents). There, each agent runs in
 its own tmux session and a cmux TUI shows the sessions as tabs, and messages are typed with tmux
 send-keys. Here each agent is a tab of the cmux app itself, started through cmux's own claude,
-codex, agy and grok wrappers, so Claude and Codex seats receive cmux agent messages.
+codex, agy and grok wrappers (other CLIs, such as cursor-agent, run as they are), so Claude and Codex seats receive cmux agent messages.
 
 The lineup has the server's roster shape, {"agents": {TAB: {"cli", "model", "reasoning", "model_window",
 "command"}}} (a list of objects with tab_title works too). As on the server, every command must start

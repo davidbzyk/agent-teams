@@ -106,7 +106,7 @@ def env(tmp_path, monkeypatch):
     bindir.mkdir()
     cm = bindir / "cmux"
     cm.write_text(FAKE_CMUX.replace("{python}", sys.executable))
-    for name in ("claude", "codex", "agy", "grok", "pi"):
+    for name in ("claude", "codex", "agy", "cursor-agent", "pi"):
         (bindir / name).write_text("#!/bin/sh\nexit 0\n")
     for p in bindir.iterdir():
         p.chmod(p.stat().st_mode | stat.S_IXUSR)

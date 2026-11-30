@@ -47,10 +47,10 @@ def test_the_lineup_puts_claude_lanes_on_this_mac():
     assert seats[0]["model"] == orchestra.fill(shared["orchestrator"])["model"]
     by_cli = {
         c: [s["model"] for s in seats if s["cli"] == c]
-        for c in ("claude", "codex", "agy", "pi", "grok")
+        for c in ("claude", "codex", "agy", "pi", "cursor-agent")
     }
     assert by_cli == {
-        "grok": ["grok-4.7-build-fast"],
+        "cursor-agent": ["grok-4.7-high"],
         "claude": [
             "claude-opus-5-5",  # the orchestrator
             "claude-opus-5-5",
@@ -70,7 +70,7 @@ def test_the_lineup_puts_claude_lanes_on_this_mac():
         "claude": "--dangerously-skip-permissions",
         "codex": "--dangerously-bypass-approvals-and-sandbox",
         "agy": "--dangerously-skip-permissions",
-        "grok": "--always-approve",
+        "cursor-agent": "--yolo",
     }
     assert all(flag[s["cli"]] in s["command"] for s in seats if s["cli"] in flag)
 
