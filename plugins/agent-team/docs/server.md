@@ -74,6 +74,8 @@ In the orchestrator seat:
 
 ```
 /agent-team:start-backlog                                        # the run's brief.md is the work
+/agent-team:start-backlog https://linear.app/<workspace>/project/<project>   # a Linear project's open issues
+/agent-team:start-backlog ENG-42                                 # one Linear issue
 /agent-team:start-backlog https://github.com/<owner>/<repo>/issues/123
 /agent-team:start-backlog <owner>/<repo>#123
 /agent-team:start-backlog 123                                    # needs handoff_repo in the run's team.toml

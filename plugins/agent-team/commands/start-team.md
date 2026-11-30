@@ -19,14 +19,17 @@ You are the orchestrator of a team of coding agents in cmux surfaces on this Mac
 
 **2. The work.**
 
-- An issue (URL or number): `gh issue view` it. It is either the master list of what remains, or one task.
+First, which tracker: `python3 <plugin>/scripts/tracker.py $ARGUMENTS` prints the tracker (`github` or `linear`), the kind and the source. A Linear link or id means Linear; otherwise `$AGENT_TEAM_TRACKER` decides. For Linear, `<plugin>/docs/trackers.md` is how the work, tickets, issue files, branches and status updates go, and it replaces the GitHub steps below. Log the choice: `T log orchestrator "work source" "<tracker> <kind> <source>"`.
+
+- A Linear project, view, team or issue: the open issues there, as `docs/trackers.md` says.
+- A GitHub issue (URL or number): `gh issue view` it. It is either the master list of what remains, or one task.
 - A spec folder: that is the epic; use `E status <folder> --repo <owner/repo>` for what is ready.
 - A note path, or a new idea with no specs yet: plan first with the `plan-epic` skill, then come back here.
 - "Pick up where we left off", "we're back", "my terminal restarted": the work is already written down. Read, in this order:
   - the board: `board.py show`
   - the user's comments on the open tickets: `board.py comments <id>` for each ticket the board shows with comments
   - the end of the logbook: `T logbook -n 20`
-  - the master-list issue the board links
+  - the work source the logbook names: the master-list issue the board links, or the Linear project (list its open issues again, as `docs/trackers.md` says under "Picking up")
   - `E status` for the epic the board names
   - `board.py recover --repo <repo> --since <the run's first day>`: worktrees a dead seat left unfinished. Show the user the list, and put the ones they want taken over on the board with `--add`.
 
@@ -50,6 +53,6 @@ If any one of these can't be worked out from their message and the files, ask th
 2. `T send <seat> "ping: reply pong"` to every seat. Each send must report `delivered`, and every seat must answer. A seat that doesn't gets fixed before it gets work; the run-team skill says how.
 3. Fill `team.toml`'s tabs from the roster by model (haiku: mechanical, sonnet: build, opus: hard), and set `merge_by` to what the user said (default: you merge once CI and reviews are clean).
 4. Measure the machine (cores, load, memory) and `T log orchestrator "measured" "<numbers>"`.
-5. Put the work on the board: `board.py import-epic <spec folder>`, or `board.py add` per item, in priority order. Keep the remaining work in one GitHub issue as well. Questions only the user can answer are tickets blocked with `--human`, each with your recommendation.
+5. Put the work on the board: `board.py import-epic <spec folder>`, or `board.py add` per item, in priority order (a Linear issue: `board.py add --id <ID> "<title>"`). Keep the remaining work in the tracker as well: one master-list GitHub issue, or, with Linear, the project itself. Questions only the user can answer are tickets blocked with `--human`, each with your recommendation.
 6. Clear and brief the first seats (skill: "One task, start to finish").
 7. Tell the user the board's address (`http://127.0.0.1:8797/` for a Postgres run, also the `board` tab), who has what, and what you need from them.

@@ -1,6 +1,6 @@
 ---
-description: "[Linux server] Kick off the server's team as its orchestrator, from a handoff issue or the run's backlog brief (after launch/server)"
-argument-hint: "[handoff issue: URL, owner/repo#N, or N]"
+description: "[Linux server] Kick off the server's team as its orchestrator, from a Linear project or issue, a GitHub handoff issue, or the run's backlog brief (after launch/server)"
+argument-hint: "[Linear project/issue URL or id, or GitHub handoff issue: URL, owner/repo#N, or N]"
 ---
 
 You are the orchestrator of the agent team this machine's launcher started (on the server: `launch/server`
@@ -42,11 +42,21 @@ are not Claude Code and need the real path):
 
 ## 3. Take the work
 
-- **With an argument (`$ARGUMENTS`)**: it is a handoff issue. A URL or `owner/repo#N` names it
-  fully; a bare number is in the repo `$TEAM_RUN/team.toml` names as `handoff_repo`. Read it with
+First, which tracker: `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/tracker.py $ARGUMENTS` prints the
+tracker (`github` or `linear`), the kind and the source. A Linear link or id means Linear; otherwise
+`$AGENT_TEAM_TRACKER` decides. Log it: `T log orchestrator "work source" "<tracker> <kind> <source>"`.
+With Linear, `${CLAUDE_PLUGIN_ROOT}/docs/trackers.md` is how the work, tickets, issue files,
+branches and status updates go.
+
+- **A Linear link or id**: a project (or view, or team) is the work for this run: its open issues
+  become tickets, `B add --id <ID> "<title>"`, in Linear's priority order. One issue is one task,
+  or an umbrella whose sub-issues are the tickets.
+- **A GitHub handoff issue**: a URL or `owner/repo#N` names it fully; a bare number is in the repo
+  `$TEAM_RUN/team.toml` names as `handoff_repo`. Read it with
   `gh issue view <N> --repo <owner/repo> --comments`. The issue is the work for this run: its asks
-  become tickets (`B add`), in its order. If the run also has a `brief.md`, the brief's rules (tools,
-  routes, what needs the user) still apply.
+  become tickets (`B add`), in its order.
+- Either way, if the run also has a `brief.md`, the brief's rules (tools, routes, what needs the
+  user) still apply.
 - **Without one**: read `$TEAM_RUN/brief.md` (and `team.toml` if present) in full. That is the work.
   If there is neither an issue nor a brief, ask the user what this run is for and do nothing else.
 

@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- Linear as a work source beside GitHub issues. `scripts/tracker.py` picks the tracker from the start command's words (a Linear link or id means Linear) or `AGENT_TEAM_TRACKER` (`github` by default). On Linear the orchestrator reads and updates the project through the Linear MCP server, tickets take the Linear id, each seat reads its issue from `plans/issues/<ID>.md`, and PRs say `Fixes <ID>`. The project replaces the master-list GitHub issue. See `plugins/agent-team/docs/trackers.md`.
+
 - Python 3.14 is the floor, on the Mac and on the Linux server. CI tests 3.14 and 3.15.
 - The quick starts run as written from the root of a fresh clone.
 - `.env.example` lists every setting with its default, for copying into `~/.zshenv`.

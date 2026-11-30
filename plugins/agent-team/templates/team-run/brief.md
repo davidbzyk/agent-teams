@@ -34,7 +34,7 @@ The user comments on tickets from the live board. `B take` shows a ticket's late
 
 Send one line saying the plan is ready, then wait for "approved". Write no code before it.
 
-**Stop 2, before the PR.** Write the output of `git diff --stat origin/main` and three lines on what changed to `{{run_dir}}/plans/<seat>-<spec>-diff.md`, send one line, and open the PR after "approved".
+**Stop 2, before the PR.** Write the output of `git diff --stat origin/main` and three lines on what changed to `{{run_dir}}/plans/<seat>-<spec>-diff.md`, send one line, and open the PR after "approved". When your ticket's id is a Linear id (such as `ENG-42`), the branch starts with it in lower case (`eng-42-<slug>`) and the PR body says `Fixes ENG-42`; the issue's text is in `{{run_dir}}/plans/issues/<ID>.md`.
 
 ## While you build
 
