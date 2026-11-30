@@ -66,7 +66,27 @@ The Mac runs the plugin's scripts from the clone on the server over ssh, so noth
 
 Without `--check`, the Mac opens a cmux workspace titled `Orchestra` with one tab per seat. Each tab runs `ssh -tt <ssh_host>` and attaches to that seat's tmux session; the board opens in a browser pane beside them. `--directory` is a path on the server: new seats start there, and a running seat with no window in that directory gets one. Each run opens a new `Orchestra` workspace, so close the old one first.
 
-To keep your own settings out of the shipped file, point `AGENT_TEAM_SERVER_LINEUP` on the Mac at a copy. The Mac reads only `ssh_host`, `host_repo` and `host_lineup` from it. `host_lineup` names a lineup file on the server (a `~` there expands on the server), which the server's scripts then use in place of their own `lineups/server.json`.
+To keep your own settings out of the shipped file, point `AGENT_TEAM_SERVER_LINEUP` on the Mac at a copy. The Mac reads only `ssh_host`, `host_repo`, `host_lineup`, `lineup` and `workspace` from it. `host_lineup` names a lineup file on the server (a `~` there expands on the server), which the server's scripts then use in place of their own `lineups/server.json`.
+
+## Two teams on one server
+
+A big server can run two teams at once, for example one on a product repo and one on a datasets repo, each with its own work source. The second team is a second lineup, which differs from the first in four keys:
+
+| Key | `lineups/server.json` | `lineups/server-b.json` |
+|---|---|---|
+| `lineup` (the team: its run folders, its rows in the database, its registry) | `server` | `server-b` |
+| `sessions` (the prefix of its tmux sessions) | none: `orchestrator`, ..., `board` | `b-`: `b-orchestrator`, ..., `b-board` |
+| `board_port` | 8797 | 8796 |
+| `workspace` (the cmux workspace the tabs open in) | `Orchestra` | `Orchestra B` |
+
+The seats keep their names (`orchestrator`, `agent1`, ...) inside each team, so messages and the board work the same in both. Start the second team with its lineup, on the server or from the Mac:
+
+```
+AGENT_TEAM_SERVER_LINEUP=$PWD/lineups/server-b.json launch/server ~/Projects/datasets-repo
+AGENT_TEAM_SERVER_LINEUP=~/Projects/agent-teams/plugins/agent-team/lineups/server-b.json launch/server-from-mac --directory ~/Projects/datasets-repo
+```
+
+Copy `server-b.json` and rename it for what the team does (`lineup`, `sessions`, `workspace`). Give it its own roster file if the two teams should not share models. Size the two rosters together against the machine: two teams run twice the agents.
 
 ## Kick off the work
 

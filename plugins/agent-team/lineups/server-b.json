@@ -1,0 +1,13 @@
+{
+  "lineup": "server-b",
+  "host": "a second team on the same Linux server, beside lineups/server.json: its own tmux sessions (b-orchestrator, ..., b-board), board port, run folders and record. Start it with AGENT_TEAM_SERVER_LINEUP pointing here.",
+  "roster": "server-roster.json",
+  "seat": "agent",
+  "sessions": "b-",
+  "workspace": "Orchestra B",
+  "store": "postgresql:///agent_team?port=5433",
+  "board_port": 8796,
+  "ssh_host": "server",
+  "host_repo": "~/Projects/agent-teams",
+  "host_lineup": "~/Projects/agent-teams/plugins/agent-team/lineups/server-b.json"
+}
