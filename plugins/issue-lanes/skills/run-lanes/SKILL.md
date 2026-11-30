@@ -22,7 +22,7 @@ Each seat runs in its own cmux local-tmux session named after its tab (`orchestr
 ## The queue
 
 - The tracker is GitHub or Linear: `python3 <agent-team>/scripts/tracker.py <the user's words>` says which (a Linear link or id means Linear; otherwise `$AGENT_TEAM_TRACKER`). On Linear, agent-team's `docs/trackers.md` is how the work, tickets, issue files, branches and status updates go.
-- One ticket per issue, in priority order: `B add "#<n> <title>"` for GitHub, `B add --id <ID> "<title>"` for Linear. Take the work from what the user names: a master-list issue, a label (`gh issue list --label <l>`), a Linear project or issue, or their own list.
+- One ticket per issue, in priority order: `B add "#<n> <title>"` for GitHub, `B add --id <ID> -` for Linear, the title on stdin through a quoted heredoc (`docs/trackers.md`). Take the work from what the user names: a master-list issue, a label (`gh issue list --label <l>`), a Linear project or issue, or their own list.
 - Keep items the user holds, and big planning items, off the board. On GitHub, list them in the master-list issue as held; on Linear, leave them in the project untouched.
 - A question only the user can answer is a ticket blocked with `--human`, carrying the question, the options and your recommendation.
 
@@ -64,7 +64,7 @@ Grades and replacing a lane are proposals to the user.
 
 ## Picking up
 
-"Pick up where we left off" means the work is written down. Read `B show`, the end of `logbook.md` and the work source the logbook names (the master-list issue, or the Linear project: list its open issues again). Then run `B recover --repo <repo> --since <the run's first day>` for worktrees a dead lane left unfinished. The 2026-11-13 run left about a dozen under `.worktrees/`. Show the user the list, and put the ones they pick on the board with `--add`.
+"Pick up where we left off" means the work is written down, tracker included: use the `work source` the logbook already names and log no new one. Read `B show`, the end of `logbook.md` and that work source (the master-list issue, or the Linear project: list its open issues again). Then run `B recover --repo <repo> --since <the run's first day>` for worktrees a dead lane left unfinished. The 2026-11-13 run left about a dozen under `.worktrees/`. Show the user the list, and put the ones they pick on the board with `--add`.
 
 ## Never
 

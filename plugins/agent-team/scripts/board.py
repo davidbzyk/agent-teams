@@ -351,7 +351,8 @@ def live_tabs(run: Path) -> dict[str, str] | None:
         )
         flag = "-S" if "/" in sock else "-L"
         # a seat's tmux_target is a session name (issue lanes) or a pane id (the server's %N); a
-        # seat is live when its target or its own session is
+        # seat is live when its target or its own session is. Its session is the one the roster
+        # records (`tmux_session`, prefixed when two teams share the server), else its tab name.
         out = ask([*exe, flag, sock, "list-panes", "-a", "-F", "#{session_name}\t#{pane_id}"])
         if out is None:
             return None
@@ -359,7 +360,8 @@ def live_tabs(run: Path) -> dict[str, str] | None:
         return {
             tab: str(a.get("tmux_target") or tab)
             for tab, a in roster(run).items()
-            if tab in alive or str(a.get("tmux_target") or "") in alive
+            if str(a.get("tmux_session") or tab) in alive
+            or str(a.get("tmux_target") or "") in alive
         }
     if data.get("transport") != "cmux" or data.get("ssh"):
         return None
@@ -610,7 +612,7 @@ def split_ids(text: str | None) -> list[str]:
 
 def cmd_add(run: Path, args: argparse.Namespace) -> int:
     seat = seat_of(args, run)
-    title = one_line(args.title, "title", 200)
+    title = one_line(sys.stdin.read() if args.title == "-" else args.title, "title", 200)
     needs = split_ids(args.needs)
     spec = str(Path(args.spec).expanduser().resolve()) if args.spec else None
 
@@ -2046,7 +2048,11 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--every", type=float, default=10)
     c.add_argument("--once", action="store_true")
     c = command("add", "put a new ticket on the board")
-    c.add_argument("title")
+    c.add_argument(
+        "title",
+        help="the title; `-` reads it from stdin, so text from outside (a Linear issue's title) "
+        "never passes through the shell: B add --id ENG-42 - <<'TITLE'",
+    )
     c.add_argument("--id")
     c.add_argument("--needs", help="ticket ids, comma separated")
     c.add_argument("--prio", type=int, default=50, help="lower is sooner (default 50)")

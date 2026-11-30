@@ -4,6 +4,9 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- Every shipped roster's orchestrator runs `claude-opus-5-5` at high effort (was Fable).
+- Review follow-ups for Linear and two teams: `B add -` reads the title from stdin, so a Linear title in a quoted heredoc never reaches the shell; GitHub links with `?query` or `#fragment` are recognized; picking up reuses the run's logged tracker; on Linear runs the orchestrator creates the issue for discovered work before the ticket; run ids are unique across every team sharing a database; a server seat is live by its own (prefixed) tmux session; and the Mac viewer takes the team and workspace from the server's lineup.
+
 - Two teams on one Linux server. A server lineup's `sessions` prefix names its tmux sessions (`b-orchestrator`, ..., `b-board`), and its `lineup` name keeps its registry (`~/.local/state/agent-team/<lineup>/agents.json`), lock and cmux workspace (`workspace`) apart. `lineups/server-b.json` is a second team beside `server.json`. Without a prefix nothing changes, except that the agent-registry lock file is now named per lineup.
 
 - Linear as a work source beside GitHub issues. `scripts/tracker.py` picks the tracker from the start command's words (a Linear link or id means Linear) or `AGENT_TEAM_TRACKER` (`github` by default). On Linear the orchestrator reads and updates the project through the Linear MCP server, tickets take the Linear id, each seat reads its issue from `plans/issues/<ID>.md`, and PRs say `Fixes <ID>`. The project replaces the master-list GitHub issue. See `plugins/agent-team/docs/trackers.md`.

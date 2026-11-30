@@ -28,13 +28,13 @@ You are the orchestrator of the issue lanes on this Mac. The user's message is `
 
 1. `T send <lane> "ping: reply pong"` to each seat: every send must say `delivered`, and every seat must answer. A seat that doesn't gets fixed before it gets work.
 2. Measure the machine (`memory_pressure`, load, free disk) and `T log orchestrator "measured" "<numbers>"`.
-3. Find the work in their message. First, which tracker: `python3 <agent-team>/scripts/tracker.py $ARGUMENTS` prints `github` or `linear`, the kind and the source (a Linear link or id means Linear; otherwise `$AGENT_TEAM_TRACKER`). Log it: `T log orchestrator "work source" "<tracker> <kind> <source>"`. On Linear, `<agent-team>/docs/trackers.md` replaces the GitHub steps here.
+3. Find the work in their message. "Pick up where we left off" goes straight to the skill's "Picking up", which reuses the tracker the run already logged. Otherwise, first, which tracker: `python3 <agent-team>/scripts/tracker.py $ARGUMENTS` prints `github` or `linear`, the kind and the source (a Linear link or id means Linear; otherwise `$AGENT_TEAM_TRACKER`). Log it: `T log orchestrator "work source" "<tracker> <kind> <source>"`. On Linear, `<agent-team>/docs/trackers.md` replaces the GitHub steps here.
    - A Linear project, view, team or issue: its open issues, as `docs/trackers.md` says.
    - A GitHub issue URL or number: `gh issue view` it. It is either the master list or one task.
    - A repo's issue list (`.../issues`): `gh issue list --state open`, minus anything they hold back.
    - A label: `gh issue list --label <label> --state open`.
    - "Pick up where we left off": follow the skill's "Picking up".
-4. Put the work on the board in priority order, one ticket per issue: `B add "#<n> <title>"`, or for Linear `B add --id <ID> "<title>"` with the issue written to `RUN_DIR/plans/issues/<ID>.md` before a lane gets it. Keep the remaining work in the tracker as well: one master-list GitHub issue, or, on Linear, the project itself.
+4. Put the work on the board in priority order, one ticket per issue: `B add "#<n> <title>"`, or for Linear `B add --id <ID> -` with the title on stdin through a quoted heredoc (`docs/trackers.md`), and the issue written to `RUN_DIR/plans/issues/<ID>.md` before a lane gets it. Keep the remaining work in the tracker as well: one master-list GitHub issue, or, on Linear, the project itself.
 5. Brief the first lanes (skill: "One issue, start to finish"), with at most three building at once.
 6. Tell the user the run folder, the board page, who has which issue, and what you need from them.
 

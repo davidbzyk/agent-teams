@@ -19,7 +19,7 @@ You are the orchestrator of a team of coding agents in cmux surfaces on this Mac
 
 **2. The work.**
 
-First, which tracker: `python3 <plugin>/scripts/tracker.py $ARGUMENTS` prints the tracker (`github` or `linear`), the kind and the source. A Linear link or id means Linear; otherwise `$AGENT_TEAM_TRACKER` decides. For Linear, `<plugin>/docs/trackers.md` is how the work, tickets, issue files, branches and status updates go, and it replaces the GitHub steps below. Log the choice: `T log orchestrator "work source" "<tracker> <kind> <source>"`.
+Picking up (the last bullet below) comes first: the run already logged its tracker, so reuse that `work source` row and skip this step. Otherwise, which tracker: `python3 <plugin>/scripts/tracker.py $ARGUMENTS` prints the tracker (`github` or `linear`), the kind and the source. A Linear link or id means Linear; otherwise `$AGENT_TEAM_TRACKER` decides. For Linear, `<plugin>/docs/trackers.md` is how the work, tickets, issue files, branches and status updates go, and it replaces the GitHub steps below. Log the choice: `T log orchestrator "work source" "<tracker> <kind> <source>"`.
 
 - A Linear project, view, team or issue: the open issues there, as `docs/trackers.md` says.
 - A GitHub issue (URL or number): `gh issue view` it. It is either the master list of what remains, or one task.
@@ -53,6 +53,6 @@ If any one of these can't be worked out from their message and the files, ask th
 2. `T send <seat> "ping: reply pong"` to every seat. Each send must report `delivered`, and every seat must answer. A seat that doesn't gets fixed before it gets work; the run-team skill says how.
 3. Fill `team.toml`'s tabs from the roster by model (haiku: mechanical, sonnet: build, opus: hard), and set `merge_by` to what the user said (default: you merge once CI and reviews are clean).
 4. Measure the machine (cores, load, memory) and `T log orchestrator "measured" "<numbers>"`.
-5. Put the work on the board: `board.py import-epic <spec folder>`, or `board.py add` per item, in priority order (a Linear issue: `board.py add --id <ID> "<title>"`). Keep the remaining work in the tracker as well: one master-list GitHub issue, or, with Linear, the project itself. Questions only the user can answer are tickets blocked with `--human`, each with your recommendation.
+5. Put the work on the board: `board.py import-epic <spec folder>`, or `board.py add` per item, in priority order (a Linear issue: `board.py add --id <ID> -` with the title on stdin, as `docs/trackers.md` shows). Keep the remaining work in the tracker as well: one master-list GitHub issue, or, with Linear, the project itself. Questions only the user can answer are tickets blocked with `--human`, each with your recommendation.
 6. Clear and brief the first seats (skill: "One task, start to finish").
 7. Tell the user the board's address (`http://127.0.0.1:8797/` for a Postgres run, also the `board` tab), who has what, and what you need from them.

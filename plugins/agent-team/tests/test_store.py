@@ -69,6 +69,20 @@ def test_run_ids_and_team_has_runs(tmp_path, pg_dsn):
     assert store.team_has_runs(pg_dsn, "mac") and not store.team_has_runs(pg_dsn, "other")
 
 
+def test_two_teams_starting_in_the_same_minute_get_different_run_ids(tmp_path, pg_dsn, monkeypatch):
+    import teamrun
+
+    monkeypatch.setattr(teamrun, "STATE", tmp_path / "state")
+    monkeypatch.setattr(teamrun, "new_run_id", lambda runs, now=None, taken=frozenset(), _f=teamrun.new_run_id:
+                        _f(runs, datetime(2026, 11, 30, 18, 40), taken))
+    (tmp_path / "state").mkdir()
+    lineup = {"store": pg_dsn}
+    first = teamrun.start(tmp_path / "l.json", {**lineup, "lineup": "server"}, b"{}")
+    second = teamrun.start(tmp_path / "l.json", {**lineup, "lineup": "server-b"}, b"{}")
+    assert (first.run.name, second.run.name) == ("2026-11-30-1840", "2026-11-30-1840-b")
+    assert store.run_ids(pg_dsn) == {"2026-11-30-1840", "2026-11-30-1840-b"}
+
+
 def test_a_file_runs_logbook_rows_leave_out_the_tables_header(tmp_path):
     template = Path(__file__).resolve().parents[1] / "templates" / "team-run" / "logbook.md"
     text = template.read_text() + "\n| 11-27 10:00 | agent1 | started | T1 |\n"

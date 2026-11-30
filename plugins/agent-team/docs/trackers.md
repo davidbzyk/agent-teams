@@ -57,9 +57,18 @@ itself.
 - `words` with Linear: find the project or issues the words name, and confirm with you before any
   seat starts.
 
-**Tickets.** One ticket per issue, with the Linear id as the ticket id:
-`B add --id ENG-42 "<title>"`. A ticket already on the board (one carried over from an earlier run)
-is refused, so nothing is added twice.
+**Tickets.** One ticket per issue, with the Linear id as the ticket id. The title is someone else's
+text, so it goes in on stdin through a quoted heredoc, where the shell expands nothing (`$(...)`,
+backticks and `$VAR` stay text):
+
+```sh
+B add --id ENG-42 - <<'TITLE'
+<the issue's title, exactly as Linear has it>
+TITLE
+```
+
+Never put a Linear title in double quotes on the command line. A ticket already on the board (one
+carried over from an earlier run) is refused, so nothing is added twice.
 
 **The issue's text, for the seat.** Before you assign an issue, write it to
 `RUN_DIR/plans/issues/<ID>.md`: its URL, title, status, description, every comment, and the links of
@@ -73,11 +82,15 @@ it to in progress, in review and done as the PR does.
 
 - A question only you can answer (`B block --human`): also a comment on the issue, with the
   recommendation.
-- New work a seat finds (`B add`): also a new issue in the same project, and the ticket takes its id.
+- New work a seat finds: the seat tells you (`T send orchestrator "new work: <what and why>"`)
+  instead of running `B add`, because a ticket's id cannot change once it is on the board. You
+  create the issue in the same project first, then add the ticket under the id Linear gave it.
 - An issue done without a PR (already fixed, nothing to do): a comment with the evidence, and the
   status set to done.
 - Without the GitHub integration: the status moves when a seat takes the ticket, when its PR opens
   and when it merges.
 
-**Picking up.** List the project's open issues again: any not on the board go on it, and a ticket
+**Picking up.** The tracker is the one the run already logged (`T logbook` shows the
+`work source` row), not whatever `tracker.py` would say about the words "pick up where we left off".
+Log no new work source. List the project's open issues again: any not on the board go on it, and a ticket
 whose issue was closed or canceled in Linear meanwhile is closed on the board (`B done`).

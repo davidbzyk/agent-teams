@@ -12,7 +12,7 @@ Your work comes from the board, one ticket at a time.
 - `B note <id> "<one line>"` at every step and at least every 15 minutes. Add `--branch`, `--worktree` and `--pr` as soon as they exist, so whoever takes it over can find your work.
 - `B put <id> --pr <n>` when the PR is up and its checks are green; then `B take` the next one. `B put <id> --done` when there is no PR.
 - `B drop <id> "<why>"` if you must stop; `B block <id> "<why>"` if you are stuck, with `--human` for a question only the user can answer.
-- `B add "<title>"` for new work you find. Don't start it.
+- `B add "<title>"` for new work you find. Don't start it. On a Linear run (ticket ids like `ENG-42`), tell the orchestrator instead, `T send orchestrator "new work: <what and why>"`: it makes the Linear issue first, and the ticket takes that id.
 - Never edit the board's record or views by hand (`tickets.jsonl`, `board.md`, `board.html`, or the database's tables): `B` is the only writer.
 
 The user comments on tickets from the live board. `B take` shows a ticket's latest comments, and `B comments <id>` prints them all. A comment of their on the ticket you hold also reaches you as a message, `[from <seat>] <Name> commented on <id> ...`. It is their instruction for that ticket: follow it within this brief's rules, and tell the orchestrator in one line what you changed.

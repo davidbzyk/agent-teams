@@ -9,7 +9,7 @@ Shorthand: `T` is `python3 {{team}} --run {{run_dir}}`, `B` is `python3 {{board}
 - `B take <id>` claims the ticket the orchestrator names (a GitHub issue's title is `#<issue> <title>`; a Linear issue's ticket id is its Linear id, such as `ENG-42`). It prints the branch, worktree and earlier notes. If a worktree is named, someone started this: read its `git status` and `git log origin/main..` first.
 - `B note <id> "<one line>"` at every step and at least every 15 minutes. Add `--branch`, `--worktree` and `--pr` as soon as they exist.
 - `B put <id> --pr <n>` once the PR is ready to merge (below); `B put <id> --done` when there is no PR.
-- `B block <id> "<question; the options; your recommendation>" --human` for a decision that is the user's. `B drop <id> "<why>"` if you must stop. `B add "<title>"` for new work you find; don't start it.
+- `B block <id> "<question; the options; your recommendation>" --human` for a decision that is the user's. `B drop <id> "<why>"` if you must stop. `B add "<title>"` for new work you find; don't start it. On a Linear run (ticket ids like `ENG-42`), tell the orchestrator instead (`T send orchestrator "new work: <what and why>"`): it makes the Linear issue first, and the ticket takes that id.
 - Never edit `tickets.jsonl`, `board.md` or `board.html`.
 
 ## Stop 0: does it still happen?

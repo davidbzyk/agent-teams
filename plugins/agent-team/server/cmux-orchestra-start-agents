@@ -17,7 +17,7 @@ Two teams can run side by side on one server, each from its own lineup with its 
 `board_port` and `sessions` prefix: with "ds-", seat `orchestrator` runs in the tmux session
 `ds-orchestrator` and the board in `ds-board`. Without a prefix the sessions are the seat names.
 --prefix prints the prefix ("" without one), --workspace the lineup's `workspace` (default
-Orchestra), for the scripts that open the tabs.
+Orchestra) and --team its `lineup` name (default server), for the scripts that open the tabs.
 
 When the lineup names a `store` (a Postgres DSN), the team keeps its record there:
 - No seat session is live: a new run (scripts/teamrun.py) and every seat starts in it.
@@ -53,6 +53,7 @@ parser.add_argument("--dry-run", action="store_true")
 parser.add_argument("--names", action="store_true")
 parser.add_argument("--prefix", action="store_true")
 parser.add_argument("--workspace", action="store_true")
+parser.add_argument("--team", action="store_true")
 parser.add_argument("--board-url", action="store_true")
 parser.add_argument(
     "--lineup",
@@ -86,6 +87,9 @@ if options.workspace:
     print(lineup.get("workspace") or "Orchestra")
     sys.exit(0)
 team = str(lineup.get("lineup") or "server")
+if options.team:
+    print(team)
+    sys.exit(0)
 dsn = lineup.get("store")
 
 
@@ -251,7 +255,7 @@ with (runtime / f"cmux-orchestra-agents-{team}.lock").open("w") as lock:
             name = seat_of.get(tmux_session)
             if name and (window_active, pane_active, dead) == ("1", "1", "0"):
                 targets[name] = {"tmux_target": pane, "tmux_window_id": window,
-                                 "tmux_session_id": session_id}
+                                 "tmux_session_id": session_id, "tmux_session": tmux_session}
                 try:
                     launches[name] = json.loads(launch) if launch else None
                 except ValueError:
