@@ -49,7 +49,8 @@ With Linear, `${CLAUDE_PLUGIN_ROOT}/docs/trackers.md` is how the work, tickets, 
 branches and status updates go.
 
 - **A Linear link or id**: a project (or view, or team) is the work for this run: its open issues
-  become tickets, `B add --id <ID> "<title>"`, in Linear's priority order. One issue is one task,
+  become tickets, `B add --id <ID> -` with the title on stdin (`docs/trackers.md`), in Linear's
+  priority order. One issue is one task,
   or an umbrella whose sub-issues are the tickets.
 - **A GitHub handoff issue**: a URL or `owner/repo#N` names it fully; a bare number is in the repo
   `$TEAM_RUN/team.toml` names as `handoff_repo`. Read it with

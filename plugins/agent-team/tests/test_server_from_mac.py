@@ -72,6 +72,41 @@ def test_a_host_lineup_is_passed_to_every_server_script(monkeypatch, tmp_path, c
                for argv in calls)
 
 
+def test_the_team_and_workspace_come_from_the_servers_lineup(monkeypatch, tmp_path, capsys):
+    """A Mac copy that sets only host_lineup still updates the second team's registry and opens its
+    workspace: both come from the lineup the server runs, not from the Mac's copy."""
+    lineup = tmp_path / "b.json"
+    lineup.write_text(json.dumps({"ssh_host": "box", "host_lineup": "~/server-b.json"}))
+    module, calls = load(monkeypatch, lineup)
+    served = module.run
+
+    def run(argv, input_text=None):
+        if argv[0] == module.CMUX:
+            calls.append(argv)
+            if "list-panels" in argv:
+                return json.dumps({"surfaces": [
+                    {"type": "terminal", "title": n, "ref": f"surface:{n}", "id": n}
+                    for n in ("orchestrator", "agent1")]})
+            return json.dumps({"workspace_ref": "workspace:5", "workspace_id": "W5"})
+        command = argv[-1]
+        if command.endswith("--team"):
+            return "server-b"
+        if command.endswith("--workspace"):
+            return "Orchestra B"
+        if "UPDATE_ROSTER" in command or "/usr/bin/python3" in command:
+            calls.append(argv)
+            return "{}"
+        return served(argv, input_text)
+
+    monkeypatch.setattr(module, "run", run)
+    monkeypatch.setattr(sys, "argv", ["cmux-server-orchestra"])
+    module.main()
+    create = next(a for a in calls if a[0] == module.CMUX and "create" in a)
+    assert create[create.index("--name") + 1] == "Orchestra B"
+    update = next(a[-1] for a in calls if a[0] != module.CMUX and "/usr/bin/python3" in a[-1])
+    assert ".local/state/agent-team/server-b/agents.json server-b" in update
+
+
 def ssh_exits(monkeypatch, code, stderr):
     """Every command the script starts exits CODE with STDERR, as /usr/bin/ssh would."""
     monkeypatch.setattr(subprocess, "run",

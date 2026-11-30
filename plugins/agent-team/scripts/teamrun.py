@@ -10,6 +10,7 @@ team.py find the run with no flags.
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import subprocess
@@ -25,10 +26,12 @@ STATE = Path(os.environ.get("AGENT_TEAM_STATE") or Path.home() / ".local/state/a
 PLUGIN = Path(__file__).resolve().parents[1]
 
 
-def new_run_id(runs: Path, now: datetime | None = None) -> str:
+def new_run_id(runs: Path, now: datetime | None = None, taken: set[str] = frozenset()) -> str:
+    """The first free id for this minute: no folder in `runs` and not in `taken` (the ids already
+    in the database, where every team that shares it has its runs)."""
     base = (now or datetime.now()).strftime("%Y-%m-%d-%H%M")
     for name in chain([base], (f"{base}-{c}" for c in ascii_lowercase[1:])):
-        if not (runs / name).exists():
+        if not (runs / name).exists() and name not in taken:
             return name
     raise RuntimeError(f"no free run id for {base} in {runs}")
 
@@ -53,9 +56,14 @@ def start(lineup_path: Path, lineup: dict[str, Any], seats_json: bytes) -> store
     team = str(lineup["lineup"])
     runs = STATE / team / "runs"
     runs.mkdir(parents=True, exist_ok=True)
-    rid = new_run_id(runs)
-    st = store.new_run(runs / rid, str(lineup["store"]), team, rid, STATE / team / "board.lock",
-                       {"transport": "tmux", "tmux_socket": "default", "run": rid})
+    dsn = str(lineup["store"])
+    # Run ids are the database's key across teams: two teams starting in the same minute take
+    # this lock in turn, and each skips the ids the other already holds.
+    with (STATE / "run-id.lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        rid = new_run_id(runs, taken=store.run_ids(dsn))
+        st = store.new_run(runs / rid, dsn, team, rid, STATE / team / "board.lock",
+                           {"transport": "tmux", "tmux_socket": "default", "run": rid})
     (st.run / "lineup.json").write_bytes(seats_json)
     src = templates_dir(lineup_path, lineup)
     if src and src.is_dir():

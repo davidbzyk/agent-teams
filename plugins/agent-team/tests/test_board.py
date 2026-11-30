@@ -778,6 +778,27 @@ def test_tmux_seats_are_live_by_pane_id_or_session_name(run, monkeypatch, tmp_pa
     assert board.live_tabs(run) == {"orchestrator": "%0", "agent1": "%3", "lane": "lane-a"}
 
 
+def test_a_second_teams_seat_is_not_live_by_the_first_teams_session(run, monkeypatch, tmp_path):
+    """Two teams on one server: b-agent1 closed while the first team's agent1 still runs. The
+    second team's seat records its own session, so the first team's does not keep it live."""
+    fake = tmp_path / "tmux"
+    fake.write_text(
+        "#!/bin/sh\n"
+        'case "$*" in *list-panes*) printf "agent1\\t%%1\\nb-agent2\\t%%8\\n" ;; esac\n'
+    )
+    fake.chmod(0o755)
+    monkeypatch.setenv("LANES_TMUX", str(fake))
+    monkeypatch.setenv("BOARD_LIVE", "1")
+    (run / "agents.json").write_text(json.dumps({
+        "transport": "tmux", "tmux_socket": "default",
+        "agents": {
+            "agent1": {"tab_title": "agent1", "tmux_target": "%5", "tmux_session": "b-agent1"},
+            "agent2": {"tab_title": "agent2", "tmux_target": "%6", "tmux_session": "b-agent2"},
+        },
+    }))
+    assert board.live_tabs(run) == {"agent2": "%6"}  # agent2 restarted in its own session
+
+
 # ---------------------------------------------------------------------------------- comments
 
 
@@ -1117,3 +1138,16 @@ def test_the_page_sends_no_referrer_with_its_font_request(run):
     links = re.findall(r"<link [^>]*https?://[^>]*>", page)
     assert links and all('referrerpolicy="no-referrer"' in link for link in links)
     assert '<meta name="referrer"' not in page  # a page-wide policy would null the comment Origin
+
+
+def test_a_title_from_outside_is_read_from_stdin_and_never_reaches_the_shell(run, tmp_path):
+    """A Linear title is someone else's text: passed as `-` in a quoted heredoc, `$(...)` in it
+    stays text."""
+    script = Path(board.__file__)
+    line = (f"{sys.executable} {script} --run {run} add --id ENG-42 --seat user - <<'TITLE'\n"
+            "Fix $(touch pwned) and `touch pwned2`\nTITLE\n")
+    got = subprocess.run(["/bin/sh", "-c", line], cwd=tmp_path, capture_output=True, text=True,
+                         env={**os.environ, "BOARD_LIVE": "0"})
+    assert got.returncode == 0, got.stderr
+    assert tickets(run)["ENG-42"]["title"] == "Fix $(touch pwned) and `touch pwned2`"
+    assert not (tmp_path / "pwned").exists() and not (tmp_path / "pwned2").exists()

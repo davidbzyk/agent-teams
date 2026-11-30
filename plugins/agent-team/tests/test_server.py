@@ -194,6 +194,7 @@ def test_a_second_team_runs_its_seats_in_prefixed_sessions(env):
     assert list(state(env)["sessions"]) == [f"ds-{s}" for s in SEATS]
     registry = json.loads(env["registry"].read_text())["agents"]
     assert list(registry) == SEATS and all(a["tmux_target"].startswith("%") for a in registry.values())
+    assert [a["tmux_session"] for a in registry.values()] == [f"ds-{s}" for s in SEATS]
 
 
 def test_the_first_team_ignores_the_second_teams_sessions(env):

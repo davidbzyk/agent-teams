@@ -32,7 +32,8 @@ LINEAR_URL = re.compile(r"https://linear\.app/[^\s)>\]]+")
 LINEAR_KINDS = (("/issue/", "issue"), ("/project/", "project"), ("/view/", "view"),
                 ("/team/", "team"))
 LINEAR_ID = re.compile(r"^[A-Za-z][A-Za-z0-9]{0,9}-\d+$")
-GITHUB_URL = re.compile(r"https://github\.com/[\w.-]+/[\w.-]+/issues(?:/\d+)?/?(?=[\s)>\]]|$)")
+GITHUB_URL = re.compile(
+    r"https://github\.com/[\w.-]+/[\w.-]+/issues(?:/\d+)?/?(?:[?#][^\s)>\]]*)?(?=[\s)>\]]|$)")
 GITHUB_REF = re.compile(r"^(?:[\w.-]+/[\w.-]+)?#\d+$|^\d+$")
 PREFIX = re.compile(r"^(github|linear)\s*:\s*(.*)$", re.IGNORECASE | re.DOTALL)
 
@@ -59,7 +60,7 @@ def resolve(words: str) -> tuple[str, str, str]:
         return "linear", kind, url
     if found := GITHUB_URL.search(words):
         url = found.group(0).rstrip("/")
-        return "github", "issue" if re.search(r"/issues/\d+$", url) else "list", url
+        return "github", "issue" if re.search(r"/issues/\d+(?:[/?#]|$)", url) else "list", url
     if LINEAR_ID.match(words) and not words.isdigit():
         return "linear", "issue", words
     if GITHUB_REF.match(words):
