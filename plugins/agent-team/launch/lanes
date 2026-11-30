@@ -2,6 +2,7 @@
 # Start (or top up) the issue lanes on this Mac: one cmux local-tmux session per seat of
 # issue-lanes' lineups/lanes.json.
 #   launch/lanes [--dry-run] [--fresh] [--roster] [more lanes_up.py options]
+#   launch/lanes --view-from HOST   (tabs here attached over ssh to lanes running on HOST)
 # Run it in a terminal inside this Mac's cmux, never over ssh. --dry-run starts nothing.
 set -euo pipefail
 

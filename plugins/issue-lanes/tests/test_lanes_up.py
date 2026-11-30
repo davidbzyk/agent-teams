@@ -77,10 +77,16 @@ elif argv[:3] == ["local-tmux", "list", "--json"]:
 elif argv[:1] == ["tree"]:
     print(json.dumps({"caller": {}, "windows": [{"ref": "window:1", "workspaces": st["workspaces"]}]}))
 elif argv[:2] == ["workspace", "create"]:
+    if "--layout" in argv:  # the layout's surfaces run their own commands
+        lay = json.loads(argv[argv.index("--layout") + 1])
+        surf = [{"ref": ref("surface"), "id": "UUID-" + ref("s"), "title": s["name"],
+                 "type": s["type"], "command": s.get("command"), "url": s.get("url")}
+                for s in lay["pane"]["surfaces"]]
+    else:
+        surf = [{"ref": ref("surface"), "id": "blank", "title": "Terminal"}]
     st["workspaces"].append({"ref": ref("workspace"), "id": "WS-" + ref("w"),
                              "title": argv[argv.index("--name") + 1],
-                             "panes": [{"ref": ref("pane"), "surfaces": [
-                                 {"ref": ref("surface"), "id": "blank", "title": "Terminal"}]}]})
+                             "panes": [{"ref": ref("pane"), "surfaces": surf}]})
     print("OK " + st["workspaces"][-1]["ref"])
 elif argv[:1] == ["close-workspace"]:
     r = argv[argv.index("--workspace") + 1]
@@ -111,12 +117,26 @@ else:
 path.write_text(json.dumps(st))
 """
 
+# ssh to mac1, where the fake cmux plays mac1's cmux: `-G` prints the resolved config, anything
+# else runs the remote command here
+FAKE_SSH = r"""#!{python}
+import os, subprocess, sys
+argv = sys.argv[1:]
+if argv[0] == "-G":
+    print("user djb\nhostname " + os.environ["FAKE_SSH_HOSTNAME"] + "\nport 22")
+    sys.exit(0)
+while argv and argv[0].startswith("-"):
+    argv = argv[2:] if argv[0] == "-o" else argv[1:]
+assert argv[0] == "mac1", argv
+sys.exit(subprocess.run(argv[1:]).returncode)
+"""
+
 
 @pytest.fixture
 def env(tmp_path, monkeypatch):
     bindir = tmp_path / "bin"
     bindir.mkdir()
-    for name, src in (("cmux", FAKE_CMUX), ("tmux", FAKE_TMUX)):
+    for name, src in (("cmux", FAKE_CMUX), ("tmux", FAKE_TMUX), ("ssh", FAKE_SSH)):
         (bindir / name).write_text(src.replace("{python}", sys.executable))
     for cli in ("claude", "codex", "agy", "cursor-agent", "pi"):
         (bindir / cli).write_text("#!/bin/sh\nexit 0\n")
@@ -509,3 +529,122 @@ def test_agent_team_is_found_in_a_plugin_install(tmp_path):
         env=env,
     )
     assert got.stdout == f"{(PLUGIN.parent / 'agent-team').resolve()}\n"
+
+
+@pytest.fixture
+def mac1(env, monkeypatch):
+    """This Mac views mac1, whose seats are the fake cmux's sessions; the board page is not
+    served (nothing listens on port 9)."""
+    bindir = env["tmp"] / "bin"
+    monkeypatch.setenv("LANES_SSH", str(bindir / "ssh"))
+    monkeypatch.setenv("LANES_REMOTE_CMUX", str(bindir / "cmux"))
+    monkeypatch.setenv("FAKE_SSH_HOSTNAME", "127.0.0.1")
+    monkeypatch.setenv("LANES_BOARD_PORT", "9")
+    return env
+
+
+def view(*extra: str) -> int:
+    return lanes_up.main(["--view-from", "mac1", *extra])
+
+
+def view_tabs(env, title: str = "Issue Lanes (mac1)") -> dict[str, dict]:
+    (ws,) = [w for w in state(env)["workspaces"] if w["title"] == title]
+    return {s["title"]: s for s in ws["panes"][0]["surfaces"]}
+
+
+def test_view_from_opens_a_tab_per_seat_attached_over_ssh_and_touches_none(
+    mac1, capsys
+):
+    hand_started(mac1, ALL)
+    assert view() == 0
+    assert (
+        "opened 'Issue Lanes (mac1)': a tab per seat running on mac1"
+        in capsys.readouterr().out
+    )
+    got = view_tabs(mac1)
+    assert list(got) == ALL
+    ssh, cmux = str(mac1["tmp"] / "bin" / "ssh"), str(mac1["tmp"] / "bin" / "cmux")
+    assert got["lane9"]["command"] == (
+        f"{ssh} -t mac1 '{cmux} local-tmux attach lane9 --headless'"
+    )
+    assert got["orchestrator"]["type"] == "terminal"
+    assert got["board"]["type"] == "terminal"  # no board page, so it attaches too
+    assert all(not s["typed"] for s in sessions(mac1).values())  # nothing typed
+    assert "closed" not in state(mac1) and len(sessions(mac1)) == len(ALL)
+
+
+def test_view_from_attaches_a_prefixed_lineups_sessions_under_plain_tab_names(mac1):
+    hand_started(mac1, [f"triage-{t}" for t in [*TRIAGE_SEATS, "board"]])
+    assert view("--lineup", str(TRIAGE)) == 0
+    got = view_tabs(mac1, "Alert Triage (mac1)")
+    assert list(got) == [*TRIAGE_SEATS, "board"]  # each tab keeps the seat's name
+    assert got["cursor"]["command"].endswith(
+        "local-tmux attach triage-cursor --headless'"
+    )
+
+
+def test_view_from_again_replaces_the_view_instead_of_doubling_it(mac1, capsys):
+    hand_started(mac1, ALL)
+    assert view() == 0
+    assert view() == 0
+    assert "replaced 'Issue Lanes (mac1)'" in capsys.readouterr().out
+    assert [w["title"] for w in state(mac1)["workspaces"]] == ["Issue Lanes (mac1)"]
+    assert list(view_tabs(mac1)) == ALL
+    assert "closed" not in state(mac1)  # replacing the view ends no seat
+
+
+def test_view_from_leaves_lanes_running_on_this_mac_alone(mac1, capsys):
+    """This Mac runs its own lanes (workspace `Issue Lanes`) and views mac1's: the view gets
+    its own workspace, and a rerun replaces only the view."""
+    assert up(mac1) == 0
+    local = tabs(mac1)
+    assert view() == 0
+    assert view() == 0
+    assert tabs(mac1) == local  # the local lanes' workspace is untouched
+    assert [w["title"] for w in state(mac1)["workspaces"]] == [
+        "Issue Lanes",
+        "Issue Lanes (mac1)",
+    ]
+    assert "closed" not in state(mac1)
+
+
+def test_view_from_opens_the_running_seats_and_names_the_missing_ones(mac1, capsys):
+    hand_started(mac1, [t for t in ALL if t != "lane10"])
+    assert view() == 1
+    assert "not running on mac1: lane10" in capsys.readouterr().err
+    assert "lane10" not in view_tabs(mac1)
+
+
+def test_view_from_says_so_when_nothing_runs_there(mac1, capsys):
+    assert view() == 2
+    assert "no seat of this lineup is running on mac1" in capsys.readouterr().err
+
+
+def test_view_from_shows_the_board_page_when_mac1_serves_it(mac1, monkeypatch):
+    import functools
+    import http.server
+    import threading
+
+    (mac1["tmp"] / "board.html").write_text("<h1>board</h1>")
+    handler = functools.partial(
+        http.server.SimpleHTTPRequestHandler, directory=str(mac1["tmp"])
+    )
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    monkeypatch.setenv("LANES_BOARD_PORT", str(srv.server_address[1]))
+    hand_started(mac1, ALL)
+    try:
+        assert view() == 0
+    finally:
+        srv.shutdown()
+    board = view_tabs(mac1)["board"]
+    assert board["type"] == "browser"
+    assert board["url"] == f"http://127.0.0.1:{srv.server_address[1]}/board.html"
+
+
+def test_view_from_cannot_be_fresh_or_roster(mac1, capsys):
+    hand_started(mac1, ALL)
+    for flag in ("--fresh", "--roster"):
+        assert view(flag) == 2
+        assert "--view-from only attaches" in capsys.readouterr().err
+    assert len(sessions(mac1)) == len(ALL) and state(mac1)["workspaces"] == []

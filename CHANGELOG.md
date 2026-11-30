@@ -4,6 +4,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- `lanes_up.py --view-from HOST` (also `launch/lanes --view-from HOST`) is back: it opens its own workspace on this Mac (`Issue Lanes (HOST)`, so lanes running here are never replaced) with a tab per lane running on another Mac, each attached over ssh, plus that Mac's board page. It starts, types into and closes no seat, and it attaches a prefixed lineup's sessions (`triage-lane1`) under their plain tab names.
 - Every shipped roster's orchestrator runs `claude-opus-5-5` at high effort (was Fable).
 - The Mac and issue-lanes rosters drop the Gemini Carbon and Argon seats; Gemini runs on Hydrogen and Neon, both at high. The Mac team is now `agent1`–`agent10`.
 - One lineup everywhere: the Mac, server, issue-lanes and alert-triage rosters have the same seats (lanes `lane1`–`lane10`).
