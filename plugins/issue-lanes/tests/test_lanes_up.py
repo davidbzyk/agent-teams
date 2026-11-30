@@ -547,7 +547,7 @@ def view(*extra: str) -> int:
     return lanes_up.main(["--view-from", "mac1", *extra])
 
 
-def view_tabs(env, title: str = "Issue Lanes") -> dict[str, dict]:
+def view_tabs(env, title: str = "Issue Lanes (mac1)") -> dict[str, dict]:
     (ws,) = [w for w in state(env)["workspaces"] if w["title"] == title]
     return {s["title"]: s for s in ws["panes"][0]["surfaces"]}
 
@@ -558,7 +558,7 @@ def test_view_from_opens_a_tab_per_seat_attached_over_ssh_and_touches_none(
     hand_started(mac1, ALL)
     assert view() == 0
     assert (
-        "opened 'Issue Lanes': a tab per seat running on mac1"
+        "opened 'Issue Lanes (mac1)': a tab per seat running on mac1"
         in capsys.readouterr().out
     )
     got = view_tabs(mac1)
@@ -576,7 +576,7 @@ def test_view_from_opens_a_tab_per_seat_attached_over_ssh_and_touches_none(
 def test_view_from_attaches_a_prefixed_lineups_sessions_under_plain_tab_names(mac1):
     hand_started(mac1, [f"triage-{t}" for t in [*TRIAGE_SEATS, "board"]])
     assert view("--lineup", str(TRIAGE)) == 0
-    got = view_tabs(mac1, "Alert Triage")
+    got = view_tabs(mac1, "Alert Triage (mac1)")
     assert list(got) == [*TRIAGE_SEATS, "board"]  # each tab keeps the seat's name
     assert got["cursor"]["command"].endswith(
         "local-tmux attach triage-cursor --headless'"
@@ -587,10 +587,25 @@ def test_view_from_again_replaces_the_view_instead_of_doubling_it(mac1, capsys):
     hand_started(mac1, ALL)
     assert view() == 0
     assert view() == 0
-    assert "replaced 'Issue Lanes'" in capsys.readouterr().out
-    assert [w["title"] for w in state(mac1)["workspaces"]] == ["Issue Lanes"]
+    assert "replaced 'Issue Lanes (mac1)'" in capsys.readouterr().out
+    assert [w["title"] for w in state(mac1)["workspaces"]] == ["Issue Lanes (mac1)"]
     assert list(view_tabs(mac1)) == ALL
     assert "closed" not in state(mac1)  # replacing the view ends no seat
+
+
+def test_view_from_leaves_lanes_running_on_this_mac_alone(mac1, capsys):
+    """This Mac runs its own lanes (workspace `Issue Lanes`) and views mac1's: the view gets
+    its own workspace, and a rerun replaces only the view."""
+    assert up(mac1) == 0
+    local = tabs(mac1)
+    assert view() == 0
+    assert view() == 0
+    assert tabs(mac1) == local  # the local lanes' workspace is untouched
+    assert [w["title"] for w in state(mac1)["workspaces"]] == [
+        "Issue Lanes",
+        "Issue Lanes (mac1)",
+    ]
+    assert "closed" not in state(mac1)
 
 
 def test_view_from_opens_the_running_seats_and_names_the_missing_ones(mac1, capsys):

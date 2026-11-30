@@ -26,8 +26,9 @@ To watch the seats from another Mac, run this there, inside its cmux:
 
   python3 lanes_up.py --view-from mac1 [--workspace TITLE] [--dry-run]
 
-It lists the seats running on mac1 over ssh and opens a workspace here with a tab per running
-seat, each `ssh -t mac1 cmux local-tmux attach <seat> --headless`, and the board page in the
+It lists the seats running on mac1 over ssh and opens a workspace here (`Issue Lanes (mac1)`,
+so lanes running on this Mac keep theirs) with a tab per running seat, each `ssh -t mac1 cmux
+local-tmux attach <seat> --headless`, and the board page in the
 board tab when mac1 serves it. It starts, types into and closes no seat, so closing these tabs
 only detaches them; a rerun replaces the view, e.g. after this Mac restarts. Seats are started
 on their own Mac, where they have its logins.
@@ -509,8 +510,10 @@ def view_from(a: argparse.Namespace) -> int:
         raise Error("--view-from only attaches, so it can't be --fresh or --roster")
     lineup = Path(a.lineup).expanduser().resolve()
     raw, seats = orchestra.load_lineup(lineup)
-    title = a.workspace or orchestra.lineup_options(lineup, raw)["workspace"] or "Lanes"
     host = a.view_from
+    # its own name, so a rerun replaces only the view, never lanes running on this Mac
+    team = orchestra.lineup_options(lineup, raw)["workspace"] or "Lanes"
+    title = a.workspace or f"{team} ({host})"
     ssh = shlex.split(os.environ.get("LANES_SSH") or "ssh")
     remote = os.environ.get("LANES_REMOTE_CMUX") or CMUX_APP
     tabs = [s["tab"] for s in seats] + [orchestra.BOARD_TAB]
