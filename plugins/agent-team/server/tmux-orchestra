@@ -40,6 +40,7 @@ fi
 unset TMUX TMUX_PANE
 here=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
 mapfile -t sessions < <("$here/cmux-orchestra-start-agents" --names)
+prefix=$("$here/cmux-orchestra-start-agents" --prefix)  # the lineup's `sessions`, "" without one
 "$here/cmux-orchestra-start-agents" "${setup[@]}" --refresh-routing "$directory"
 
 # Activate the shared Ptyxis process so the window command also returns on a cold start.
@@ -50,6 +51,6 @@ busctl --user call org.freedesktop.DBus /org/freedesktop/DBus \
 window_options=(--new-window --tab-with-profile=)
 for session in "${sessions[@]}"; do
     ptyxis "${window_options[@]}" --title "$session" --working-directory "$directory" \
-        -- env -u TMUX -u TMUX_PANE "$tmux_bin" -L default attach-session -t "=$session" -c "$directory"
+        -- env -u TMUX -u TMUX_PANE "$tmux_bin" -L default attach-session -t "=$prefix$session" -c "$directory"
     window_options=(--tab)
 done

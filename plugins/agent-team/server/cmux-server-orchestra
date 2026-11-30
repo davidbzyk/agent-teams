@@ -27,7 +27,10 @@ LINEUP = json.loads(Path(LINEUP_FILE).read_text())
 HOST_LINEUP = LINEUP.get("host_lineup")
 HOST = LINEUP.get("ssh_host") or "server"
 SERVER_DIR = f"{LINEUP.get('host_repo') or '~/Projects/agent-teams'}/plugins/agent-team/server"
-SERVER_ROSTER = ".local/state/agent-team/server/agents.json"
+# one team per lineup name: its registry, its lock and its workspace (cmux-orchestra-start-agents)
+TEAM = str(LINEUP.get("lineup") or "server")
+SERVER_ROSTER = f".local/state/agent-team/{TEAM}/agents.json"
+WORKSPACE = LINEUP.get("workspace") or "Orchestra"
 
 UPDATE_ROSTER = """
 import fcntl, json, os, sys, tempfile
@@ -37,7 +40,7 @@ path = Path.home() / sys.argv[1]
 changes = json.load(sys.stdin)
 # the lock cmux-orchestra-start-agents holds while it rewrites this file, kept until exit
 runtime = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
-lock = (runtime / "cmux-orchestra-agents.lock").open("w")
+lock = (runtime / f"cmux-orchestra-agents-{sys.argv[2]}.lock").open("w")
 fcntl.flock(lock, fcntl.LOCK_EX)
 original = path.read_text()
 roster = json.loads(original)
@@ -117,8 +120,8 @@ def cmux_json(*args):
 
 
 def open_orchestra(layout, NAMES):
-    created = cmux_json("workspace", "create", "--name", "Orchestra", "--focus", "true", "--layout", layout)
-    workspace = {"title": "Orchestra", "ref": created["workspace_ref"], "id": created["workspace_id"]}
+    created = cmux_json("workspace", "create", "--name", WORKSPACE, "--focus", "true", "--layout", layout)
+    workspace = {"title": WORKSPACE, "ref": created["workspace_ref"], "id": created["workspace_id"]}
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline:
         panels = cmux_json("list-panels", "--workspace", workspace["id"])["surfaces"]
@@ -165,7 +168,8 @@ def main():
 
     workspace, surfaces = open_orchestra(layout, names)
     changes = {"ssh_host": HOST, "workspace": workspace, "surfaces": surfaces}
-    server_ssh("/usr/bin/python3", "-c", UPDATE_ROSTER, SERVER_ROSTER, input_text=json.dumps(changes))
+    server_ssh("/usr/bin/python3", "-c", UPDATE_ROSTER, SERVER_ROSTER, TEAM,
+               input_text=json.dumps(changes))
     if url:
         try:
             run([CMUX, "new-pane", "--type", "browser", "--direction", "right",

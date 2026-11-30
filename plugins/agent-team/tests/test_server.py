@@ -175,3 +175,43 @@ def test_missing_only_leaves_a_running_seat_alone(env):
     assert r.returncode == 0, r.stderr
     started = [c for c in state(env)["calls"] if c[0] == "new-session"]
     assert [c[c.index("-s") + 1] for c in started] == [SEATS[-1]]
+
+
+def second_team(env, **extra) -> None:
+    """The env's lineup turned into a second team on the same server."""
+    lineup = json.loads(env["lineup"].read_text())
+    lineup.update({"lineup": "datasets", "sessions": "ds-", "workspace": "Datasets",
+                   "board_port": 8796}, **extra)
+    env["lineup"].write_text(json.dumps(lineup))
+
+
+def test_a_second_team_runs_its_seats_in_prefixed_sessions(env):
+    second_team(env)
+    assert start(env, "--names").stdout.split() == SEATS  # seats keep their names
+    assert (start(env, "--prefix").stdout, start(env, "--workspace").stdout) == ("ds-\n", "Datasets\n")
+    r = start(env, "--refresh-routing", str(env["work"]))
+    assert r.returncode == 0, r.stderr
+    assert list(state(env)["sessions"]) == [f"ds-{s}" for s in SEATS]
+    registry = json.loads(env["registry"].read_text())["agents"]
+    assert list(registry) == SEATS and all(a["tmux_target"].startswith("%") for a in registry.values())
+
+
+def test_the_first_team_ignores_the_second_teams_sessions(env):
+    st = state(env)
+    st["sessions"] = {f"ds-{name}": {"window": "@1", "argv": []} for name in SEATS}
+    env["state"].write_text(json.dumps(st))
+    r = start(env, "--missing-only", str(env["work"]))
+    assert r.returncode == 0, r.stderr
+    started = [c[c.index("-s") + 1] for c in state(env)["calls"] if c[0] == "new-session"]
+    assert started == SEATS
+
+
+def test_without_a_prefix_the_sessions_are_the_seat_names(env):
+    assert (start(env, "--prefix").stdout, start(env, "--workspace").stdout) == ("\n", "Orchestra\n")
+
+
+@pytest.mark.parametrize("bad", ["ds team", "-ds", 7, "x" * 17])
+def test_a_bad_prefix_is_refused(env, bad):
+    second_team(env, sessions=bad)
+    r = start(env, "--prefix")
+    assert r.returncode == 1 and "`sessions` must be a short name" in r.stderr
