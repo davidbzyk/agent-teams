@@ -22,6 +22,16 @@ its team. The board session also serves the run folder on this Mac's tailnet add
 http://<this Mac>:8799/board.html opens the board from your other machines on the tailnet.
 --agent-team prints the agent-team plugin folder these lanes run on, and exits.
 
+To watch the seats from another Mac, run this there, inside its cmux:
+
+  python3 lanes_up.py --view-from mac1 [--workspace TITLE] [--dry-run]
+
+It lists the seats running on mac1 over ssh and opens a workspace here with a tab per running
+seat, each `ssh -t mac1 cmux local-tmux attach <seat> --headless`, and the board page in the
+board tab when mac1 serves it. It starts, types into and closes no seat, so closing these tabs
+only detaches them; a rerun replaces the view, e.g. after this Mac restarts. Seats are started
+on their own Mac, where they have its logins.
+
 A lineup may set `sessions`, a prefix for its session names ("triage-" gives triage-orchestrator;
 the tab stays `orchestrator`), and `board_port`, the port its board is served on. A second team
 on the same Mac needs both, since every local-tmux session lives on the one server.
@@ -367,13 +377,18 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="print the agent-team plugin folder these lanes run on, and exit",
     )
+    p.add_argument(
+        "--view-from",
+        metavar="HOST",
+        help="start nothing: open tabs here attached over ssh to the seats running on HOST",
+    )
     p.add_argument("--dry-run", action="store_true")
     a = p.parse_args(argv)
     if a.agent_team:
         print(AGENT_TEAM)
         return 0
     try:
-        return up(a)
+        return view_from(a) if a.view_from else up(a)
     except (Error, team.TeamError) as e:
         print(f"lanes_up: {e}", file=sys.stderr)
         return 2
@@ -476,6 +491,77 @@ def up(a: argparse.Namespace) -> int:
     gone = [t for t in tabs if t not in now]
     if gone:
         print(f"no session: {', '.join(gone)}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def ssh_hostname(ssh: list[str], host: str) -> str:
+    """The name ssh resolves HOST to (its tailnet name), for the board page's URL."""
+    r = run_cmd([*ssh, "-G", host])
+    found = (ln.split() for ln in r.stdout.splitlines())
+    return next((f[1] for f in found if len(f) == 2 and f[0] == "hostname"), host)
+
+
+def view_from(a: argparse.Namespace) -> int:
+    """--view-from HOST: a workspace on this Mac with a tab per seat running on HOST, attached
+    over ssh. No seat is started, typed into or closed."""
+    if a.fresh or a.roster:
+        raise Error("--view-from only attaches, so it can't be --fresh or --roster")
+    lineup = Path(a.lineup).expanduser().resolve()
+    raw, seats = orchestra.load_lineup(lineup)
+    title = a.workspace or orchestra.lineup_options(lineup, raw)["workspace"] or "Lanes"
+    host = a.view_from
+    ssh = shlex.split(os.environ.get("LANES_SSH") or "ssh")
+    remote = os.environ.get("LANES_REMOTE_CMUX") or CMUX_APP
+    tabs = [s["tab"] for s in seats] + [orchestra.BOARD_TAB]
+    lanes = Lanes([*ssh, "-o", "BatchMode=yes", host, remote], tabs, team_settings(lineup, raw))
+    have = lanes.sessions()
+    if not have:
+        raise Error(
+            f"no seat of this lineup is running on {host} ({', '.join(tabs)}): "
+            "start them there first"
+        )
+    page = f"http://{ssh_hostname(ssh, host)}:{board_port()}/board.html"
+    surfaces: list[dict[str, Any]] = []
+    for tab in [t for t in tabs if t in have]:
+        if tab == orchestra.BOARD_TAB and page_answers(page):
+            surfaces.append({"type": "browser", "name": tab, "url": page})
+            continue
+        attach = shlex.join([remote, "local-tmux", "attach", lanes.name(tab), "--headless"])
+        surfaces.append(
+            {
+                "type": "terminal",
+                "name": tab,
+                "command": shlex.join([*ssh, "-t", host, attach]),
+                "focus": tab == "orchestrator",
+            }
+        )
+    if a.dry_run:
+        print(f"workspace {title!r} on this Mac, attached to {host}")
+        for s in surfaces:
+            print(f"  {s['name']}: {s.get('command') or s.get('url')}")
+    else:
+        cm = cmux_cli()
+        if not cm:
+            raise Error(f"cmux not found (looked for {CMUX_APP} and cmux on PATH)")
+        old = orchestra.find_workspace(cmux_tree(cm), title)
+        if old:  # an older view: its tabs only attach, so closing it ends no seat
+            c = run_cmd(
+                [*cm, "close-workspace", "--workspace", str(old["ref"]), "--force"]
+            )
+            if c.returncode != 0:
+                raise Error(f"could not replace the open {title!r} view: {why(c)}")
+        layout = json.dumps({"pane": {"surfaces": surfaces}})
+        r = run_cmd(
+            [*cm, "workspace", "create", "--name", title, "--cwd", str(Path.home()),
+             "--layout", layout, "--focus", "false"]
+        )  # fmt: skip
+        if r.returncode != 0:
+            raise Error(f"cmux workspace create failed: {why(r)}")
+        print(f"{'replaced' if old else 'opened'} {title!r}: a tab per seat running on {host}")
+    gone = [t for t in tabs if t not in have]
+    if gone:
+        print(f"not running on {host}: {', '.join(gone)}", file=sys.stderr)
         return 1
     return 0
 
