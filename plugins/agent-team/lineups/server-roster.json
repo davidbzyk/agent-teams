@@ -2,9 +2,9 @@
   "roster": "The Linux server's models, read by lineups/server.json. Each machine has its own roster, so a change here changes only the server.",
   "orchestrator": {
     "cli": "claude",
-    "model": "claude-fable-5-2",
-    "reasoning": "medium",
-    "model_window": "fable",
+    "model": "claude-opus-5-5",
+    "reasoning": "high",
+    "model_window": "opus",
     "command": "claude --dangerously-skip-permissions --teammate-mode in-process --model {model} --effort {reasoning}"
   },
   "seats": [
