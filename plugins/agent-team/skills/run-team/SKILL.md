@@ -35,7 +35,7 @@ cmux's rule is: to reach another agent, use `cmux agent message`; never type int
 | Claude, waiting on a permission, question or plan prompt | Only after that prompt is answered. |
 | Codex, busy | When its turn is about to stop: the turn continues with the message. |
 | Codex, idle | Only at its next prompt, because Codex hooks can't wake it. |
-| Antigravity (agy), Grok | Not in cmux's doc: `T send` types the line, and only when the seat is idle. |
+| Antigravity (agy), Cursor, Grok | Not in cmux's doc: `T send` types the line, and only when the seat is idle. |
 
 Headless `claude -p` and `codex exec` never receive messages.
 

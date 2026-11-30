@@ -19,7 +19,7 @@ Running subagents with minimal visibility doesn't always end well. Keeping them 
 | [`agent-team`](plugins/agent-team) | Plans a large change as an epic of one-PR specs (question-and-answer rounds, a recommendation on every question), then builds it with a team of seats. Seats run as tabs of one cmux workspace on a Mac, or as tmux sessions on a Linux server you watch from the Mac. Includes the board, report cards, messages and recovery tools. |
 | [`issue-lanes`](plugins/issue-lanes) | Carries GitHub issues to ready-to-merge PRs, one issue per lane, each lane a cmux local-tmux session on one Mac. Lanes check that the issue still happens, plan, build, open the PR and carry it through review. They never merge. |
 
-The seats can be any mix of Claude Code, Codex, Antigravity (`agy`), Grok and pi. Each seat's model and command come from a roster file you edit.
+The seats can be any mix of Claude Code, Codex, Antigravity (`agy`), Cursor's agent (`cursor-agent`), Grok and pi. Each seat's model and command come from a roster file you edit.
 
 ## How it works
 
@@ -114,7 +114,7 @@ Settings are plain environment variables, all optional. [.env.example](.env.exam
 
 ## Before you run it
 
-- **The shipped rosters start every agent CLI with its permission prompts off** (`claude --dangerously-skip-permissions`, `codex --dangerously-bypass-approvals-and-sandbox`, `agy --dangerously-skip-permissions`, `grok --always-approve`). Each seat's `command` in the roster is yours to change. Agents run as you, with your credentials, in the repo you point them at.
+- **The shipped rosters start every agent CLI with its permission prompts off** (`claude --dangerously-skip-permissions`, `codex --dangerously-bypass-approvals-and-sandbox`, `agy --dangerously-skip-permissions`, `cursor-agent --yolo`). Each seat's `command` in the roster is yours to change. Agents run as you, with your credentials, in the repo you point them at.
 - **The board listens on the network.** On the Mac it binds to 127.0.0.1 unless the lineup's `board_bind` changes it. The Linux server and the issue lanes serve on the machine's Tailscale address. Anyone your tailnet lets reach that machine can read the board, and for issue lanes the whole run folder. Only devices of the tailnet user running the board can post comments. See [SECURITY.md](SECURITY.md).
 
 ## Repository layout

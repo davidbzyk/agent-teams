@@ -1,6 +1,6 @@
 # agent-team
 
-When you put several coding agents on one change (a few Claude Code sessions, a couple of Codex ones, Gemini, Grok), the hard part is keeping track: who is on which piece, which PR is waiting on review, what a crashed session left half done, which model is actually doing good work. agent-team gives that team a shape. One agent is the orchestrator, every other agent is a seat with a known model, and they all share a board of tickets, a message channel and a logbook.
+When you put several coding agents on one change (a few Claude Code sessions, a couple of Codex ones, Gemini, Cursor), the hard part is keeping track: who is on which piece, which PR is waiting on review, what a crashed session left half done, which model is actually doing good work. agent-team gives that team a shape. One agent is the orchestrator, every other agent is a seat with a known model, and they all share a board of tickets, a message channel and a logbook.
 
 ![The board page during a Mac run: tickets taken, waiting on the user, and scores by model](../../docs/media/board-tickets.png)
 
@@ -30,7 +30,7 @@ The shipped rosters start every agent CLI with its permission prompts off:
 - `claude --dangerously-skip-permissions`
 - `codex --dangerously-bypass-approvals-and-sandbox`
 - `agy --dangerously-skip-permissions`
-- `grok --always-approve`
+- `cursor-agent --yolo`
 
 Each seat's `command` in the roster is yours to edit. The agents run with your own credentials (your CLI logins, your `gh` token, your git identity) in the repo you start them in.
 
@@ -43,7 +43,7 @@ Each seat's `command` in the roster is yours to edit. The agents run with your o
 | Record | Homebrew `postgresql@18` and `psql` for the Mac's default lineup, or [files](docs/mac.md#running-on-files-instead); issue lanes always use files | Postgres, installed by `launch/server --setup-db` (needs `sudo` and `apt-get`) |
 | Board | served on 127.0.0.1; issue lanes serve theirs on the tailnet when Tailscale runs | Tailscale, since the board is served on the tailnet only |
 | Other tools | `git`, `gh` (logged in); `tmux` for issue lanes and alert triage, which type into their sessions with it | `git`, `gh`, `jq`, `zsh` at `/usr/bin/zsh`; `ssh` from the Mac for the Mac view |
-| Agent CLIs | whichever the roster names: `claude`, `codex`, `agy`, `grok`, `pi` | the same |
+| Agent CLIs | whichever the roster names: `claude`, `codex`, `agy`, `cursor-agent`, `pi` | the same |
 
 The scripts use only the Python standard library. Postgres is reached through `psql`. The Mac and lanes launchers refuse to start when a roster names a CLI that is not on your PATH; [drop it from the lineup](#drop-a-cli-you-dont-have) first.
 
@@ -130,7 +130,7 @@ launch/alert-triage --dry-run --dir ~/Projects/my-repo
 launch/alert-triage --dir ~/Projects/my-repo
 ```
 
-It opens the `Alert Triage` workspace: `orchestrator`, `opus`, `sonnet`, `haiku`, `sol`, `terra`, `luna`, `deepseek`, `grok` and `board`. Its sessions are named `triage-<seat>`, so it can run beside the issue lanes on the same Mac, and its board uses port 8798. Its seats and models are listed in `lineups/alert-triage.json` itself, so the rosters do not affect it.
+It opens the `Alert Triage` workspace: `orchestrator`, `opus`, `sonnet`, `haiku`, `sol`, `terra`, `luna`, `deepseek`, `cursor` and `board`. Its sessions are named `triage-<seat>`, so it can run beside the issue lanes on the same Mac, and its board uses port 8798. Its seats and models are listed in `lineups/alert-triage.json` itself, so the rosters do not affect it.
 
 ### Plan a big change first
 
@@ -183,7 +183,7 @@ On a Mac, a launcher run over a changed seat stops with `agent4 runs 'gpt-6.2-so
 Add `without` to the lineup, naming seats by `model_window`:
 
 ```json
-{"lineup": "mac", "roster": "mac-roster.json", "without": ["grok", "deepseek"], ...}
+{"lineup": "mac", "roster": "mac-roster.json", "without": ["cursor", "deepseek"], ...}
 ```
 
 Or delete the seat from the roster. Either way the later seats move up a number, so do it before the first start, or restart the whole team afterwards.
@@ -253,7 +253,7 @@ To stop a team: close the `Mac Orchestra` workspace. For the lanes, closing a ta
 | What you see | Why | What to do |
 |---|---|---|
 | "Access denied - only processes started inside cmux can connect" | the team was started from an ssh shell | start it from a terminal inside that Mac's cmux app |
-| `not on PATH: grok` | the roster names a CLI this machine lacks | [drop it](#drop-a-cli-you-dont-have) |
+| `not on PATH: cursor-agent` | the roster names a CLI this machine lacks | [drop it](#drop-a-cli-you-dont-have) |
 | `<seat> runs '<old>', the lineup asks for '<new>'` | the roster changed under a running seat | restart that seat ([above](#change-a-model)) |
 | `is Postgres set up? ...` | the database is down or missing | `launch/mac --setup-db` or `launch/server --setup-db` |
 | `port 8797 is taken by another program; set board_port in the lineup` | something else holds the port | change `board_port`, close the `board` tab, run the launcher |

@@ -1152,3 +1152,47 @@ def test_a_socket_path_is_tmux_s_and_a_name_is_tmux_l():
         "/tmp/sam/.cmux/local-tmux/server.sock",
     ]
     assert ht.Tmux("default").base[-2:] == ["-L", "default"]
+
+
+def with_cursor_seat(env):
+    """The fixture's team plus a Cursor agent seat, agent11 on pane %34."""
+    path = env.run / "agents.json"
+    data = json.loads(path.read_text())
+    data["agents"]["agent11"] = {
+        "tab_title": "agent11", "role": "agent", "tmux_target": "%34", "cli": "cursor-agent",
+        "model": "grok-4.7-high", "reasoning": "high",
+        "command": "cursor-agent --yolo --trust --approve-mcps --model grok-4.7-high",
+    }
+    path.write_text(json.dumps(data))
+
+
+@pytest.mark.parametrize(
+    "text,state",
+    [
+        # captured live from cursor-agent 2026.11.22 in tmux
+        ("out\n ⠘⠣ Running  88 tokens\n  → Add a follow-up\n", "busy"),
+        ("out\n ⠰⠰ Running  121 tokens\n", "busy"),
+        ("  $ sleep 25 27s\n  done\n  → Run this shell command\n  Grok 4.7 256K High · MAX\n", "idle"),
+    ],
+)
+def test_a_cursor_seats_busy_shape(env, text, state):
+    with_cursor_seat(env)
+    pane(env, "%34", text)
+    assert state_of(env, "agent11") == state
+
+
+def test_a_cursor_seats_input_is_emptied_before_anything_is_typed(env):
+    """Cursor's agent keeps the last prompt in its input: without Ctrl-U first, the message would
+    be glued to the end of it."""
+    with_cursor_seat(env)
+    pane(env, "%34", "  done\n  → the last prompt\n")
+    assert team(env, "send", "agent11", "hello") == 0
+    assert [k[-1] for k in keys(env)] == ["C-u", "[from orchestrator] hello", "Enter"]
+    assert team(env, "clear", "agent11") == 0
+    assert [k[-1] for k in keys(env)][3:] == ["C-u", "/clear", "Enter"]
+
+
+def test_other_seats_get_no_ctrl_u(env):
+    pane(env, "%33", "out\n> \n")
+    assert team(env, "send", "agent10", "hello") == 0
+    assert "C-u" not in [k[-1] for k in keys(env)]

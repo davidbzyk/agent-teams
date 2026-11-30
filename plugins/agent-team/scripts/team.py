@@ -28,14 +28,14 @@ discover builds a cmux roster from `cmux tree --all --json`: in the named worksp
 surface whose title looks like a seat (letters then digits: opus1, sonnet2, haiku1, codex1, ...)
 becomes an agent, plus the orchestrator (--orchestrator, else the caller's own surface, wherever it
 is; exit 2 when there is neither). The harness comes from the title (opus/sonnet/haiku/claude: claude; codex/gpt:
-codex; gemini/agy: agy; grok: grok) and the model is the title's letters. It prints the roster JSON,
+codex; gemini/agy: agy; grok: grok; cursor: cursor-agent) and the model is the title's letters. It prints the roster JSON,
 or writes it to --out.
 
 RUN_DIR (default: env TEAM_RUN) holds agents.json, the team's roster. Two shapes are read: an
 object with `agents` (an object keyed by tab, or a list), or a plain list of agents. The top-level
 `transport` is `tmux` (default, with `tmux_socket`) or `cmux`. Each agent has `tab_title`, `role`
 (orchestrator|agent), `model`, `command`, and `tmux_target` (tmux) or `surface` (cmux, a ref such as
-surface:12); the harness is the first word of `command` (claude, codex, agy, grok).
+surface:12); the harness is the first word of `command` (claude, codex, agy, grok, cursor-agent).
 
 tmux: messages go in with send-keys: the text literally, a pause, then Enter as a separate call
 (codex swallows an Enter that follows the text at once). cmux, following its agent-messages doc
@@ -58,7 +58,7 @@ a lock, so ten seats never write over each other and nobody opens the file in an
 
 A pane is busy when one of its last 8 non-blank lines has the harness's working shape: claude
 `esc to interrupt`; codex ` · Working · ` (idle shows ` · Ready · `); agy a braille spinner then
-`Generating` or `Running command`, or the line `esc to cancel`; grok a braille spinner line. Plain
+`Generating` or `Running command`, or the line `esc to cancel`; grok a braille spinner line; cursor-agent a spinner then a word (`⠘⠣ Running`). Plain
 text such as "Working tree clean" is not busy. A message holding a control character (C0 except tab
 and newline, DEL, C1, U+2028/9) is refused with exit 2, sender included. clear refuses a busy pane
 unless --force; send does too, except to a claude pane (tmux: Claude Code queues the typed line for
@@ -106,8 +106,13 @@ CLEAR = {
     "codex": "/new",
     "agy": "/clear",
     "grok": "/clear",
+    "cursor-agent": "/clear",
     "pi": "/new",
 }
+# Harnesses whose input keeps the last prompt as real text after a turn (captured live: Cursor's
+# agent shows it in the box, and a typed `/` lands at its end). Their input is emptied with
+# Ctrl-U before anything is typed, so a message is never glued to the last one.
+KEEPS_LAST_PROMPT = {"cursor-agent"}
 BUSY_TAIL = (
     8  # non-blank lines at the bottom of the pane that are searched for a busy shape
 )
@@ -120,6 +125,8 @@ BUSY_LINE = {
         rf"^\s*{SPINNER}\s*(Generating|Running command)|^\s*esc to cancel\s*$"
     ),
     "grok": re.compile(rf"^\s*{SPINNER}"),
+    # Cursor's agent: "⠘⠣ Running  88 tokens", a two-frame spinner then a word
+    "cursor-agent": re.compile(rf"^\s*{SPINNER}{{1,2}}\s+[A-Z][a-z]+\b"),
     "pi": re.compile(
         rf"{SPINNER} Working\b"
     ),  # pi 1.5: "── ⠧ Working ───" over the prompt
@@ -151,6 +158,7 @@ HARNESS_BY_PREFIX = {
     "gemini": "agy",
     "agy": "agy",
     "grok": "grok",
+    "cursor": "cursor-agent",
 }
 LOG_EVENT = re.compile(r"^[A-Za-z][\w -]{0,40}$")
 TEMPLATE_DIR = Path(__file__).resolve().parents[1] / "templates" / "team-run"
@@ -325,6 +333,11 @@ class Tmux:
         r = self.run("capture-pane", "-p", "-t", target, "-S", f"-{lines}")
         return r.stdout if r.returncode == 0 else None
 
+    def empty(self, target: str) -> None:
+        """Clear the prompt's input line (Ctrl-U)."""
+        if self.run("send-keys", "-t", target, "C-u").returncode != 0:
+            raise TeamError(f"tmux send-keys C-u failed for {target}")
+
     def type_line(self, target: str, text: str, sleep: Callable[[float], None]) -> None:
         """Text, a pause, then Enter as its own call."""
         if self.run("send-keys", "-t", target, "-l", "--", text).returncode != 0:
@@ -345,6 +358,7 @@ class Tmux:
         sleep: Callable[[float], None],
     ) -> tuple[str, bool]:
         """Type the line; a busy claude pane queues it. Returns the note and False (no problem)."""
+        empty_input(self, agent)
         self.type_line(agent.target, line, sleep)
         return (" (queued, pane was busy)" if state == "busy" else ""), False
 
@@ -384,6 +398,11 @@ class Cmux:
                 (caller or {}).get("surface_ref") if isinstance(caller, dict) else None
             )
         return self._caller or None
+
+    def empty(self, target: str) -> None:
+        """Clear the prompt's input line (Ctrl-U)."""
+        if self.run("send-key", "--surface", target, "ctrl+u").returncode != 0:
+            raise TeamError(f"cmux send-key ctrl+u failed for {target}")
 
     def guard(self, agent: Agent) -> None:
         """Never type into the caller's own surface (a /clear there clears the sender)."""
@@ -476,6 +495,7 @@ class Cmux:
                 f" prompt is open; peek {agent.tab})"
             )
             return note, True
+        empty_input(self, agent)
         r = self.type_line(agent.target, line, sleep)
         if r.returncode != 0:  # cmux refuses to type over a draft or into a dialog
             tail = (r.stderr or r.stdout or "").strip()[-200:]
@@ -531,6 +551,12 @@ class Tui(Tmux):
         r = self.run("terminal", term, "screen", "read")
         return "\n".join(r.stdout.splitlines()[-lines:]) if r.returncode == 0 else None
 
+    def empty(self, target: str) -> None:
+        """Clear the prompt's input line (Ctrl-U)."""
+        term = self.term(target)
+        if not term or self.run("terminal", term, "keys", "ctrl+u").returncode != 0:
+            raise TeamError(f"cmux-tui ctrl+u failed for {term or target}")
+
     def type_line(self, target: str, text: str, sleep: Callable[[float], None]) -> None:
         term = self.term(target)
         if not term:
@@ -548,6 +574,12 @@ class Tui(Tmux):
         own = os.environ.get("CMUX_TUI_TERMINAL_ID")
         if own and self.term(agent.target) == own:
             raise Refused(f"{agent.tab}: that is your own terminal")
+
+
+def empty_input(term: Tmux | Cmux, agent: Agent) -> None:
+    """Empty the seat's input first when its harness keeps the last prompt there."""
+    if agent.harness in KEEPS_LAST_PROMPT:
+        term.empty(agent.target)
 
 
 def terminal(roster: Roster) -> Tmux | Cmux:
@@ -779,6 +811,7 @@ def cmd_clear(
     tmux.guard(agent)
     with pane_lock(Path(args.run), agent.tab):
         check_pane(tmux, agent, args.force)
+        empty_input(tmux, agent)
         if isinstance(tmux, Cmux):  # typed, not pasted: a slash command
             r = tmux.type_line(agent.target, command, sleep, paste=False)
             if r.returncode != 0:

@@ -58,11 +58,11 @@
       "command": "agy --dangerously-skip-permissions --model {model}"
     },
     {
-      "cli": "grok",
-      "model": "grok-4.7-build-fast",
+      "cli": "cursor-agent",
+      "model": "grok-4.7-{reasoning}",
       "reasoning": "high",
-      "model_window": "grok",
-      "command": "grok --always-approve --model {model} --effort {reasoning}"
+      "model_window": "cursor",
+      "command": "cursor-agent --yolo --trust --approve-mcps --model {model}"
     },
     {
       "cli": "agy",

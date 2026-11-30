@@ -6,7 +6,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 - Every shipped roster's orchestrator runs `claude-opus-5-5` at high effort (was Fable).
 - The Mac and issue-lanes rosters drop the Gemini Carbon and Argon seats; Gemini runs on Hydrogen and Neon, both at high. The Mac team is now `agent1`–`agent10`.
-- One lineup everywhere: the issue-lanes roster gains the Grok seat, so the Mac, server and lanes rosters have the same seats (lanes `lane1`–`lane10`). Grok seats run Grok Build's `grok-4.7-build-fast` at high.
+- One lineup everywhere: the Mac, server, issue-lanes and alert-triage rosters have the same seats (lanes `lane1`–`lane10`).
+- Cursor's agent CLI replaces the Grok Build seat: `cursor-agent --yolo` on `grok-4.7-high` (no fast variant). `T` knows its busy line, its `/clear`, and that it keeps the last prompt in its input, so it sends Ctrl-U before typing to it. Grok stays a supported CLI for rosters that name it.
 - Review follow-ups for Linear and two teams: `B add -` reads the title from stdin, so a Linear title in a quoted heredoc never reaches the shell; GitHub links with `?query` or `#fragment` are recognized; picking up reuses the run's logged tracker; on Linear runs the orchestrator creates the issue for discovered work before the ticket; run ids are unique across every team sharing a database; a server seat is live by its own (prefixed) tmux session; and the Mac viewer takes the team and workspace from the server's lineup.
 
 - Two teams on one Linux server. A server lineup's `sessions` prefix names its tmux sessions (`b-orchestrator`, ..., `b-board`), and its `lineup` name keeps its registry (`~/.local/state/agent-team/<lineup>/agents.json`), lock and cmux workspace (`workspace`) apart. `lineups/server-b.json` is a second team beside `server.json`. Without a prefix nothing changes, except that the agent-registry lock file is now named per lineup.
