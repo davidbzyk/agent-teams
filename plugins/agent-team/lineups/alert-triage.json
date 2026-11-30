@@ -65,7 +65,7 @@
     },
     "grok": {
       "cli": "grok",
-      "model": "grok-4.7",
+      "model": "grok-4.7-build-fast",
       "reasoning": "high",
       "model_window": "grok",
       "command": "grok --always-approve --model {model} --effort {reasoning}"

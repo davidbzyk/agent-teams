@@ -6,7 +6,7 @@ argument-hint: "[repo dir] [lineup file] [--fresh] [--dry-run]"
 Start the issue lanes. The user's words: `$ARGUMENTS`. For each seat (`orchestrator`, `lane1`, ..., `watch`, plus `board`) the script runs `cmux local-tmux start <seat>`, and cmux opens that session's tab in the lanes workspace. The session keeps running when the tab closes or cmux quits.
 
 - `<lanes>` is `${CLAUDE_PLUGIN_ROOT}` resolved to an absolute path.
-- **Lineup**: the file they name, else `<lanes>/lineups/lanes.json`: the lanes' own roster (`<lanes>/lineups/lanes-roster.json`, which has no Grok), plus a watcher.
+- **Lineup**: the file they name, else `<lanes>/lineups/lanes.json`: the lanes' own roster (`<lanes>/lineups/lanes-roster.json`), plus a watcher.
 - **Repo dir**: the one they name, else the current directory.
 
 1. In a terminal inside this Mac's cmux, run `python3 <lanes>/scripts/lanes_up.py --dir <repo dir> --lineup <lineup> --dry-run`, then the same without `--dry-run`. Never run it over ssh: it refuses, because cmux refuses a seat started from an ssh shell. If seats were ever started over ssh, close every local-tmux session first, so cmux's tmux server starts again from inside cmux. It opens a workspace with a tab per seat, types each new seat's start line into its session, and writes the run's `agents.json`. Running it again reopens the tabs and types nothing into a seat already running; `--fresh` closes the seats' sessions and starts the lineup in a new run folder.
