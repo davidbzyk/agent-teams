@@ -158,7 +158,7 @@ def test_up_starts_every_seat_and_the_board_and_writes_the_roster(env, capsys):
     ws = workspace(env)
     assert (ws["title"], ws["cwd"]) == ("Mac Orchestra", str(env["work"]))
     titles = [s["title"] for s in surfaces(env)]
-    assert titles == ["orchestrator", *(f"agent{i}" for i in range(1, 13)), "board"]
+    assert titles == ["orchestrator", *(f"agent{i}" for i in range(1, 11)), "board"]
     by = {s["title"]: s for s in surfaces(env)}
     assert by["agent4"]["command"] == (
         f"export TEAM_SEAT=agent4 TEAM_RUN={run}; codex --dangerously-bypass-approvals-and-sandbox"
@@ -192,7 +192,7 @@ def test_a_rerun_adds_nothing_and_a_closed_tab_comes_back(env, capsys):
     assert up(env) == 0
     out = capsys.readouterr().out
     assert out.splitlines()[0] == str(run)  # the live workspace's run is reused
-    assert "nothing to add" in out and len(surfaces(env)) == 14
+    assert "nothing to add" in out and len(surfaces(env)) == 12
     st = json.loads(env["state"].read_text())
     pane = st["workspaces"][0]["panes"][0]
     pane["surfaces"] = [s for s in pane["surfaces"] if s["title"] != "agent7"]
@@ -201,7 +201,7 @@ def test_a_rerun_adds_nothing_and_a_closed_tab_comes_back(env, capsys):
     out = capsys.readouterr().out
     assert "added 1 tabs" in out and "roster changed" in out
     titles = [s["title"] for s in surfaces(env)]
-    assert titles.count("agent7") == 1 and len(titles) == 14
+    assert titles.count("agent7") == 1 and len(titles) == 12
     roster = json.loads((run / "agents.json").read_text())
     new7 = next(s for s in surfaces(env) if s["title"] == "agent7")
     assert roster["agents"]["agent7"]["surface"] == new7["ref"]
@@ -274,7 +274,7 @@ def test_roster_rereads_the_live_workspace(env, capsys):
     assert orchestra.main(["roster", "--run", str(run)]) == 0
     roster = json.loads((run / "agents.json").read_text())
     assert roster["agents"]["agent1"]["surface"].startswith("surface:9")
-    assert "13 tabs" in capsys.readouterr().out
+    assert "11 tabs" in capsys.readouterr().out
 
 
 def test_after_a_cmux_restart_up_finds_the_same_run(env, capsys):
@@ -287,7 +287,7 @@ def test_after_a_cmux_restart_up_finds_the_same_run(env, capsys):
     env["state"].write_text(json.dumps(st))
     assert up(env) == 0
     assert Path(capsys.readouterr().out.splitlines()[0]) == run
-    assert len(surfaces(env)) == 14
+    assert len(surfaces(env)) == 12
 
 
 def test_a_command_is_typed_as_written_and_a_changed_lineup_is_kept(env, capsys):
@@ -329,7 +329,7 @@ def test_the_rosters_reasoning_is_what_runs(env, capsys):
         r["orchestrator"]["reasoning"] = "medium"
         r["seats"][0]["reasoning"] = "high"  # opus
         r["seats"][3]["reasoning"] = "low"  # sol, on codex
-        r["seats"][6]["reasoning"] = "low"  # carbon, on agy: the effort is in the model name
+        r["seats"][6]["reasoning"] = "low"  # hydrogen, on agy: the effort is in the model name
 
     assert up(env, lineup=roster_lineup(env, pick)) == 0
     run = Path(capsys.readouterr().out.splitlines()[0])
@@ -337,11 +337,11 @@ def test_the_rosters_reasoning_is_what_runs(env, capsys):
     assert by["orchestrator"].endswith("--model claude-opus-5-5 --effort medium")
     assert by["agent1"].endswith("--model claude-opus-5-5 --effort high")
     assert by["agent4"].endswith("--model gpt-6.2-sol -c 'model_reasoning_effort=\"low\"'")
-    assert by["agent7"].endswith("--model gemini-4-carbon-low")
+    assert by["agent7"].endswith("--model gemini-4-hydrogen-low")
     roster = json.loads((run / "agents.json").read_text())["agents"]
     assert (roster["agent1"]["reasoning"], roster["agent7"]["model"]) == (
         "high",
-        "gemini-4-carbon-low",
+        "gemini-4-hydrogen-low",
     )
     launched = (run / "lineup.json").read_text()  # the run keeps what ran, nothing to fill
     assert "{model}" not in launched and "{reasoning}" not in launched
@@ -588,7 +588,7 @@ def test_the_remote_python_may_be_a_command_with_arguments(
 
 # ------------------------------------------------------------------------ a Postgres record (store)
 
-SEATS = ["orchestrator", *(f"agent{i}" for i in range(1, 13))]
+SEATS = ["orchestrator", *(f"agent{i}" for i in range(1, 11))]
 
 
 @pytest.fixture
@@ -695,7 +695,7 @@ def test_a_postgres_run_is_topped_up_not_restarted(pg_env, capsys):
     assert up(env, lineup=env["pg"]) == 0
     out = capsys.readouterr().out
     assert out.splitlines()[0] == str(run) and "nothing to add" in out
-    assert len(surfaces(env)) == 14 and store.run_ids(env["dsn"]) == {run.name}
+    assert len(surfaces(env)) == 12 and store.run_ids(env["dsn"]) == {run.name}
 
 
 def test_after_a_cmux_restart_a_postgres_run_is_found_by_title(pg_env, capsys):
@@ -785,7 +785,7 @@ def test_a_new_run_in_an_open_workspace_says_its_tabs_keep_their_old_run(pg_env,
     assert up(env, lineup=env["pg"]) == 0
     got = capsys.readouterr()
     assert "nothing to add" in got.out
-    assert "13 tabs of Mac Orchestra were started for another run" in got.err
+    assert "11 tabs of Mac Orchestra were started for another run" in got.err
 
 
 def test_ssh_with_a_store_lineup_stays_on_files(ssh_env, capsys):
@@ -808,7 +808,7 @@ def test_roster_rereads_a_postgres_run(pg_env, capsys):
     env["state"].write_text(json.dumps(st))
     assert orchestra.main(["roster", "--run", str(run)]) == 0
     assert store.store_for(run).roster_data()["agents"]["agent1"]["surface"].startswith("surface:9")
-    assert "13 tabs" in capsys.readouterr().out and not (run / "agents.json").exists()
+    assert "11 tabs" in capsys.readouterr().out and not (run / "agents.json").exists()
 
 
 def test_a_missing_database_says_how_to_make_it(env, tmp_path, capsys):
