@@ -162,6 +162,7 @@ Settings are plain environment variables, all optional. [.env.example](.env.exam
 plugins/agent-team/               the team plugin: scripts, launchers, lineups, skills, tests
 plugins/issue-lanes/              the issue-lanes plugin
 docs/media/                       the screenshots and demo video
+AGENTS.md                         the rules for coding agents working here (CLAUDE.md imports it)
 ```
 
 ## Contributing
