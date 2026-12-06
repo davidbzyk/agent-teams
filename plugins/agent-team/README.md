@@ -90,6 +90,18 @@ The argument is the repo every seat starts in (default: the current directory). 
 
 or `here's an issue: <url>`, a note's path, or `pick up where we left off`. `/agent-team:orchestra ~/Projects/my-repo` starts the same team from inside Claude Code.
 
+### A second Mac team (MacB)
+
+`lineups/mac-b.json` is a second Mac team that runs beside the first: the same roster, its own `Mac Trace To Skill` workspace, its own database (`agent_team_b`) and a board on `http://127.0.0.1:8795/`. Point `launch/mac` at it:
+
+```
+AGENT_TEAM_MAC_LINEUP=lineups/mac-b.json launch/mac --setup-db                     # once: its database
+AGENT_TEAM_MAC_LINEUP=lineups/mac-b.json launch/mac --dry-run ~/Projects/my-repo
+AGENT_TEAM_MAC_LINEUP=lineups/mac-b.json launch/mac ~/Projects/my-repo
+```
+
+Then `/agent-team:start-team` in its orchestrator tab, as above. Without the variable, `launch/mac` starts or tops up the first team. A run is matched to its team by workspace and each team keeps its own database, so the two never pick up each other's run or tickets.
+
 ### Linux server, viewed from the Mac
 
 On the server, once, with the clone at `~/Projects/agent-teams`:
@@ -132,6 +144,8 @@ launch/alert-triage --dir ~/Projects/my-repo
 
 It opens the `Alert Triage` workspace: `orchestrator`, `opus`, `sonnet`, `haiku`, `sol`, `terra`, `luna`, `deepseek`, `cursor` and `board`. Its sessions are named `triage-<seat>`, so it can run beside the issue lanes on the same Mac, and its board uses port 8798. Its seats and models are listed in `lineups/alert-triage.json` itself, so the rosters do not affect it.
 
+In its orchestrator tab, name the lineup when you start the work: `/issue-lanes:start-team lineup <this folder>/lineups/alert-triage.json, <what to triage>`. Without it, `start-team` reads the issue lanes' lineup and coordinates their seats instead of the `triage-*` ones.
+
 ### Plan a big change first
 
 `/agent-team:plan-epic <note>` works on any machine. It turns your note into an epic: a README and one spec per PR, with rounds of questions for you, each carrying a recommendation. When the specs are settled, `board.py import-epic <epic folder>` puts one ticket per spec on the board.
@@ -158,7 +172,9 @@ Each setup reads a lineup, and the lineup names a roster:
 | Setup | Lineup | Roster |
 |---|---|---|
 | Mac | `lineups/mac.json` (or `$AGENT_TEAM_MAC_LINEUP`) | `lineups/mac-roster.json` |
+| MacB | `lineups/mac-b.json`, through `$AGENT_TEAM_MAC_LINEUP` | `lineups/mac-roster.json` |
 | Linux server | `lineups/server.json` (or `$AGENT_TEAM_SERVER_LINEUP`) | `lineups/server-roster.json` |
+| Linux server B | `lineups/server-b.json`, through `$AGENT_TEAM_SERVER_LINEUP` | `lineups/server-roster.json` |
 | Issue lanes | `../issue-lanes/lineups/lanes.json` | `../issue-lanes/lineups/lanes-roster.json` |
 | Alert triage | `lineups/alert-triage.json` | none: it lists its own `agents` |
 
@@ -241,7 +257,7 @@ To stop a team: close the `Mac Orchestra` workspace. For the lanes, closing a ta
 | `scripts/team.py` | the seats: roster, status, send, clear, peek, inbox, log, ledger |
 | `scripts/epic.py` | an epic's specs: list, check, questions, status |
 | `scripts/board_server.py` | the live board and its comment box |
-| `scripts/store.py`, `scripts/pg.py`, `scripts/teamrun.py`, `scripts/importrun.py` | the record in files or Postgres, schema migrations, server runs, importing an old file run |
+| `scripts/store.py`, `scripts/pg.py`, `scripts/teamrun.py` | the record in files or Postgres, schema migrations, server runs |
 | `scripts/human.py` | reads `AGENT_TEAM_HUMAN` |
 | `server/` | the Linux server's starter, views, Mac layout and `setup-db` |
 | `schema/` | the Postgres tables |

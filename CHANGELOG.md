@@ -4,6 +4,10 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- The root README's "Start a team" lists every team (Mac, MacB, issue lanes, alert triage, both server teams) with its lineup, workspace, board and launch command. `lineups/mac-b.json` is a second Mac team beside `mac.json`, started with `AGENT_TEAM_MAC_LINEUP`. Alert triage names its lineup in `/issue-lanes:start-team`.
+- A team's first Postgres run no longer imports the Mac's newest file run (`importrun.py` is gone): it starts empty. Lineups without a `store` still run on files.
+- `AGENTS.md` holds the rules for coding agents working in this repository; `CLAUDE.md` imports it.
+
 - `lanes_up.py` (and `launch/lanes`) starts again after a Mac restart: it prunes the seats' dead local-tmux registry rows (`cmux local-tmux cleanup --prune`, which touches no live session) before starting, instead of failing with "session identity changed".
 
 - `lanes_up.py --view-from HOST` (also `launch/lanes --view-from HOST`) is back: it opens its own workspace on this Mac (`Issue Lanes (HOST)`, so lanes running here are never replaced) with a tab per lane running on another Mac, each attached over ssh, plus that Mac's board page. It starts, types into and closes no seat, and it attaches a prefixed lineup's sessions (`triage-lane1`) under their plain tab names.

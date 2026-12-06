@@ -64,6 +64,44 @@ On each Mac that runs a team:
    ```
    To skip the clone, start a team from Claude Code instead: `/agent-team:orchestra` or `/issue-lanes:lanes`.
 
+## Start a team
+
+Each team is one lineup file and one launcher. Teams with different workspaces and board ports run side by side on the same machine. Run the launcher in a terminal inside cmux, from the root of your clone, then type the command in the team's `orchestrator` tab:
+
+| Team | Lineup | Workspace | Board | In the orchestrator tab |
+|---|---|---|---|---|
+| Mac | `agent-team/lineups/mac.json` | `Mac Orchestra` | `127.0.0.1:8797` | `/agent-team:start-team` |
+| MacB, a second Mac team | `agent-team/lineups/mac-b.json` | `Mac Trace To Skill` | `127.0.0.1:8795` | `/agent-team:start-team` |
+| Issue lanes | `issue-lanes/lineups/lanes.json` | `Issue Lanes` | tailnet, port 8799 | `/issue-lanes:start-team` |
+| Alert triage | `agent-team/lineups/alert-triage.json` | `Alert Triage` | tailnet, port 8798 | `/issue-lanes:start-team`, naming its lineup (below) |
+| Linux server | `agent-team/lineups/server.json` | `Orchestra` | tailnet, port 8797 | `/agent-team:start-backlog` |
+| Linux server B | `agent-team/lineups/server-b.json` | `Orchestra B` | tailnet, port 8796 | `/agent-team:start-backlog` |
+
+```
+# Mac
+plugins/agent-team/launch/mac ~/Projects/my-repo
+
+# MacB: the Mac launcher pointed at the second lineup (its own database, so --setup-db once)
+AGENT_TEAM_MAC_LINEUP=plugins/agent-team/lineups/mac-b.json plugins/agent-team/launch/mac --setup-db
+AGENT_TEAM_MAC_LINEUP=plugins/agent-team/lineups/mac-b.json plugins/agent-team/launch/mac ~/Projects/my-repo
+
+# Issue lanes
+plugins/agent-team/launch/lanes --dir ~/Projects/my-repo
+
+# Alert triage (write "The job" in plugins/agent-team/templates/alert-triage/brief.md first)
+plugins/agent-team/launch/alert-triage --dir ~/Projects/my-repo
+# then, in its orchestrator tab, name the lineup, or start-team picks up the issue lanes instead:
+#   /issue-lanes:start-team lineup <clone>/plugins/agent-team/lineups/alert-triage.json, <what to triage>
+
+# Linux server, on the server (or plugins/agent-team/launch/server-from-mac from the Mac)
+plugins/agent-team/launch/server ~/Projects/my-repo
+
+# Linux server B, on the server
+AGENT_TEAM_SERVER_LINEUP=plugins/agent-team/lineups/server-b.json plugins/agent-team/launch/server ~/Projects/my-repo
+```
+
+Every launcher takes `--dry-run`, which shows what would start and starts nothing. Running a launcher again tops up its team: it reopens missing tabs and starts only the seats that are gone. To run a team of your own, copy a lineup and give it a new `lineup` name, `workspace` and `board_port` (and a new `store` or `sessions` prefix where the lineup has one), then point the launcher at it the same way. The `lineup` name is the team's identity in the record and the server's registry, so two teams that share it share their tickets and messages.
+
 ## Quick start: a team on one large change (one Mac)
 
 In a terminal inside cmux, from the root of your clone:
@@ -124,6 +162,7 @@ Settings are plain environment variables, all optional. [.env.example](.env.exam
 plugins/agent-team/               the team plugin: scripts, launchers, lineups, skills, tests
 plugins/issue-lanes/              the issue-lanes plugin
 docs/media/                       the screenshots and demo video
+AGENTS.md                         the rules for coding agents working here (CLAUDE.md imports it)
 ```
 
 ## Contributing
