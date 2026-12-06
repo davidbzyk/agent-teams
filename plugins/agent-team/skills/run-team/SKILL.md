@@ -89,9 +89,9 @@ When the code disagrees with a spec, the seat stops and reports. You correct the
 
 Grades are measured, never typed. `board.py outcome <id>` reads the ticket's merged PR from GitHub with `gh` and scores it 4 (A), less one per review round after the first, one per follow-up ticket and two per regression, never below 0 (F). A review round is a distinct commit the PR's reviews landed on. The card shows each grade's reason, such as "3 rounds, 1 follow-up". The grade goes to the seat that put the ticket back and to the model it ran when it took the ticket.
 
-- A seat's attempt scores F when it dropped a ticket another seat then took, dropped one nobody took again, or put one back that was reopened. A ticket put back with no merged PR earns no grade.
+- A seat's attempt scores F when it dropped a ticket another seat then took, dropped one nobody took again, or put one back that was reopened. A reopened attempt keeps only that F, even when its PR had merged. A ticket put back with no merged PR earns no grade.
 - A follow-up that fixes a ticket's leftover review findings is added with `board.py add "<title>" --followup-of <id>`, so the parent's score counts it.
-- `board.py backfill` records the outcome of every ticket in review or done whose PR merged, and lists the rest with the reason.
+- `board.py backfill` records the outcome of every ticket in review or done whose PR merged, and lists the rest with the reason, including a ticket whose PR changed while backfill read GitHub.
 - `board.py grade <id> "<note>"` adds a note; it takes no letter.
 
 A regression gets the same response every time: `board.py regression <id> "<what broke and where it shows>"`. It adds a hard-class audit ticket at prio 0 covering that ticket and every ticket built on it (those that need it or follow it up), and their open PRs show as held by the audit. A held PR does not merge until the audit is done.

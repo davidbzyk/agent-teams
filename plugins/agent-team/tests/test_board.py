@@ -269,6 +269,57 @@ def test_backfill_scores_every_merged_pr_once_and_lists_the_rest(run, monkeypatc
     assert sum(e["op"] == "outcome" for e in board.read_events(run)[0]) == 2
 
 
+def test_backfill_records_no_outcome_for_a_pr_changed_while_it_was_read(run, monkeypatch, capsys):
+    github(monkeypatch, {10: (True, ["a"], [])})
+    b(run, "add", "first", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    b(run, "put", "T1", "--pr", "10", "--seat", "agent1")
+    read = board.pr_facts
+
+    def moved(pr: int, cwd: str | None, repo: str | None) -> dict:
+        """The seat names PR 11 while backfill is reading PR 10."""
+        b(run, "note", "T1", "11 replaces 10", "--pr", "11", "--seat", "agent1")
+        return read(pr, cwd, repo)
+
+    monkeypatch.setattr(board, "pr_facts", moved)
+    assert b(run, "backfill", "--seat", "orchestrator") == 0
+    assert "T1 (PR changed to 11 during the read)" in capsys.readouterr().out
+    assert tickets(run)["T1"]["outcome"] is None
+
+
+def test_a_regression_holds_the_new_pr_of_its_reopened_ticket(run, monkeypatch):
+    github(monkeypatch, {10: (True, ["a"], [])})
+    b(run, "add", "base", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    b(run, "put", "T1", "--pr", "10", "--seat", "agent1")
+    b(run, "outcome", "T1", "--seat", "orchestrator")
+    b(run, "regression", "T1", "sign-in fails since the merge", "--seat", "agent4")
+    assert tickets(run)["T1"]["held_by"] is None  # its merged PR has nothing left to hold
+    b(run, "reopen", "T1", "redo it", "--seat", "orchestrator")
+    b(run, "take", "T1", "--seat", "agent4")
+    b(run, "put", "T1", "--pr", "12", "--seat", "agent4")
+    assert tickets(run)["T1"]["held_by"] == "T2"
+
+
+def test_a_merged_attempt_reopened_after_put_is_graded_f_once(run, monkeypatch, capsys):
+    github(monkeypatch, {10: (True, ["a"], []), 11: (True, ["b"], [])})
+    b(run, "add", "first", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    b(run, "put", "T1", "--pr", "10", "--seat", "agent1")
+    b(run, "outcome", "T1", "--seat", "orchestrator")
+    b(run, "reopen", "T1", "it never worked", "--seat", "orchestrator")
+    one = card_of(run, capsys)["seats"]["agent1"]
+    reopened = [{"id": "T1", "grade": "F", "reason": "reopened after put"}]
+    assert (one["items"], one["merged"], one["grade"]) == (reopened, 0, "F")
+    # the next attempt that merges is graded on its own
+    b(run, "take", "T1", "--seat", "agent4")
+    b(run, "put", "T1", "--pr", "11", "--seat", "agent4")
+    b(run, "outcome", "T1", "--seat", "orchestrator")
+    rc = card_of(run, capsys)
+    assert rc["seats"]["agent1"]["items"] == reopened
+    assert rc["seats"]["agent4"]["items"] == [{"id": "T1", "grade": "A", "reason": "1 round"}]
+
+
 def test_the_pr_is_read_through_gh_in_the_repo_named_or_the_ticket_worktree(run, tmp_path, monkeypatch):
     log, reply, wt = tmp_path / "gh.log", tmp_path / "reply.json", tmp_path / "wt"
     wt.mkdir()

@@ -350,9 +350,16 @@ def scored(tickets: dict[str, dict[str, Any]]) -> None:
         for audit in t["regressions"]:
             if tickets.get(audit, {}).get("state") in (None, "done"):
                 continue
-            for c in (tickets[x] for x in chain_of(t["id"], tickets)):
-                if c["state"] != "done" and c["pr"] and not c["held_by"]:
+            # the audit covers the ticket itself: reopened, its new PR waits too
+            for c in (tickets[x] for x in [t["id"], *chain_of(t["id"], tickets)]):
+                waiting = c["state"] != "done" and c["pr"] and not merged_pr(c)
+                if waiting and not c["held_by"]:
                     c["held_by"] = audit
+
+
+def merged_pr(t: dict[str, Any]) -> bool:
+    """Whether `t`'s PR on the board is the one its outcome recorded as merged."""
+    return bool(t["outcome"]) and str(t["outcome"].get("pr")) == str(t["pr"])
 
 
 def score(rounds: int, followups: int, regressions: int) -> int:
@@ -1251,18 +1258,20 @@ def cmd_backfill(run: Path, args: argparse.Namespace) -> int:
             skipped.append(f"{t['id']} (PR {t['pr']}: {e})")
             continue
         if facts["merged"]:
-            found[t["id"]] = facts
+            found[t["id"]] = (int(t["pr"]), facts)
         else:
             skipped.append(f"{t['id']} (PR {t['pr']} not merged)")
 
     def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
         out = []
-        for tid, facts in found.items():
+        for tid, (pr, facts) in found.items():
             t = tickets[tid]
-            if not t["outcome"] and t["state"] in ("review", "done"):
-                out.append(
-                    outcome_event(seat, t, int(t["pr"]), facts, t["followup_of"])
-                )
+            if t["outcome"] or t["state"] not in ("review", "done"):
+                continue
+            if t["pr"] is None or int(t["pr"]) != pr:
+                skipped.append(f"{tid} (PR changed to {t['pr']} during the read)")
+                continue
+            out.append(outcome_event(seat, t, pr, facts, t["followup_of"]))
         return out
 
     new = change(run, build) if found else []
@@ -1335,6 +1344,9 @@ def cards(
     # ticket -> (seat, model), not taken again yet
     dropped: dict[str, tuple[str, str]] = {}
     put: dict[str, tuple[str, str]] = {}  # ticket -> (seat, model) of its last put
+    merged: set[str] = set()  # tickets with an outcome since their last take
+    # tickets whose outcome belongs to an attempt reopened after it: that attempt is its F
+    voided: set[str] = set()
     for e in events:
         op, tid, by, ts = (
             e["op"],
@@ -1351,6 +1363,7 @@ def cards(
                 failed(dropped[tid], tid, f"dropped, taken over by {by}")
             dropped.pop(tid, None)
             put.pop(tid, None)
+            merged.discard(tid)
             held[tid] = (by, model, ts)
             for card in both(by, model):
                 card["taken"] += 1
@@ -1365,12 +1378,17 @@ def cards(
                     card["minutes"].append((b - a).total_seconds() / 60)
             if op in ("put", "drop"):
                 (put if op == "put" else dropped)[tid] = (seat, model)
+        elif op == "outcome":
+            merged.add(tid)
+            voided.discard(tid)
         elif op == "reopen" and tid in put:
             failed(put.pop(tid), tid, "reopened after put")
+            if tid in merged:
+                voided.add(tid)
     for tid, attempt in dropped.items():
         failed(attempt, tid, "dropped")
     for t in tickets.values():
-        if t["outcome"]:
+        if t["outcome"] and t["id"] not in voided:
             o = t["outcome"]
             for card in both(str(o.get("for_seat") or ""), str(o.get("model") or "?")):
                 card["points"].append(t["points"])
