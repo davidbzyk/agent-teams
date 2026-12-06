@@ -90,6 +90,18 @@ The argument is the repo every seat starts in (default: the current directory). 
 
 or `here's an issue: <url>`, a note's path, or `pick up where we left off`. `/agent-team:orchestra ~/Projects/my-repo` starts the same team from inside Claude Code.
 
+### A second Mac team (MacB)
+
+`lineups/mac-b.json` is a second Mac team that runs beside the first: the same roster, its own `Mac Trace To Skill` workspace, its own database (`agent_team_b`) and a board on `http://127.0.0.1:8795/`. Point `launch/mac` at it:
+
+```
+AGENT_TEAM_MAC_LINEUP=lineups/mac-b.json launch/mac --setup-db                     # once: its database
+AGENT_TEAM_MAC_LINEUP=lineups/mac-b.json launch/mac --dry-run ~/Projects/my-repo
+AGENT_TEAM_MAC_LINEUP=lineups/mac-b.json launch/mac ~/Projects/my-repo
+```
+
+Then `/agent-team:start-team` in its orchestrator tab, as above. Without the variable, `launch/mac` starts or tops up the first team. A run is matched to its team by workspace, so the two never pick up each other's run.
+
 ### Linux server, viewed from the Mac
 
 On the server, once, with the clone at `~/Projects/agent-teams`:
@@ -158,7 +170,9 @@ Each setup reads a lineup, and the lineup names a roster:
 | Setup | Lineup | Roster |
 |---|---|---|
 | Mac | `lineups/mac.json` (or `$AGENT_TEAM_MAC_LINEUP`) | `lineups/mac-roster.json` |
+| MacB | `lineups/mac-b.json`, through `$AGENT_TEAM_MAC_LINEUP` | `lineups/mac-roster.json` |
 | Linux server | `lineups/server.json` (or `$AGENT_TEAM_SERVER_LINEUP`) | `lineups/server-roster.json` |
+| Linux server B | `lineups/server-b.json`, through `$AGENT_TEAM_SERVER_LINEUP` | `lineups/server-roster.json` |
 | Issue lanes | `../issue-lanes/lineups/lanes.json` | `../issue-lanes/lineups/lanes-roster.json` |
 | Alert triage | `lineups/alert-triage.json` | none: it lists its own `agents` |
 
