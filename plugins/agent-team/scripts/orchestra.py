@@ -60,9 +60,7 @@ team is the lineup's `lineup` name, and the run folder is only scratch (store.js
 msgs/, the templates). A live workspace's run is the file run whose agents.json names its ref (it
 stays on files, with a note), else the team's Postgres run that names its ref or, after a cmux
 restart, its title; otherwise up makes a new Postgres run, its name also skipping every run id
-already in the database. The team's first Postgres run imports this Mac's newest file run whole
-(importrun.py: tickets, logbook, ledger, messages, under that run's own id) and copies its plans/
-and team.toml. The board tab opens the live board, a board_server.py on `board_bind`:`board_port`
+already in the database. The board tab opens the live board, a board_server.py on `board_bind`:`board_port`
 (default 127.0.0.1:8797) that up starts (or restarts for this run) before the tab opens; there
 the person can comment on tickets. $ORCHESTRA_BOARD_SERVER=0 starts no server. With --ssh the store is
 not used: the host keeps its run in files.
@@ -105,7 +103,6 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import board
 import board_server
-import importrun
 import pg
 import store
 import team
@@ -439,13 +436,6 @@ def pick_run(
         if not (root / f"{stem}{suffix}").exists() and f"{stem}{suffix}" not in taken:
             return root / f"{stem}{suffix}"
     raise OrchestraError(f"every run name for today is taken under {root}; pass --run")
-
-
-def legacy_file_run(root: Path, team_name: str) -> Path | None:
-    """The file run a team's first Postgres run imports. Runs kept their record in files only
-    before a Mac had a second lineup, so every file run is the `mac` team's; another team on
-    the same runs root (mac-b) starts empty instead of taking over that team's tickets."""
-    return importrun.newest_file_run(root) if team_name == "mac" else None
 
 
 def launch_line(seat: dict[str, Any], run: Path) -> str:
@@ -944,12 +934,6 @@ def cmd_up(args: argparse.Namespace) -> int:
     if fresh and run.name in taken:
         raise OrchestraError(f"run {run.name} is already in the database; pass another --run")
     on_pg = fresh or store.store_for(run).pg
-    # the team's first Postgres run carries on from this Mac's newest file run
-    src = (
-        legacy_file_run(root, team_name)
-        if fresh and not store.team_has_runs(dsn, team_name)
-        else None
-    )
     have = tabs_of(ws)
     refuse_changed_seats(roster_agents(run), seats, have)
     new = [s for s in seats if s["tab"] not in have]
@@ -975,11 +959,7 @@ def cmd_up(args: argparse.Namespace) -> int:
             f"workspace: {title} ({'add to ' + ws['ref'] if ws else 'create'}) in {workdir}"
         )
         if on_pg:
-            print(
-                "record: "
-                + ("new Postgres run" if fresh else "Postgres")
-                + (f", imports {src.name}" if src else "")
-            )
+            print("record: " + ("new Postgres run" if fresh else "Postgres"))
         for s in seats:
             print(
                 f"  {s['tab']}: {'exists, left alone' if s['tab'] in have else launch_line(s, run)}"
@@ -990,20 +970,13 @@ def cmd_up(args: argparse.Namespace) -> int:
 
     notes: list[str] = []
     serve = on_pg and os.environ.get("ORCHESTRA_BOARD_SERVER") != "0"
-    if serve:  # a held port stops up here, before the one-time import and the new run
+    if serve:  # a held port stops up here, before the new run
         board_server.check_port(bind, port)
     if fresh:
-        if src:
-            tickets = len(board.fold(board.read_events(src)[0]))
-            got = importrun.import_file_run(src, dsn, team_name)
-            skipped = f" ({got['skipped']} unreadable lines skipped)" if got["skipped"] else ""
-            notes.append(f"imported {src.name} into Postgres: {tickets} tickets{skipped}")
         store.new_run(
             run, dsn, team_name, run.name, teamrun.STATE / team_name / "board.lock",
             {"transport": "cmux", "run": run.name},
         )  # fmt: skip
-        if src:
-            importrun.carry_files(src, run)  # before the templates, so its team.toml stays
     prepare_run(run, raw, opts["templates"], opts["paths"])
     if serve:
         url = board_server.ensure(run, bind, port)  # up before the board tab first loads

@@ -4,7 +4,6 @@ closed tab, dry run, lineup checks, picking the run, and the roster team.py and 
 from __future__ import annotations
 
 import json
-import os
 import stat
 import sys
 from datetime import datetime
@@ -16,7 +15,6 @@ SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 LINEUP = Path(__file__).resolve().parents[1] / "lineups" / "mac.json"
 STORE_KEYS = ("store", "board_port", "board_bind")
 sys.path.insert(0, str(SCRIPTS))
-import board
 import orchestra
 import store
 import team
@@ -602,19 +600,6 @@ def pg_env(pg_psql, pg_dsn, env, monkeypatch):  # the database is made before en
     return env | {"pg": path, "dsn": pg_dsn}
 
 
-def file_run(env, capsys, name: str, titles=("first", "second")) -> Path:
-    """A run that keeps its record in files, as the Mac's runs did."""
-    r = env["runs"] / name
-    r.mkdir(parents=True)
-    for title in titles:
-        assert board.main(["--run", str(r), "--seat", "user", "add", title]) == 0
-    capsys.readouterr()  # board.py's own lines are not up's output
-    (r / "plans").mkdir()
-    (r / "plans" / "a.md").write_text("plan a\n")
-    (r / "team.toml").write_text('name = "the old run"\n')
-    return r
-
-
 def close_workspace(env) -> None:
     st = json.loads(env["state"].read_text())
     st["workspaces"] = []
@@ -636,38 +621,18 @@ def test_a_store_lineup_starts_a_postgres_run(pg_env, capsys):
     assert list(roster["agents"]) == SEATS and roster["workspace_title"] == "Mac Orchestra"
     by = {s["title"]: s for s in surfaces(env)}
     assert by["board"]["type"] == "browser" and by["board"]["url"] == "http://127.0.0.1:8797/"
-    assert "board: http://127.0.0.1:8797/ (tab board" in out and "imported" not in out
+    assert "board: http://127.0.0.1:8797/ (tab board" in out
     assert store.run_ids(env["dsn"]) == {run.name}
 
 
-def test_the_first_postgres_run_imports_the_newest_file_run_once(pg_env, capsys):
+def test_a_postgres_dry_run_changes_nothing(pg_env, capsys):
     env = pg_env
-    old = file_run(env, capsys, "11-27-26-mac-a")
-    assert up(env, lineup=env["pg"]) == 0
-    out = capsys.readouterr().out
-    assert "imported 11-27-26-mac-a into Postgres: 2 tickets" in out
-    run = Path(out.splitlines()[0])
-    assert run != old and set(board.fold(board.read_events(run)[0])) == {"T1", "T2"}
-    assert (run / "plans" / "a.md").read_text() == "plan a\n"
-    assert (run / "team.toml").read_text() == 'name = "the old run"\n'
-    assert (run / "brief.md").exists() and not (old / "store.json").exists()
-    close_workspace(env)
-    assert up(env, lineup=env["pg"]) == 0
-    out = capsys.readouterr().out
-    assert "imported" not in out and Path(out.splitlines()[0]) not in (run, old)
-    assert len(board.read_events(run)[0]) == 2  # the team's record, imported once
-    assert store.run_ids(env["dsn"]) == {"11-27-26-mac-a", run.name, Path(out.splitlines()[0]).name}
-
-
-def test_a_postgres_dry_run_says_it_would_import_and_changes_nothing(pg_env, capsys):
-    env = pg_env
-    file_run(env, capsys, "11-27-26-mac-a")
     assert up(env, "--dry-run", lineup=env["pg"]) == 0
     out = capsys.readouterr().out
-    assert "new Postgres run" in out and "imports 11-27-26-mac-a" in out
+    assert "record: new Postgres run\n" in out
     assert "board: browser on http://127.0.0.1:8797/" in out
     assert store.run_ids(env["dsn"]) == set()
-    assert sorted(p.name for p in env["runs"].iterdir()) == ["11-27-26-mac-a"]
+    assert not env["runs"].exists() or not any(env["runs"].iterdir())
 
 
 def test_a_store_lineup_tops_up_a_file_run_on_files(pg_env, capsys):
@@ -729,12 +694,11 @@ def test_an_old_file_run_with_the_live_ref_does_not_take_a_postgres_workspace(pg
     assert json.loads((older / "agents.json").read_text())["agents"] == {}
 
 
-def test_a_held_board_port_stops_up_before_the_import(pg_env, capsys, monkeypatch):
+def test_a_held_board_port_stops_up_before_the_new_run(pg_env, capsys, monkeypatch):
     from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
     import threading
 
     env = pg_env
-    file_run(env, capsys, "11-27-26-mac-a")
     other = ThreadingHTTPServer(("127.0.0.1", 0), SimpleHTTPRequestHandler)  # not a board
     threading.Thread(target=other.serve_forever, daemon=True).start()
     port = other.server_address[1]
@@ -747,13 +711,12 @@ def test_a_held_board_port_stops_up_before_the_import(pg_env, capsys, monkeypatc
         other.shutdown()
         other.server_close()
     assert f"port {port} is taken" in capsys.readouterr().err
-    assert store.run_ids(env["dsn"]) == set()  # nothing imported, no half-made run
-    assert sorted(p.name for p in env["runs"].iterdir()) == ["11-27-26-mac-a"]
+    assert store.run_ids(env["dsn"]) == set()  # no half-made run
+    assert not env["runs"].exists() or not any(env["runs"].iterdir())
     monkeypatch.setenv("ORCHESTRA_BOARD_SERVER", "0")
-    assert up(env, lineup=env["pg"]) == 0  # the port freed: the import and the carry still come
-    out = capsys.readouterr().out
-    assert "imported 11-27-26-mac-a into Postgres" in out
-    assert (Path(out.splitlines()[0]) / "plans" / "a.md").read_text() == "plan a\n"
+    assert up(env, lineup=env["pg"]) == 0  # the port freed: the run starts
+    run = Path(capsys.readouterr().out.splitlines()[0])
+    assert store.run_ids(env["dsn"]) == {run.name}
 
 
 def test_a_running_postgres_tab_keeps_its_model(pg_env, capsys):

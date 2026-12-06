@@ -100,7 +100,7 @@ AGENT_TEAM_MAC_LINEUP=lineups/mac-b.json launch/mac --dry-run ~/Projects/my-repo
 AGENT_TEAM_MAC_LINEUP=lineups/mac-b.json launch/mac ~/Projects/my-repo
 ```
 
-Then `/agent-team:start-team` in its orchestrator tab, as above. Without the variable, `launch/mac` starts or tops up the first team. A run is matched to its team by workspace, so the two never pick up each other's run, and only the first team (lineup `mac`) imports the Mac's older file-backed runs into Postgres.
+Then `/agent-team:start-team` in its orchestrator tab, as above. Without the variable, `launch/mac` starts or tops up the first team. A run is matched to its team by workspace and each team keeps its own database, so the two never pick up each other's run or tickets.
 
 ### Linux server, viewed from the Mac
 
@@ -257,7 +257,7 @@ To stop a team: close the `Mac Orchestra` workspace. For the lanes, closing a ta
 | `scripts/team.py` | the seats: roster, status, send, clear, peek, inbox, log, ledger |
 | `scripts/epic.py` | an epic's specs: list, check, questions, status |
 | `scripts/board_server.py` | the live board and its comment box |
-| `scripts/store.py`, `scripts/pg.py`, `scripts/teamrun.py`, `scripts/importrun.py` | the record in files or Postgres, schema migrations, server runs, importing an old file run |
+| `scripts/store.py`, `scripts/pg.py`, `scripts/teamrun.py` | the record in files or Postgres, schema migrations, server runs |
 | `scripts/human.py` | reads `AGENT_TEAM_HUMAN` |
 | `server/` | the Linux server's starter, views, Mac layout and `setup-db` |
 | `schema/` | the Postgres tables |

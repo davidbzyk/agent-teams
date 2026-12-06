@@ -49,11 +49,10 @@ Each tab runs `export TEAM_SEAT=<tab> TEAM_RUN=<run folder>; <command>` in its o
 
 ## Moving from files to Postgres
 
-If you ran the team on files first, `launch/mac` moves it over at its next new run:
+If you ran the team on files first, give its lineup a `store` and `launch/mac` starts the next new run on Postgres:
 
 - **A `Mac Orchestra` workspace still open on a file run** stays on files, and the launcher says so: `note: <run> keeps its record in files; a new Mac Orchestra workspace starts on Postgres`. To move over, close the workspace (that ends every seat), then run `launch/mac`.
-- **The team's first Postgres run** imports the newest file run under the runs root once, under that run's own id: every ticket event, the ledger, the messages and the logbook. It copies that run's `plans/` and `team.toml` into the new run's folder; `brief.md` comes fresh from the templates. The output says `imported <run> into Postgres: N tickets`. The file run's folder is only read.
-- Older file runs are not imported and stay where they are.
+- **The new Postgres run starts empty.** File runs are not copied into the database; their folders stay where they are, and you can delete them.
 
 ## The board and comments
 
@@ -108,7 +107,7 @@ from events where team = 'mac' order by body->>'by', n desc;
 select body->>'model' model, body->>'grade' grade, count(*)
 from events where team = 'mac' and body->>'op' = 'grade' group by 1, 2 order by 1, 2;
 
--- the runs, newest first (an imported file run is one of them)
+-- the runs, newest first
 select id, started, scratch from runs where team = 'mac' order by started desc;
 ```
 
