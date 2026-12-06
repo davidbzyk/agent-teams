@@ -101,6 +101,16 @@ def test_newest_file_run_picks_this_macs_newest_with_a_record(tmp_path):
     assert importrun.newest_file_run(tmp_path / "nowhere") is None
 
 
+def test_only_the_mac_team_imports_the_file_runs_a_second_mac_team_shares_a_root_with(tmp_path):
+    import orchestra
+
+    root = tmp_path / "runs"
+    (root / "11-27-26-mac").mkdir(parents=True)
+    (root / "11-27-26-mac" / "tickets.jsonl").write_text("{}\n")
+    assert orchestra.legacy_file_run(root, "mac") == root / "11-27-26-mac"
+    assert orchestra.legacy_file_run(root, "mac-b") is None
+
+
 def test_import_carries_tickets_grades_and_history(src, tmp_path, pg_dsn, capsys):
     got = importrun.import_file_run(src, pg_dsn, "mac")
     assert got == {"events": 6, "ledger": 1, "messages": 1, "logbook": 2, "skipped": 0}

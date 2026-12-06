@@ -100,7 +100,7 @@ AGENT_TEAM_MAC_LINEUP=lineups/mac-b.json launch/mac --dry-run ~/Projects/my-repo
 AGENT_TEAM_MAC_LINEUP=lineups/mac-b.json launch/mac ~/Projects/my-repo
 ```
 
-Then `/agent-team:start-team` in its orchestrator tab, as above. Without the variable, `launch/mac` starts or tops up the first team. A run is matched to its team by workspace, so the two never pick up each other's run.
+Then `/agent-team:start-team` in its orchestrator tab, as above. Without the variable, `launch/mac` starts or tops up the first team. A run is matched to its team by workspace, so the two never pick up each other's run, and only the first team (lineup `mac`) imports the Mac's older file-backed runs into Postgres.
 
 ### Linux server, viewed from the Mac
 
@@ -143,6 +143,8 @@ launch/alert-triage --dir ~/Projects/my-repo
 ```
 
 It opens the `Alert Triage` workspace: `orchestrator`, `opus`, `sonnet`, `haiku`, `sol`, `terra`, `luna`, `deepseek`, `cursor` and `board`. Its sessions are named `triage-<seat>`, so it can run beside the issue lanes on the same Mac, and its board uses port 8798. Its seats and models are listed in `lineups/alert-triage.json` itself, so the rosters do not affect it.
+
+In its orchestrator tab, name the lineup when you start the work: `/issue-lanes:start-team lineup <this folder>/lineups/alert-triage.json, <what to triage>`. Without it, `start-team` reads the issue lanes' lineup and coordinates their seats instead of the `triage-*` ones.
 
 ### Plan a big change first
 

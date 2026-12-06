@@ -441,6 +441,13 @@ def pick_run(
     raise OrchestraError(f"every run name for today is taken under {root}; pass --run")
 
 
+def legacy_file_run(root: Path, team_name: str) -> Path | None:
+    """The file run a team's first Postgres run imports. Runs kept their record in files only
+    before a Mac had a second lineup, so every file run is the `mac` team's; another team on
+    the same runs root (mac-b) starts empty instead of taking over that team's tickets."""
+    return importrun.newest_file_run(root) if team_name == "mac" else None
+
+
 def launch_line(seat: dict[str, Any], run: Path) -> str:
     return f"export TEAM_SEAT={shlex.quote(seat['tab'])} TEAM_RUN={shlex.quote(str(run))}; {seat['command']}"
 
@@ -939,7 +946,7 @@ def cmd_up(args: argparse.Namespace) -> int:
     on_pg = fresh or store.store_for(run).pg
     # the team's first Postgres run carries on from this Mac's newest file run
     src = (
-        importrun.newest_file_run(root)
+        legacy_file_run(root, team_name)
         if fresh and not store.team_has_runs(dsn, team_name)
         else None
     )
