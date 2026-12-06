@@ -19,7 +19,7 @@ A run on files also has:
 | File | What |
 |---|---|
 | `agents.json` | the team: seat, role, harness, model, and its tmux target or cmux surface |
-| `tickets.jsonl` | the board's record: every take, note, put, drop, block, done and grade, appended by `board.py` |
+| `tickets.jsonl` | the board's record: every take, note, put, drop, block, done, outcome, regression and grade, appended by `board.py` |
 | `board.md`, `board.html` | the board and the report cards, rebuilt from `tickets.jsonl` on every change |
 | `logbook.md` | one row per step, appended with `team.py log` |
 | `ledger.jsonl` | one row per assignment in a pipeline round; `team.py tally` reads it |

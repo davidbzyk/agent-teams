@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- Grades are measured instead of typed. `board.py outcome <id>` reads the ticket's merged PR from GitHub with `gh` and scores it 4 (A), less one per review round after the first, one per follow-up ticket (`add --followup-of <id>`) and two per regression, never below 0 (F); the board shows each grade's reason. A seat's attempt scores F when it was dropped and taken over, dropped and never taken again, or reopened after it was put back. `board.py regression <id> "<evidence>"` adds a hard-class audit ticket for the ticket and everything built on it, and their open PRs show as held until the audit is done. `board.py backfill` records every merged PR not yet scored. `grade` now takes only a note, and the report cards gain Merged, Rounds, Follow-ups and Regressions columns.
+
 - The root README's "Start a team" lists every team (Mac, MacB, issue lanes, alert triage, both server teams) with its lineup, workspace, board and launch command. `lineups/mac-b.json` is a second Mac team beside `mac.json`, started with `AGENT_TEAM_MAC_LINEUP`. Alert triage names its lineup in `/issue-lanes:start-team`.
 - A team's first Postgres run no longer imports the Mac's newest file run (`importrun.py` is gone): it starts empty. Lineups without a `store` still run on files.
 - `AGENTS.md` holds the rules for coding agents working in this repository; `CLAUDE.md` imports it.

@@ -103,9 +103,12 @@ select ticket, count(*) from comments where team = 'mac' group by 1 order by 2 d
 select distinct on (body->>'by') body->>'by' seat, body->>'id' ticket, body->>'op' op, body->>'ts' at
 from events where team = 'mac' order by body->>'by', n desc;
 
--- grades per model, across every run
-select body->>'model' model, body->>'grade' grade, count(*)
-from events where team = 'mac' and body->>'op' = 'grade' group by 1, 2 order by 1, 2;
+-- merged PRs per model across every run, from each ticket's last recorded outcome
+select model, count(*) merged, round(avg(rounds), 1) mean_rounds
+from (select distinct on (run_id, body->>'id') body->>'model' model, (body->>'rounds')::int rounds
+      from events where team = 'mac' and body->>'op' = 'outcome'
+      order by run_id, body->>'id', n desc) o
+group by 1 order by 1;
 
 -- the runs, newest first
 select id, started, scratch from runs where team = 'mac' order by started desc;

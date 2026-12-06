@@ -253,7 +253,7 @@ To stop a team: close the `Mac Orchestra` workspace. For the lanes, closing a ta
 | `launch/mac`, `launch/server`, `launch/server-from-mac`, `launch/lanes`, `launch/alert-triage` | the launchers; each takes `--dry-run` (server-from-mac takes `--check`) |
 | `lineups/` | the lineups and rosters above |
 | `scripts/orchestra.py` | starts a lineup as cmux tabs (`up`); rereads tab ids (`roster`) |
-| `scripts/board.py` | the board: add, take, note, put, block, done, grade, comment, show, cards, recover |
+| `scripts/board.py` | the board: add, take, note, put, block, done, outcome, regression, backfill, grade, comment, show, cards, recover |
 | `scripts/team.py` | the seats: roster, status, send, clear, peek, inbox, log, ledger |
 | `scripts/epic.py` | an epic's specs: list, check, questions, status |
 | `scripts/board_server.py` | the live board and its comment box |
