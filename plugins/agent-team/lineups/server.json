@@ -5,12 +5,12 @@
   "seat": "agent",
   "store": "postgresql:///agent_team?port=5433",
   "board_port": 8797,
-  "ssh_host": "server",
-  "host_repo": "~/Projects/agent-teams",
   "rungs": {
     "MAX": ["opus", "neon"],
     "HIGH": ["sol"],
     "MEDIUM": ["sonnet", "terra", "deepseek", "grok", "hydrogen"],
     "LOW": ["haiku", "luna"]
-  }
+  },
+  "ssh_host": "server",
+  "host_repo": "~/Projects/agent-teams"
 }
