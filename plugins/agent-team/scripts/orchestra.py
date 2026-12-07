@@ -458,12 +458,7 @@ def prepare_run(
             run / f"lineup.{team.utc_stamp()}.json"
         )  # the lineup this run had before
     old.write_bytes(raw_lineup)
-    for path, content in team.template_plan(run, templates, paths):
-        if on_pg and path.name in ("logbook.md", "ledger.jsonl"):
-            continue
-        if not path.exists():
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(content)
+    team.write_templates(run, templates, paths)
     if not on_pg:
         refresh_board(run)
 

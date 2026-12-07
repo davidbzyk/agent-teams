@@ -39,8 +39,7 @@ are not Claude Code and need the real path):
    `Q -c "select distinct on (body->>'by') body->>'by' as seat, body->>'id' as ticket, body->>'op' as event, body->>'ts' as at from events where team = '$(jq -r .team "$TEAM_RUN/store.json")' order by body->>'by', n desc"`
 4. `T logbook -n 20`, and your own notes from earlier runs:
    `Q -c "select key, value, ts from notes where team = '<team>' order by ts desc limit 20"`.
-5. The board's live page: `$TEAM_RUN/brief.md` names it if the run has a brief; otherwise run the
-   launcher's `server/cmux-orchestra-start-agents --board-url`.
+5. The board's live page: `$TEAM_RUN/brief.md` may name it; otherwise run the launcher's `server/cmux-orchestra-start-agents --board-url`.
 6. The user's comments on the open tickets: `B comments <id>` for each ticket `B show` lists with
    comments. Their later ones reach you, or the seat holding the ticket, as
    `[from <seat>] <Name> commented on <id> ...` messages (`$AGENT_TEAM_HUMAN` sets the name and seat; unset, `[from user] The user commented on ...`); each is their instruction for that ticket.
@@ -63,15 +62,16 @@ branches and status updates go.
   become tickets (`B add`), in its order.
 - Either way, if the run also has a `brief.md`, the brief's rules (tools, routes, what needs the
   user) still apply.
-- **Without one**: read `$TEAM_RUN/brief.md` (and `team.toml` if present) in full. That is the work.
-  If there is neither an issue nor a brief, ask the user what this run is for and do nothing else.
+- **Without one**: read `$TEAM_RUN/brief.md` and `team.toml` in full. A brief from the lineup's own
+  `templates` is the work. The shared brief, titled `# Lane brief`, is the seats' rules and names no
+  work: with that one and no issue, ask the user what this run is for and do nothing else.
 
 ## 4. Start
 
 1. `T log orchestrator started "<one line: the issue or the brief, and the round>"`.
 2. Put the first round's tickets on the board (`B add`), carried-over tickets first.
-3. Send each seat you will use a short opening message: its role, how to reply
-   (`python3 <plugin>/scripts/team.py send orchestrator "<text>"`), and to wait for its assignment.
+3. Send each seat you will use a short opening message: its role, the absolute path of
+   `$TEAM_RUN/brief.md` to read first, how to reply (`python3 <plugin>/scripts/team.py send orchestrator "<text>"`), and to wait for its assignment.
    With a group skill, also its rung and the absolute paths of the group's
    `references/lane-handbook.md` and `references/no-subagents.md`.
 4. Start round 1. With a group skill, before each round's assignments read the lineup's `rungs` and

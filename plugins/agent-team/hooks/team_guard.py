@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import json
 import os
-import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -28,6 +27,7 @@ SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 import board
 import pg
+from shell_commands import Scope, simple_commands
 
 SUBAGENT_TOOLS = {"Agent", "Task", "Workflow"}
 PRINT_FLAGS = {"-p", "--print"}
@@ -40,7 +40,6 @@ HEADLESS = {
     "pi": PRINT_FLAGS,
     "codex": {"exec", "e"},
 }
-OPERATORS = ("&&", "||", ";", "|", "&", "\n", "(", ")")
 
 
 def deny(reason: str) -> int:
@@ -58,96 +57,9 @@ def deny(reason: str) -> int:
     return 0
 
 
-def words(segment: str) -> list[str]:
-    try:
-        return shlex.split(segment, comments=True)
-    except ValueError:
-        return segment.split()
-
-
-def segments(text: str) -> list[str]:
-    """`text` cut where the shell starts a new command: at `&&`, `||`, `;`, `|`, `&`, a newline or
-    a bracket outside quotes, and at each `$(` or backtick substitution, which starts a command
-    even inside double quotes. Inside single quotes everything is text."""
-    out: list[str] = []
-    cur: list[str] = []
-    quote: str | None = None
-    subs: list[tuple[str, str | None]] = []  # open substitutions: (closer, quote around it)
-
-    def cut() -> None:
-        out.append("".join(cur))
-        cur.clear()
-
-    i = 0
-    while i < len(text):
-        c = text[i]
-        if c == "\\" and quote != "'":
-            cur.append(text[i : i + 2])
-            i += 2
-            continue
-        if quote == "'":
-            quote = None if c == "'" else quote
-            cur.append(c)
-            i += 1
-            continue
-        if text.startswith("$(", i):
-            cut()
-            subs.append((")", quote))
-            quote, i = None, i + 2
-            continue
-        if c == "`":
-            cut()
-            if quote is None and subs and subs[-1][0] == "`":
-                quote = subs.pop()[1]
-            else:
-                subs.append(("`", quote))
-                quote = None
-            i += 1
-            continue
-        if quote == '"':
-            quote = None if c == '"' else quote
-            cur.append(c)
-            i += 1
-            continue
-        if c in "'\"":
-            quote = c
-            cur.append(c)
-            i += 1
-            continue
-        if c == ")" and subs and subs[-1][0] == ")":
-            cut()
-            quote, i = subs.pop()[1], i + 1
-            continue
-        op = next((o for o in OPERATORS if text.startswith(o, i)), None)
-        if op:
-            cut()
-            i += len(op)
-            continue
-        cur.append(c)
-        i += 1
-    cut()
-    return out
-
-
-def commands(text: str) -> list[list[str]]:
-    """Each simple command in `text`, with leading VAR=value assignments and wrappers dropped."""
-    out = []
-    for seg in segments(text):
-        w = words(seg)
-        while w and (
-            "=" in w[0]
-            and not w[0].startswith("-")
-            or w[0] in ("env", "exec", "nohup", "time", "command")
-        ):
-            w = w[1:]
-        if w:
-            out.append(w)
-    return out
-
-
 def headless(text: str) -> str | None:
     """The headless agent CLI `text` would start, as typed; None when it starts none."""
-    for w in commands(text):
+    for w, _ in simple_commands(text):
         name = Path(w[0]).name
         flags = HEADLESS.get(name)
         if flags is None:
@@ -164,19 +76,23 @@ def headless(text: str) -> str | None:
 
 def push_dirs(text: str, cwd: str) -> list[str]:
     """The directory each `git push` in `text` runs in: `cwd`, moved by every `cd` or `pushd`
-    before it and by the push's own `git -C`. A `cd -` is not followed."""
-    here, out = Path(cwd), []
-    for w in commands(text):
+    before it in the same shell (a subshell's `cd` ends with it) and by the push's own `git -C`. A
+    `cd -` is not followed."""
+    here: dict[Scope, Path] = {(): Path(cwd)}
+    out = []
+    for w, scope in simple_commands(text):
+        for n in range(1, len(scope) + 1):  # a subshell starts where the shell around it is
+            here.setdefault(scope[:n], here[scope[: n - 1]])
         name = Path(w[0]).name
         if name in ("cd", "pushd"):
             if len(w) == 1:
-                here = Path.home()
+                here[scope] = Path.home()
             elif w[1] != "-":
-                here = here / Path(w[1]).expanduser()
+                here[scope] = here[scope] / Path(w[1]).expanduser()
             continue
         if name != "git":
             continue
-        rest, at = w[1:], here
+        rest, at = w[1:], here[scope]
         while rest and rest[0] in ("-C", "-c"):
             if rest[0] == "-C" and len(rest) > 1:
                 at = at / Path(rest[1]).expanduser()

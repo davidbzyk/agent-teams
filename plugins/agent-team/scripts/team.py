@@ -1151,6 +1151,20 @@ def template_plan(
     return plan
 
 
+def write_templates(
+    run: Path, extra: Path | None = None, paths: dict[str, str] | None = None
+) -> None:
+    """Write the template files `run` lacks. A Postgres run keeps its logbook and ledger in the
+    database, so it gets neither."""
+    on_pg = store.store_for(run).pg
+    for path, content in template_plan(run, extra, paths):
+        if on_pg and path.name in ("logbook.md", "ledger.jsonl"):
+            continue
+        if not path.exists():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+
+
 def cmd_team(args: argparse.Namespace) -> int:
     """Meet your team: put the named roster into its run directory, then show it."""
     rounds_root = Path(args.runs_root).expanduser()

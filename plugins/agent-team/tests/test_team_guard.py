@@ -65,6 +65,14 @@ def test_a_team_run_refuses_the_subagent_tools(run, tool):
     'echo "$(cd wt && claude -p x)"',
     "x=`claude -p hi`",
     "(claude -p x)",
+    "# don't\nclaude -p x",
+    "for i in 1 2; do claude -p $i; done",
+    "claude 2>&1 -p x",
+    "git status && \\\n  claude -p x",
+    "bash <<'EOF'\nclaude -p x\nEOF",
+    "cat <<EOF\n$(claude -p x)\nEOF",
+    "cat <<'EOF'\ntext\nEOF\nclaude -p x",
+    "echo $((1<<2))\nclaude -p x",
 ])  # fmt: skip
 def test_a_team_run_refuses_headless_agent_clis(run, command):
     got = guard(bash(command), run)
@@ -83,6 +91,11 @@ def test_a_team_run_refuses_headless_agent_clis(run, command):
     "printf '%s' 'example && claude -p review'",
     "echo 'a; codex exec x' > notes.md",
     'echo "fix || gemini -p it" | wc -l',
+    "cat > doc.md <<'EOF'\nclaude -p review\nit's `codex exec` too\nEOF",
+    "cat <<-EOF\n\tclaude -p review\n\tEOF\ngit status",
+    "cat <<A <<'B'\ngemini -p a\nA\nclaude -p b\nB",
+    "git status  # then claude -p review; claude -p again",
+    "args=(claude -p x)",
 ])  # fmt: skip
 def test_other_commands_pass(run, command):
     assert guard(bash(command), run) is None
@@ -109,6 +122,10 @@ def test_a_push_from_a_stopped_tickets_branch_is_refused_until_a_redesign(
         got = guard(bash(moved, str(elsewhere)), run)
         assert got and got["permissionDecision"] == "deny", moved
     assert guard(bash("git push", str(elsewhere)), run) is None
+    for passed in (f"(cd {repo}); git push", f"x=$(cd {repo} && pwd); git push"):
+        assert guard(bash(passed, str(elsewhere)), run) is None, passed  # only the subshell moved
+    got = guard(bash(f"(cd {repo} && git push)", str(elsewhere)), run)
+    assert got and got["permissionDecision"] == "deny"
     quoted = "git commit -m 'wip && git push later'"  # a push in quoted text is not a push
     assert guard(bash(quoted, str(repo)), run) is None
     b("ruling", "T1", "redesign", "track quoted values", "--seat", "orchestrator")

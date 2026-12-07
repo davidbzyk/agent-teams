@@ -93,7 +93,7 @@ Copy `server-b.json` and rename it for what the team does (`lineup`, `sessions`,
 In the orchestrator seat:
 
 ```
-/agent-team:start-backlog                                        # the run's brief.md is the work
+/agent-team:start-backlog                                        # a brief.md from the lineup's templates is the work
 /agent-team:start-backlog https://linear.app/<workspace>/project/<project>   # a Linear project's open issues
 /agent-team:start-backlog ENG-42                                 # one Linear issue
 /agent-team:start-backlog https://github.com/<owner>/<repo>/issues/123
@@ -101,7 +101,7 @@ In the orchestrator seat:
 /agent-team:start-backlog 123                                    # needs handoff_repo in the run's team.toml
 ```
 
-The command shows the seats, the tickets carried over from earlier runs, what each seat last worked on and the orchestrator's notes, then takes the issue or the brief as the run's work. The brief is `templates/team-run/brief.md`, filled in for the run. A lineup's `templates` folder replaces it with your own.
+The command shows the seats, the tickets carried over from earlier runs, what each seat last worked on and the orchestrator's notes, then takes the issue or the brief as the run's work. The brief is `templates/team-run/brief.md`, filled in for the run. It holds the seats' rules and no work; a lineup's `templates` folder replaces it with your own, which can name the work.
 
 ## The board
 

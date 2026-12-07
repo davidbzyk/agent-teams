@@ -3,9 +3,12 @@ the workspace its roster names."""
 
 from __future__ import annotations
 
+import json
 import sys
 from datetime import datetime
 from pathlib import Path
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import store
@@ -106,3 +109,37 @@ def test_run_for_workspace_prefers_the_workspace_id(tmp_path, pg_dsn):
     assert find("workspace:2", "ID-A") == tmp_path / "r1"  # the older run, by its id
     assert find("workspace:1", "ID-C") == tmp_path / "r2"  # an id no run recorded: the newest
     assert find("workspace:7", "ID-A", "Renamed") == tmp_path / "r1"  # the id outlives a rename
+
+
+LINEUPS = Path(__file__).resolve().parents[1] / "lineups"
+
+
+@pytest.mark.parametrize("name", ["server", "server-b"])
+def test_a_server_run_has_the_team_settings_that_enforce_its_rungs(tmp_path, pg_dsn, monkeypatch, name):
+    import board
+    import orchestra
+    import teamrun
+
+    monkeypatch.setattr(teamrun, "STATE", tmp_path / "state")
+    path = LINEUPS / f"{name}.json"
+    raw, seats = orchestra.load_lineup(path)
+    run = teamrun.start(path, {**json.loads(path.read_text()), "store": pg_dsn}, raw).run
+    seat = {s["model_window"]: s["tab"] for s in seats if s["tab"] != "orchestrator"}
+    ticket = {"id": "T1", "class": "database"}
+    assert "rung XHIGH" in (board.above(run, seat["haiku"], ticket) or "")
+    assert board.above(run, seat["opus"], ticket) is None
+    assert str(run) in (run / "brief.md").read_text()
+    assert not (run / "logbook.md").exists()  # in the database
+
+
+def test_a_server_lineups_own_templates_replace_the_shared_ones(tmp_path, pg_dsn, monkeypatch):
+    import teamrun
+
+    monkeypatch.setattr(teamrun, "STATE", tmp_path / "state")
+    monkeypatch.setattr(teamrun, "tailnet", lambda: "no tailnet")
+    (tmp_path / "own").mkdir()
+    (tmp_path / "own" / "brief.md").write_text("The backlog of {{team}}\n")
+    lineup = {"lineup": "ours", "store": pg_dsn, "templates": "own"}
+    run = teamrun.start(tmp_path / "l.json", lineup, b"{}").run
+    assert (run / "brief.md").read_text() == "The backlog of ours\n"
+    assert (run / "team.toml").is_file()

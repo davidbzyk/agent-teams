@@ -120,7 +120,7 @@ launch/server-from-mac --directory ~/Projects/my-repo   # a path on the server
 
 `--check` reads the server's lineup and board address over ssh and starts nothing on either machine. The second command opens an `Orchestra` workspace with one tab per seat, each attached to its tmux session over ssh, and the board beside them. The Mac reaches the server as the ssh host `server` (add a `Host server` entry to `~/.ssh/config`, with key login) and expects the clone at `~/Projects/agent-teams` there. Change either in `lineups/server.json` (`ssh_host`, `host_repo`). At the server's own desktop, `launch/server ~/Projects/my-repo` opens Ptyxis tabs instead.
 
-In the orchestrator tab: `/agent-team:start-backlog` to work the run's `brief.md`, `/agent-team:start-backlog <Linear project URL>` to work a Linear project, or `/agent-team:start-backlog <issue URL>` to work a GitHub issue. Details in [docs/server.md](docs/server.md); trackers in [docs/trackers.md](docs/trackers.md).
+In the orchestrator tab: `/agent-team:start-backlog` to work a `brief.md` the lineup's `templates` supplies, `/agent-team:start-backlog <Linear project URL>` to work a Linear project, or `/agent-team:start-backlog <issue URL>` to work a GitHub issue. Details in [docs/server.md](docs/server.md); trackers in [docs/trackers.md](docs/trackers.md).
 
 ### Issue lanes
 
@@ -277,7 +277,7 @@ To stop a team: close the `Mac Orchestra` workspace. For the lanes, closing a ta
 | `scripts/orchestra.py` | starts a lineup as cmux tabs (`up`); rereads tab ids (`roster`) |
 | `scripts/board.py` | the board: add, take, note, put, block, done, outcome, regression, backfill, grade, finding, ruling, reassign, size, ready, comment, show, cards, recover |
 | `scripts/review.py` | the one local review of a ticket's diff before its first push |
-| `hooks/` | the team-run hook: no subagents, no headless agents, no push past a defect-class stop |
+| `hooks/`, `scripts/shell_commands.py` | the team-run hook: no subagents, no headless agents, no push past a defect-class stop |
 | `scripts/team.py` | the seats: roster, status, send, clear, peek, inbox, log, ledger |
 | `scripts/epic.py` | an epic's specs: list, check, questions, status |
 | `scripts/board_server.py` | the live board and its comment box |
