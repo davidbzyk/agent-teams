@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -253,3 +254,96 @@ def test_every_lineups_brief_carries_the_review_protocol(tmp_path, extra):
     assert f"python3 {review} <id>" in brief
     assert "B finding <id>" in brief and "B ready <" in brief
     assert (PLUGIN / "skills" / "review-findings" / "SKILL.md").as_posix() in brief
+
+
+def review_repo(run, tmp_path, monkeypatch, toml: str):
+    """A git repo with one staged change as ticket T1's worktree, a `claude` on PATH that records
+    that it ran and fails, and the run's team.toml set to `toml`."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git = lambda *a: subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True)
+    git("init", "-q", "-b", "main")
+    git("-c", "user.email=a@b", "-c", "user.name=a", "commit", "-q", "--allow-empty", "-m", "base")
+    (repo / "app.py").write_text("x = 1\n")
+    git("add", "-A")
+    board.main(["--run", str(run), "add", "page", "--worktree", str(repo), "--seat", "orchestrator"])
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    (bin_ / "claude").write_text(f"#!/bin/sh\ntouch {tmp_path / 'claude-ran'}\nexit 42\n")
+    (bin_ / "claude").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_}{os.pathsep}{os.environ['PATH']}")
+    (run / "team.toml").write_text(toml)
+    sha = git("rev-parse", "--short", "HEAD").stdout.decode().strip()
+    return repo, sha, ["--run", str(run), "--seat", "agent1", "T1", "--base", "main"]
+
+
+def review_notes(run) -> list[str]:
+    return [e["text"] for e in board.read_events(run)[0] if e.get("review")]
+
+
+def test_a_run_names_its_own_review_command_and_review_runs_it_in_the_worktree(
+    run, tmp_path, monkeypatch
+):
+    toml = 'review_command = "echo checked > receipt-$(git rev-parse --short HEAD)"\n'
+    repo, sha, argv = review_repo(run, tmp_path, monkeypatch, toml)
+    line = f"python3 {PLUGIN / 'scripts' / 'review.py'} T1"
+    assert guard(bash(line, str(repo)), run) is None  # the hook lets review.py through
+    assert review.main(argv) == 0
+    assert (repo / f"receipt-{sha}").read_text() == "checked\n"  # it ran in the ticket's worktree
+    assert not (tmp_path / "claude-ran").exists()
+    assert review_notes(run) == ["local review by the run's review_command"]
+
+
+def test_a_review_command_gets_dev_null_for_stdin_however_the_seat_was_started(
+    run, tmp_path, monkeypatch
+):
+    seen = 'open("stdin-is-null", "w").write(str(os.path.samestat(os.fstat(0), os.stat(os.devnull))))'
+    command = f"{sys.executable} -c {shlex.quote('import os; ' + seen)}"
+    repo, _, argv = review_repo(run, tmp_path, monkeypatch, f"review_command = {json.dumps(command)}\n")
+    r, w = os.pipe()  # a seat's terminal, which a command that reads stdin would wait on
+    saved = os.dup(0)
+    os.dup2(r, 0)
+    try:
+        assert review.main(argv) == 0
+    finally:
+        os.dup2(saved, 0)
+        for fd in (saved, r, w):
+            os.close(fd)
+    assert (repo / "stdin-is-null").read_text() == "True"
+
+
+def test_a_failing_review_command_records_nothing_and_its_output_reaches_the_seat(
+    run, tmp_path, monkeypatch, capfd
+):
+    repo, _, argv = review_repo(
+        run, tmp_path, monkeypatch, 'review_command = "echo two defects found; exit 7"\n'
+    )
+    assert review.main(argv) == 7
+    got = capfd.readouterr()
+    assert "two defects found" in got.out and "nothing recorded" in got.err
+    assert review_notes(run) == []
+
+
+def test_a_review_command_is_run_once_per_ticket_and_again_with_a_reason(
+    run, tmp_path, monkeypatch, capsys
+):
+    _, _, argv = review_repo(run, tmp_path, monkeypatch, 'review_command = "true"\n')
+    assert review.main(argv) == 0
+    assert review.main(argv) == 1
+    assert "had its local review" in capsys.readouterr().err
+    assert review.main([*argv, "--again", "rewrote the parser"]) == 0
+    assert review_notes(run) == [
+        "local review by the run's review_command",
+        "local review by the run's review_command, again: rewrote the parser",
+    ]
+
+
+@pytest.mark.parametrize(
+    "toml", ['review_command = ""\n', 'review_command = "   "\n', "review_command = 3\n", "merge_by = 'user'\n"]
+)
+def test_a_blank_or_missing_review_command_runs_the_built_in_review(
+    run, tmp_path, monkeypatch, toml
+):
+    _, _, argv = review_repo(run, tmp_path, monkeypatch, toml)
+    assert review.main(argv) == 42  # the fake claude's exit code
+    assert (tmp_path / "claude-ran").exists() and review_notes(run) == []
