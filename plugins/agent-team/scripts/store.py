@@ -92,6 +92,20 @@ class FileStore:
         except (OSError, ValueError):
             return None
 
+    def other_workspace_ids(self) -> set[str]:
+        """The cmux workspace ids that the rosters of the runs beside this one recorded."""
+        out: set[str] = set()
+        for path in self.run.parent.glob("*/agents.json"):
+            if path.parent.name == self.run.name:
+                continue
+            try:
+                wid = json.loads(path.read_text()).get("workspace_id")
+            except (OSError, ValueError, AttributeError):  # unreadable, or not an object
+                continue
+            if wid:
+                out.add(wid)
+        return out
+
     def append_message(self, entry: dict[str, Any]) -> None:
         with (self.run / "messages.jsonl").open("a") as f:
             f.write(json.dumps(entry) + "\n")
@@ -181,6 +195,14 @@ class PgStore:
             tabs=json.dumps(list(agents)),
             seats=json.dumps(seats, ensure_ascii=False),
         )
+
+    def other_workspace_ids(self) -> set[str]:
+        """The cmux workspace ids that the other runs of this team recorded."""
+        got = self._rows(
+            "select roster->>'workspace_id' as wid from runs "
+            "where team = :'team' and id <> :'run' and roster->>'workspace_id' is not null"
+        )
+        return {r["wid"] for r in got}
 
     def append_message(self, entry: dict[str, Any]) -> None:
         self._run(

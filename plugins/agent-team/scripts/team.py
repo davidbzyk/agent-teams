@@ -74,9 +74,9 @@ with 0 rework rounds, of the closed rows), mean rework rounds, defects that got 
 median minutes from started to ended.
 
 tmux is `$TEAM_TMUX` (default `tmux`) with `-L <tmux_socket>`; cmux is `$TEAM_CMUX` (default
-`cmux`). `$TEAM_PAUSE` is the seconds between text and Enter (default 1), `$TEAM_VERIFY_WAIT` the
-seconds before a cmux seat's screen is read again (default 3). Exit 0 ok, 1 refused or a problem
-found, 2 usage or environment.
+the app's own binary, `$CMUX_BUNDLED_CLI_PATH`, else `cmux`). `$TEAM_PAUSE` is the seconds between
+text and Enter (default 1), `$TEAM_VERIFY_WAIT` the seconds before a cmux seat's screen is read
+again (default 3). Exit 0 ok, 1 refused or a problem found, 2 usage or environment.
 """
 
 from __future__ import annotations
@@ -363,9 +363,16 @@ class Tmux:
         return (" (queued, pane was busy)" if state == "busy" else ""), False
 
 
+def cmux_base(var: str) -> list[str]:
+    """The cmux command: what `$var` holds, else the app's own binary (cmux gives every surface its
+    path, and an older install may come first on PATH), else `cmux`."""
+    own = os.environ.get("CMUX_BUNDLED_CLI_PATH")
+    return shlex.split(os.environ.get(var) or "") or ([own] if own else ["cmux"])
+
+
 class Cmux:
     def __init__(self, relay: bool = False):
-        self.base = shlex.split(os.environ.get("TEAM_CMUX") or "cmux")
+        self.base = cmux_base("TEAM_CMUX")
         self._caller: str | None | bool = False  # False: not looked up yet
         # Seats on another Mac (a `cmux ssh` workspace) are hosted by its cmux-tui, whose Claude
         # hooks are not this cmux's, so they get the line typed, never an agent message.

@@ -104,9 +104,10 @@ the mean grade with each graded item's reason, and the median minutes from take 
 holding a ticket with no event on it for $BOARD_QUIET_MIN minutes (default 20) shows as quiet.
 
 The seats on the board are the tabs that are open right now, not only the ones agents.json
-lists. Every rebuild asks cmux for the run's workspace (by its ref, else by its title) and shows a
-row for each terminal tab; a seat whose tab is closed shows as gone, and a ticket it still holds is
-flagged. A tmux run asks its tmux server which sessions are live. When neither can be asked (cmux
+lists. Every rebuild asks cmux for the run's workspace (by its id, else its ref or title, and never
+one that another run of the team recorded as its own) and shows a row for each terminal tab; a seat
+whose tab is closed shows as gone, and a ticket it still holds is flagged. A tmux run asks its tmux
+server which sessions are live. When neither can be asked (cmux
 is not running, the run belongs to another machine) the board falls back to agents.json and says
 so. $BOARD_LIVE=0 switches the check off.
 
@@ -115,7 +116,8 @@ again and, when they changed, rewrites agents.json for a cmux run (new tabs adde
 the run's lineup gives that tab name or model name, closed tabs removed, moved surfaces updated;
 the old file is kept as agents.<utc>.json; a Postgres run's roster is its seats rows, which keep
 their history themselves) and rebuilds the views. One watcher per run; a second
-one exits. It stops when the run folder is gone. --once checks one time and exits.
+one exits. It stops when the run folder is gone, or when its own workspace is not open and another
+run of the team now has the open one with its title. --once checks one time and exits.
 
 recover lists the repo's worktrees that still hold unfinished work: uncommitted changes, or commits
 past --base (default origin/main) with no merged or closed PR. Each comes with its branch, PR, last
@@ -152,6 +154,7 @@ import epic
 import human
 import pg
 import store
+import team
 
 STATES = ("open", "taken", "review", "blocked", "waiting", "done")
 GRADES = {"A": 4, "B": 3, "C": 2, "D": 1, "F": 0}
@@ -605,14 +608,20 @@ def live_tabs(run: Path) -> dict[str, str] | None:
     """The run's seats as they are right now, {tab: surface or session}, in workspace order.
     None when that cannot be told: no roster, the check is off, cmux or tmux does not answer, or
     the run's workspace is not on this machine."""
+    return live_reading(run)[0]
+
+
+def live_reading(run: Path) -> tuple[dict[str, str] | None, bool]:
+    """live_tabs, and whether the run is over: its own workspace is not open and the open one
+    that carries its title is another run's, so there is nothing left for its watcher to keep."""
     data = roster_file(run)
     if not data or os.environ.get("BOARD_LIVE") == "0":
-        return None
+        return None, False
     if data.get("transport") == "tmux":
         sock = str(data.get("tmux_socket") or "")
         # a path (cmux local-tmux's server.sock) is -S and must exist; a bare name is -L
         if not sock or ("/" in sock and not Path(sock).exists()):
-            return None
+            return None, False
         exe = shlex.split(
             os.environ.get("LANES_TMUX")
             or shutil.which("tmux")
@@ -624,22 +633,22 @@ def live_tabs(run: Path) -> dict[str, str] | None:
         # records (`tmux_session`, prefixed when two teams share the server), else its tab name.
         out = ask([*exe, flag, sock, "list-panes", "-a", "-F", "#{session_name}\t#{pane_id}"])
         if out is None:
-            return None
+            return None, False
         alive = {part for line in out.splitlines() for part in line.split("\t") if part}
         return {
             tab: str(a.get("tmux_target") or tab)
             for tab, a in roster(run).items()
             if str(a.get("tmux_session") or tab) in alive
             or str(a.get("tmux_target") or "") in alive
-        }
+        }, False
     if data.get("transport") != "cmux" or data.get("ssh"):
-        return None
-    exe = shlex.split(os.environ.get("ORCHESTRA_CMUX") or "cmux")
+        return None, False
+    exe = team.cmux_base("ORCHESTRA_CMUX")
     out = ask([*exe, "tree", "--all", "--json", "--id-format", "both"])
     try:
         tree = json.loads(out or "")
     except ValueError:
-        return None
+        return None, False
     spaces = [
         w
         for win in (tree.get("windows") if isinstance(tree, dict) else None) or []
@@ -647,27 +656,32 @@ def live_tabs(run: Path) -> dict[str, str] | None:
     ]
     # cmux's id for the workspace is the workspace, renamed or not. The ref alone is not: after a
     # cmux restart it can name someone else's, so when the roster recorded a title the ref must
-    # carry it, and else the title finds it
+    # carry it, and else the title finds it, unless another run of the team recorded that
+    # workspace's id: it is that run's, and this run's own is gone
     title = data.get("workspace_title")
     wid = data.get("workspace_id")
     found = [w for w in spaces if wid and w.get("id") == wid]
+    taken: list[dict[str, Any]] = []
     if not found:
+        claimed = store.store_for(run).other_workspace_ids()
+        taken = [w for w in spaces if w.get("id") in claimed]
+        spaces = [w for w in spaces if w not in taken]
         found = [
             w
             for w in spaces
             if store.names_workspace(data, w) and (not title or w.get("title") == title)
         ]
-    if not found and title:
-        found = [w for w in spaces if w.get("title") == title]
+        if not found and title:
+            found = [w for w in spaces if w.get("title") == title]
     if len(found) != 1:
-        return None
+        return None, not found and bool(title) and any(w.get("title") == title for w in taken)
     tabs: dict[str, str] = {}
     for pane in found[0].get("panes") or []:
         for surf in pane.get("surfaces") or []:
             title = str(surf.get("title") or "")
             if title and surf.get("type") == "terminal":
                 tabs.setdefault(title, str(surf.get("ref") or ""))
-    return tabs
+    return tabs, False
 
 
 def lineup_seat(run: Path, tab: str) -> dict[str, Any]:
@@ -2624,7 +2638,14 @@ def cmd_watch(run: Path, args: argparse.Namespace) -> int:
         seen: list[tuple[str, str]] | None = unseen
         while run.is_dir():
             try:  # every step of a poll reads the store, and Postgres may be restarting
-                tabs = live_tabs(run)
+                tabs, over = live_reading(run)
+                if over:
+                    print(
+                        f"{run.name}: its workspace is closed and another run has the one"
+                        " with its title; no longer watching",
+                        flush=True,
+                    )
+                    break
                 # tab order is part of the reading: the board lists seats in it
                 reading = None if tabs is None else list(tabs.items())
                 if reading != seen:

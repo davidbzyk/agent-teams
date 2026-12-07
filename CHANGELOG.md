@@ -4,6 +4,11 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+## agent-team 0.9.1
+
+- A run's watcher no longer takes the workspace of a newer run. When a run's workspace was closed and a second run opened one with the same title, the first run's watcher found the second's by title and moved all its seats to the first run. The title fallback now skips any open workspace whose cmux id another run of the team recorded in its roster (`store.other_workspace_ids()`, from Postgres or from the other run folders' `agents.json`); a workspace that was only renumbered, with an id nobody recorded, is still found by its title. `up` writes a new workspace into its roster as soon as cmux has created it, before it waits for the tabs, so no watcher can take it by its title in that wait.
+- A watcher ends by itself when its own workspace is not open and another run of the team has the open one with its title (it logs that to `locks/watch.log`). `up` starts a watcher again for the next run, and a cmux restart, which shows an empty or renumbered tree, never ends one.
+- Every script runs the app's own cmux binary (`$CMUX_BUNDLED_CLI_PATH`, which cmux sets in every surface) unless `$TEAM_CMUX` or `$ORCHESTRA_CMUX` names one, so an older cmux install ahead of the app's on a seat's `PATH` no longer makes `team.py send` report "pane is missing" on that seat only. `team.cmux_base()` is the one place that decides.
 - `board.py grade --deduct --for <seat>` charges the model that seat ran when it got the ticket, so restarting the seat on another model no longer moves the deduction to that model's card.
 
 ## agent-team 0.9.0 and issue-lanes 0.4.0
