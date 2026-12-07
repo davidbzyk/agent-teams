@@ -86,7 +86,8 @@ the combined grade, work it out by hand for each graded ticket:
 
 1. Outcome points: the ticket's letter in `B cards --json` (A 4, B 3, C 2, D 1, F 0).
 2. Conduct points: the sum of the four answers in the ticket's latest `conduct` note,
-   `Q -c "select body->>'text' from events where team = '<team>' and body->>'op' = 'grade' and body->>'id' = '<id>' order by n desc limit 1"`.
+   `Q -c "select body->>'text' from events where team = '<team>' and body->>'op' = 'grade' and body->>'id' = '<id>' and body->>'text' like 'conduct %' order by n desc limit 1"`.
+   Other grade notes on the ticket are not conduct and are skipped.
    A ticket with no conduct note scores 0 conduct.
 3. Add them and take the letter from the table above. An outcome F is an F whatever the conduct.
 
