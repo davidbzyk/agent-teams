@@ -7,7 +7,7 @@
   "plugins": [
     {
       "name": "agent-team",
-      "version": "0.9.1",
+      "version": "0.9.2",
       "description": "Plan a large change as an epic of one-PR specs, then build it with a mixed team of coding agents as tabs of one cmux workspace on a Mac, or in tmux sessions on a Linux server viewed from the Mac, with a live board, comments that reach the seat holding a ticket, and report cards.",
       "author": {
         "name": "agent-teams contributors"
@@ -17,7 +17,7 @@
     },
     {
       "name": "issue-lanes",
-      "version": "0.4.0",
+      "version": "0.4.1",
       "description": "Carry GitHub issues to ready-to-merge PRs with a lane per issue, each a cmux local-tmux session on one Mac, on agent-team's board and messages. Lanes never merge.",
       "author": {
         "name": "agent-teams contributors"

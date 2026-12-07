@@ -2,7 +2,7 @@
 # this file names no models. Each step class names a rung. Every lineup's `rungs` key puts each seat
 # on exactly one rung; the orchestrator fills `tabs` from it at the start, one lane per seat
 # (docs/tiering.md). `team.py init` warns about tab names the roster lacks.
-# Settings read from here: merge_by, explore_per_round, max_pr_lines, handoff_repo.
+# Settings read from here: merge_by, explore_per_round, max_pr_lines, handoff_repo, review_command.
 
 merge_by = "orchestrator"  # "orchestrator": merge a PR once CI and its reviews are clean; "user": the user merges
 explore_per_round = 1      # each round, try this many seats on a step class they have no grade on, at or below their rung
@@ -11,6 +11,10 @@ explore_per_round = 1      # each round, try this many seats on a step class the
 # Set 2026-11-30, after a run approved two PRs of 4,500 and 5,900 lines at Stop 1 and each took
 # many review rounds.
 max_pr_lines = 1500
+# A shell command `review.py` runs in the ticket's worktree in place of the built-in Sonnet review,
+# for a repo whose pre-push hook wants the receipt its own review command writes. Only the
+# orchestrator sets it; unset, the built-in review runs.
+# review_command = "<the repo's own review command>"
 
 [steps.research]
 does = "research to a question: code, rows, logs and specs read in full, cited, with confidence and gaps (skills/research-brief)"

@@ -224,7 +224,7 @@ Seats are named by `model_window`. The orchestrator assigns each ticket to a sea
 
 Every roster starts its seats without a tool that starts other agents: Claude seats run with `--disallowedTools Agent,Workflow` and Codex seats with `-c agents.enabled=false`. Antigravity (`agy`) has no such switch, so for its seats the no-subagents rule in the brief is the only guard.
 
-The plugin's hook (`hooks/hooks.json`) acts only in a session with `TEAM_RUN` set, which the launchers export in every seat. There it refuses the Agent, Task and Workflow tools, a Bash command that starts a headless agent CLI (`claude -p`, `codex exec` and the like), and a `git push` from a branch whose ticket is held by the defect-class stop. Outside a team run it does nothing. The one local review per ticket is `scripts/review.py <id>`.
+The plugin's hook (`hooks/hooks.json`) acts only in a session with `TEAM_RUN` set, which the launchers export in every seat. There it refuses the Agent, Task and Workflow tools, a Bash command that starts a headless agent CLI (`claude -p`, `codex exec` and the like), and a `git push` from a branch whose ticket is held by the defect-class stop. Outside a team run it does nothing. The one local review per ticket is `scripts/review.py <id>`. When the run's `team.toml` sets `review_command` (a shell command; only the orchestrator writes that file), review.py runs it in the ticket's worktree in place of the built-in Sonnet review, so a repo whose pre-push hook wants the receipt its own review command writes gets it. The command is sent no diff and reads its own; `--base` only feeds review.py's empty-diff check.
 
 ### Grades, the defect-class stop and the toolkit
 
@@ -276,7 +276,7 @@ To stop a team: close the `Mac Orchestra` workspace. For the lanes, closing a ta
 | `lineups/` | the lineups and rosters above |
 | `scripts/orchestra.py` | starts a lineup as cmux tabs (`up`); rereads tab ids (`roster`) |
 | `scripts/board.py` | the board: add, take, note, put, block, done, outcome, regression, backfill, grade, finding, ruling, reassign, size, ready, comment, show, cards, recover |
-| `scripts/review.py` | the one local review of a ticket's diff before its first push |
+| `scripts/review.py` | the one local review of a ticket's diff before its first push (built-in Sonnet, or the run's `review_command`) |
 | `hooks/`, `scripts/shell_commands.py` | the team-run hook: no subagents, no headless agents, no push past a defect-class stop |
 | `scripts/team.py` | the seats: roster, status, send, clear, peek, inbox, log, ledger |
 | `scripts/epic.py` | an epic's specs: list, check, questions, status |

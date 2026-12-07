@@ -10,6 +10,12 @@ Agent,Task,Workflow` on the diff; the review prints to stdout. A ticket gets one
 rebase does not call for another. When the code changed after the review, --again WHY runs one more
 and records why. After that, CI and the review bots on GitHub review each push.
 
+When the run's team.toml sets `review_command` (a shell command, written by the orchestrator), that
+command runs in the ticket's worktree in place of `claude -p`: a repo's pre-push hook can then get
+the receipt its own review command writes. It is sent no diff (stdin is empty; it reads its own);
+`--base` only feeds the empty-diff check. Its output goes to the seat, and the note and exit codes
+below are the same.
+
 The plugin's team hook refuses other headless agent CLIs in a team run; this script is the way
 through for this one review. RUN_DIR defaults to env TEAM_RUN and SEAT to env TEAM_SEAT.
 A review is recorded only when the reviewer exits 0, so a failed one can be run again.
@@ -73,7 +79,10 @@ def main(argv: list[str] | None = None) -> int:
         if not diff.strip():
             raise board.BoardError(f"{t['id']} has no changes against {args.base}")
         why = board.one_line(args.again, "why") if args.again else None
-        text = f"local review by {MODEL}" + (f", again: {why}" if why else "")
+        command = board.team_settings(run).get("review_command")
+        command = command if isinstance(command, str) and command.strip() else None
+        by = "the run's review_command" if command else MODEL
+        text = f"local review by {by}" + (f", again: {why}" if why else "")
     except board.Refused as e:
         print(f"refused: {e}", file=sys.stderr)
         return 1
@@ -81,13 +90,18 @@ def main(argv: list[str] | None = None) -> int:
         print(f"review: {e}", file=sys.stderr)
         return 2
     try:
-        r = subprocess.run(
-            ["claude", "-p", "--model", MODEL, "--disallowedTools", "Agent,Task,Workflow"],
-            input=PROMPT + diff,
-            text=True,
-            cwd=wt,
-            check=False,
-        )
+        if command:
+            r = subprocess.run(
+                command, shell=True, stdin=subprocess.DEVNULL, cwd=wt, check=False
+            )
+        else:
+            r = subprocess.run(
+                ["claude", "-p", "--model", MODEL, "--disallowedTools", "Agent,Task,Workflow"],
+                input=PROMPT + diff,
+                text=True,
+                cwd=wt,
+                check=False,
+            )
     except OSError as e:
         print(f"review: the reviewer did not start ({e}); nothing recorded", file=sys.stderr)
         return 2

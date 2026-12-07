@@ -86,7 +86,7 @@ Send one line saying the plan is ready, then wait for "approved". Write no code 
 ## Tests and the push
 
 - Run only the tests for the files you changed, and run them again after your last edit before you say they pass. A test your change broke is fixed before the push.
-- Before the first push, one local review: `python3 {{plugin}}/scripts/review.py <id>` (Sonnet, with no tool that starts agents). A rebase does not call for another; `--again "<why>"` only when the code changed. After that, CI and the review bots review each push.
+- Before the first push, one local review: `python3 {{plugin}}/scripts/review.py <id>` (Sonnet with no tool that starts agents, or the run's `review_command`). A rebase does not call for another; `--again "<why>"` only when the code changed. After that, CI and the review bots review each push.
 - Start the push as a background process. If the pre-push hook waits on its lock or runs past 15 minutes, tell the orchestrator; it decides whether you push with `--no-verify`.
 - Whatever did not run, or was red and not yours, goes in the PR body and the logbook. A PR pushed that way does not merge until every skipped check has passed on its head.
 

@@ -4,6 +4,10 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+## agent-team 0.9.2 and issue-lanes 0.4.1
+
+- A run can name its own review command. `review_command` in the run's `team.toml` is a shell command that `review.py <id>` runs in the ticket's worktree in place of the built-in Sonnet review, so a repo whose pre-push hook wants the receipt its own review command writes gets it without a second review. It is sent no diff; one per ticket, `--again`, the board note on exit 0 and the built-in review when the key is unset are unchanged. The three briefs say so.
+
 ## agent-team 0.9.1
 
 - A run's watcher no longer takes the workspace of a newer run. When a run's workspace was closed and a second run opened one with the same title, the first run's watcher found the second's by title and moved all its seats to the first run. The title fallback now skips any open workspace whose cmux id another run of the team recorded in its roster (`store.other_workspace_ids()`, from Postgres or from the other run folders' `agents.json`); a workspace that was only renumbered, with an id nobody recorded, is still found by its title. `up` writes a new workspace into its roster as soon as cmux has created it, before it waits for the tabs, so no watcher can take it by its title in that wait.

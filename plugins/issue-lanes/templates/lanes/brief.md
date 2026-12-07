@@ -42,7 +42,7 @@ Write `git diff --stat origin/main` and three lines on what changed to `{{run_di
 
 ## Ready to merge
 
-Before the first push, one local review: `python3 {{plugin}}/scripts/review.py <id>` (Sonnet, with no tool that starts agents); a rebase does not call for another. Then carry the PR through its review rounds yourself, by `{{plugin}}/skills/review-findings/SKILL.md`:
+Before the first push, one local review: `python3 {{plugin}}/scripts/review.py <id>` (Sonnet with no tool that starts agents, or the run's `review_command`); a rebase does not call for another. Then carry the PR through its review rounds yourself, by `{{plugin}}/skills/review-findings/SKILL.md`:
 
 - Wait until every bot has finished on your head (`watch` tells you), then `PR status <n>` and `PR threads <n> --out <file>`.
 - Check every finding against the code before you agree or disagree. Record each valid one's defect class, `B finding <id> "<class>"`, and fix them all in one push. A nit gets a one-line reply and is closed, with no commit.
