@@ -1651,13 +1651,27 @@ def cmd_size(run: Path, args: argparse.Namespace) -> int:
     return 0
 
 
+# a commit's check suites: one per workflow run of an app, one in all for an app with no workflows
+SUITES = (
+    " checkSuites(first: 100, after: $suites) { nodes { conclusion app { slug }"
+    " matchingPullRequests(first: 100) { nodes { number } }"
+    " workflowRun { workflow { databaseId } } } pageInfo { hasNextPage endCursor } }"
+)
+SUITES_QUERY = (  # one line: gh passes it as a field
+    "query($owner: String!, $name: String!, $oid: GitObjectID!, $suites: String) {"
+    " repository(owner: $owner, name: $name) { object(oid: $oid) { ... on Commit {"
+    + SUITES
+    + " } } } }"
+)
 READY_QUERY = (  # one line: gh passes it as a field
     "query($owner: String!, $name: String!, $number: Int!, $threads: String, $reviews: String,"
-    " $comments: String) {"
+    " $comments: String, $suites: String) {"
     " repository(owner: $owner, name: $name) {"
     " defaultBranchRef { name target { ... on Commit { oid statusCheckRollup { state } } } }"
-    " pullRequest(number: $number) { state headRefOid"
-    " commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }"
+    " pullRequest(number: $number) { number state headRefOid"
+    " commits(last: 1) { nodes { commit { oid statusCheckRollup { state }"
+    + SUITES
+    + " } } }"
     " reviews(first: 100, after: $reviews) { nodes { author { login __typename } commit { oid } }"
     " pageInfo { hasNextPage endCursor } }"
     " comments(first: 100, after: $comments) { nodes { author { login __typename } body }"
@@ -1675,6 +1689,26 @@ def ready_page(variables: dict[str, Any], cwd: str | None, repo: str | None) -> 
     return gh_graphql(variables, cwd, repo, query=READY_QUERY)
 
 
+def suites_page(variables: dict[str, Any], cwd: str | None, repo: str | None) -> dict[str, Any]:
+    """One `gh api graphql` read of SUITES_QUERY."""
+    return gh_graphql(variables, cwd, repo, query=SUITES_QUERY)
+
+
+def commit_suites(oid: str, cwd: str | None, repo: str | None) -> list[dict[str, Any]]:
+    """Every check suite of commit `oid`, read to the last page; none when GitHub cannot read it."""
+    suites: list[dict[str, Any]] = []
+    cursor: dict[str, str] = {}
+    while True:
+        got = suites_page({"oid": oid, **cursor}, cwd, repo)
+        commit = ((got.get("data") or {}).get("repository") or {}).get("object") or {}
+        found = commit.get("checkSuites") or {}
+        suites += found.get("nodes") or []
+        info = found.get("pageInfo") or {}
+        if not info.get("hasNextPage"):
+            return suites
+        cursor = {"suites": info["endCursor"]}
+
+
 def review_state(body: str) -> dict[str, Any] | None:
     """The review state a bot's summary comment carries, None when it carries none."""
     at = body.find(REVIEW_STATE)
@@ -1687,21 +1721,94 @@ def review_state(body: str) -> dict[str, Any] | None:
     return got if isinstance(got, dict) else None
 
 
-def unreviewed(pr: dict[str, Any]) -> list[str]:
+def of_pr(suites: list[dict[str, Any]], number: int) -> list[dict[str, Any]]:
+    """The check suites GitHub matches to PR `number`: a commit's suites are shared by every PR
+    whose branch ends there, and a run for another PR is no evidence about this one."""
+
+    def matched(s: dict[str, Any]) -> list[Any]:
+        return [m.get("number") for m in (s.get("matchingPullRequests") or {}).get("nodes") or []]
+
+    return [s for s in suites if number in matched(s)]
+
+
+def app_suites(suites: list[dict[str, Any]], bot: str) -> list[dict[str, Any]]:
+    """The check suites of the app a bot posts as: a bot's login is its app's slug."""
+    return [s for s in suites if (s.get("app") or {}).get("slug") == bot]
+
+
+def workflow_ids(suites: list[dict[str, Any]], keep: Callable[[str | None], bool]) -> set[Any]:
+    """The workflows, by id, with a suite whose conclusion `keep` accepts; an app with no
+    workflows has one, None."""
+    return {
+        ((s.get("workflowRun") or {}).get("workflow") or {}).get("databaseId")
+        for s in suites
+        if keep(s.get("conclusion"))
+    }
+
+
+def passed(suites: list[dict[str, Any]]) -> set[Any]:
+    """The workflows whose suite ended SUCCESS."""
+    return workflow_ids(suites, lambda c: c == "SUCCESS")
+
+
+def ran(suites: list[dict[str, Any]]) -> set[Any]:
+    """The workflows that ran at all: a suite that ended any way but SKIPPED."""
+    return workflow_ids(suites, lambda c: c != "SKIPPED")
+
+
+def clean_pass(
+    bot: str,
+    then: str | None,
+    head: list[dict[str, Any]],
+    suites_at: Callable[[str], list[dict[str, Any]]],
+) -> str | None:
+    """Why a bot with no review on the head has still not reviewed it, None when its runs say it
+    has: a bot that finds nothing leaves no review, only runs. A check suite belongs to one commit,
+    so the head's own suites are runs on the head. Every suite of the bot's app there succeeded or
+    was skipped (a run still going has no conclusion yet), and every workflow of that app that ran
+    on `then`, the commit the bot last reviewed, succeeded here too: its review workflow may have
+    failed there, and must not be allowed to go missing. Nothing readable on `then` is no pass."""
+    mine = app_suites(head, bot)
+    if not mine:
+        return "no run of it at the head"
+    if any(s.get("conclusion") not in ("SUCCESS", "SKIPPED") for s in mine):
+        return "a run of it at the head is unfinished or failed"
+    if not then:
+        return "its last review names no commit"
+    before = ran(app_suites(suites_at(then), bot))
+    if not before:
+        return f"no run of it on {then[:8]}, the commit it last reviewed"
+    if not before <= passed(mine):
+        return f"a workflow that ran on {then[:8]} did not pass at the head"
+    return None
+
+
+def unreviewed(
+    pr: dict[str, Any], suites_at: Callable[[str], list[dict[str, Any]]]
+) -> list[str]:
     """Why the PR's head is not reviewed yet, one reason per review bot. The reviewers are the bots
     that left a review or a summary comment with a review state. A bot's summary state decides for
     it: every review it lists must be completed at the head. A bot with no summary state needs a
-    review on the head commit. No reviewer at all is a reason too: an empty thread list is not a
-    finished review."""
+    review on the head commit, or a clean pass of its runs there (`clean_pass`, which reads the
+    suites of the commit it last reviewed through `suites_at`). No reviewer at all is a reason
+    too: an empty thread list is not a finished review."""
     head = pr["headRefOid"]
+    number = pr["number"]
+    suites = of_pr((pr.get("checkSuites") or {}).get("nodes") or [], number)  # the head's own
+
+    def earlier(oid: str) -> list[dict[str, Any]]:
+        return of_pr(suites_at(oid), number)
+
     bots: set[str] = set()
     at_head: set[str] = set()
+    last: dict[str, str | None] = {}  # bot -> the commit of its last review
     states: dict[str, dict[str, Any]] = {}
     for r in (pr.get("reviews") or {}).get("nodes") or []:
         a = r.get("author") or {}
         if a.get("__typename") == "Bot":
             bots.add(a["login"])
-            if (r.get("commit") or {}).get("oid") == head:
+            last[a["login"]] = (r.get("commit") or {}).get("oid")
+            if last[a["login"]] == head:
                 at_head.add(a["login"])
     for c in (pr.get("comments") or {}).get("nodes") or []:
         a = c.get("author") or {}
@@ -1724,7 +1831,9 @@ def unreviewed(pr: dict[str, Any]) -> list[str]:
             if open_:
                 why.append(f"{bot} has not finished its {', '.join(open_)} at the head")
         elif bot not in at_head:
-            why.append(f"{bot} has not reviewed the head")
+            gap = clean_pass(bot, last.get(bot), suites, earlier)
+            if gap:
+                why.append(f"{bot} has not reviewed the head: {gap}")
     return why
 
 
@@ -1735,10 +1844,11 @@ def rollup(commit: dict[str, Any] | None) -> str:
 
 def cmd_ready(run: Path, args: argparse.Namespace) -> int:
     """The facts a ready claim rests on, read from GitHub: the PR's head, its unresolved review
-    threads, whether every review bot finished at the head (`unreviewed`, from its reviews and
-    comments), its checks at the head, and the default branch's checks. Threads, reviews and
-    comments are read to their last page. Exit 1 when any of them says it is not ready, or the
-    PR's ticket is held by the defect-class stop or by an unfinished regression audit."""
+    threads, whether every review bot finished at the head (`unreviewed`, from its reviews,
+    comments and check suites), its checks at the head, and the default branch's checks. Threads,
+    reviews, comments and suites are read to their last page. Exit 1 when any of them says it is
+    not ready, or the PR's ticket is held by the defect-class stop or by an unfinished regression
+    audit."""
     tickets = tickets_now(run)
     t = next((x for x in tickets.values() if str(x["pr"]) == str(args.pr)), None)
     if t and t["stop"]:
@@ -1752,31 +1862,45 @@ def cmd_ready(run: Path, args: argparse.Namespace) -> int:
     if cwd is None and not (repo or os.environ.get("GH_REPO")):
         raise BoardError(f"PR {args.pr}: pass --repo OWNER/NAME or set GH_REPO")
     # every page of each list: a bot whose summary sits past comment 100 still counts
-    paged = {"reviewThreads": "threads", "reviews": "reviews", "comments": "comments"}
+    paged = {
+        "reviewThreads": "threads",
+        "reviews": "reviews",
+        "comments": "comments",
+        "checkSuites": "suites",
+    }
     seen: dict[str, list[dict[str, Any]]] = {k: [] for k in paged}
     cursors: dict[str, str] = {}
     left = set(paged)
+    seen_head = None
     while left:
         got = ready_page({"number": args.pr, **cursors}, cwd, repo)
         r = (got.get("data") or {}).get("repository") or {}
         p = r.get("pullRequest")
         if not p:
             raise BoardError(f"GitHub has no PR {args.pr} in that repo")
+        if seen_head not in (None, p["headRefOid"]):  # the pages must all describe one head
+            raise BoardError(f"PR {args.pr}: the head moved while reading; run it again")
+        seen_head = p["headRefOid"]
+        nodes = p["commits"]["nodes"]
+        tip = nodes[0]["commit"] if nodes else {}  # the suites hang off the PR's last commit
+        no_suites = {"nodes": [], "pageInfo": {"hasNextPage": False}}
+        lists = p | {"checkSuites": tip.get("checkSuites") or no_suites}
         for k in sorted(left):  # a list already read to its end is not counted again
-            seen[k] += p[k]["nodes"]
-            info = p[k]["pageInfo"]
+            seen[k] += lists[k]["nodes"]
+            info = lists[k]["pageInfo"]
             if info["hasNextPage"]:
                 cursors[paged[k]] = info["endCursor"]
             else:
                 left.discard(k)
     p = p | {k: {"nodes": v} for k, v in seen.items()}
+    if tip.get("oid") != p["headRefOid"]:  # another commit's suites prove nothing about the head
+        p["checkSuites"] = {"nodes": []}
     unresolved = sum(not n["isResolved"] for n in seen["reviewThreads"])
-    nodes = p["commits"]["nodes"]
-    checks = rollup(nodes[0]["commit"] if nodes else None)
+    checks = rollup(tip)
     base = r.get("defaultBranchRef") or {}
     main_state = rollup(base.get("target"))
     print(f"PR {args.pr} ({p['state'].lower()}), head {p['headRefOid']}")
-    pending = unreviewed(p)
+    pending = unreviewed(p, lambda oid: commit_suites(oid, cwd, repo))
     print(f"  unresolved review threads: {unresolved}")
     print(f"  reviews at the head: {'; '.join(pending) or 'every review bot finished'}")
     print(f"  checks at the head: {checks.lower()}")
