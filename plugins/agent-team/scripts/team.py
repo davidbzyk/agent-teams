@@ -138,21 +138,21 @@ BUSY_LINE = {
     ),  # pi 1.5: "── ⠧ Working ───" over the prompt
 }
 # The menu a harness's clear command opens (captured live): a line that names it anywhere on screen,
-# and the whole menu as it must end the screen with the row Enter picks highlighted.
+# and the last menu as it must end the screen: the row Enter picks highlighted, no footer before its own.
 CLEAR_MENU = {
     "codex": (  # 0.174.0: /new asks where the new conversation runs
         re.compile(r"Where should the new conversation run\?"),
         re.compile(
             r"Where should the new conversation run\?\n"
             r"\s*› 1\. Use current Git worktree[^\n]*\n"
-            r"(?:[^\n]*\n)*?\s*enter select · esc back\Z"
+            r"(?:(?![^\n]*enter select · esc back)[^\n]*\n)*?\s*enter select · esc back\Z"
         ),
     ),
     "agy": (  # /clear opens the command list with /clear alone in the prompt and first
         re.compile(r"enter Select · tab Complete"),
         re.compile(
             r"─+\n\s*> /clear\n\s*─+\n\s*> /clear\s{2,}[^\n]*\n"
-            r"(?:[^\n]*\n)*?\s*↑/↓ Navigate · enter Select · tab Complete\n"
+            r"(?:(?![^\n]*enter Select · tab Complete)[^\n]*\n)*?\s*↑/↓ Navigate · enter Select · tab Complete\n"
             r"\s*esc to cancel[^\n]*\Z"
         ),
     ),

@@ -438,8 +438,10 @@ def test_clear_forces_the_enter_cmux_refused_at_agys_command_list(
     [
         ("codex1", "surface:3", CODEX_ROW_2, False),
         ("codex1", "surface:3", CODEX_QUOTED, False),
+        ("codex1", "surface:3", CODEX_MENU + CODEX_ROW_2, False),
         ("agy1", "surface:4", AGY_ROW_2, True),
         ("agy1", "surface:4", AGY_DRAFT, True),
+        ("agy1", "surface:4", AGY_MENU + AGY_ROW_2, True),
     ],
 )
 def test_clear_forces_enter_only_on_the_wanted_row_at_the_end_of_the_screen(
