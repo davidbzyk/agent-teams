@@ -519,6 +519,8 @@ NOT_REVIEWED = "review-bot has not reviewed the head"
         ([suite(None)], [suite(None)]),  # an app with no workflows has one suite of its own
         ([suite(1), suite(7, "FAILURE", app="other-bot")], [suite(1)]),  # another app's run is not its
         ([suite(1, prs=(7, 8)), suite(2)], [suite(1), suite(2)]),  # a suite its PR shares with another
+        ([suite(1), suite(2)], [suite(1), suite(2, "FAILURE")]),  # its review failed there, passes here
+        ([suite(1)], [suite(1, "FAILURE")]),  # the one workflow failed there and passes here
     ],
 )
 def test_ready_takes_a_bots_clean_pass_at_the_head(run, monkeypatch, capsys, head, then):
@@ -538,16 +540,20 @@ def test_ready_takes_a_bots_clean_pass_at_the_head(run, monkeypatch, capsys, hea
         # two workflows passed on the commit it reviewed, one of them is missing at the head
         ([suite(1)], {"old": [suite(1), suite(2)]}, "did not pass at the head"),
         ([suite(1), suite(2, "SKIPPED")], {"old": [suite(1), suite(2)]}, "did not pass at the head"),
+        # its review workflow failed on the commit it reviewed (findings): missing or skipped now
+        ([suite(1)], {"old": [suite(1), suite(2, "FAILURE")]}, "did not pass at the head"),
+        ([suite(1), suite(2, "SKIPPED")], {"old": [suite(1), suite(2, "FAILURE")]}, "did not pass at the head"),  # fmt: skip
+        ([suite(1)], {"old": [suite(2, "FAILURE")]}, "did not pass at the head"),
         # the workflow missing at the head sits on the second page of the older commit's suites
         ([suite(1)], {"old": [suite(1), suite(9, "SKIPPED"), suite(2)]}, "did not pass at the head"),
         ([suite(1, app="other-bot")], {"old": [suite(1)]}, "no run of it at the head"),
         # a run for another PR that shares the head commit is no evidence about this PR
         ([suite(1, prs=(8,))], {"old": [suite(1)]}, "no run of it at the head"),
         ([suite(1), suite(2, prs=(8,))], {"old": [suite(1), suite(2)]}, "did not pass at the head"),
-        ([suite(1)], {"old": [suite(1, prs=(8,))]}, "no run of it passed on old"),
+        ([suite(1)], {"old": [suite(1, prs=(8,))]}, "no run of it on old"),
         ([], {"old": [suite(1)]}, "no run of it at the head"),
-        ([suite(1)], {}, "no run of it passed on old"),  # the older commit cannot be read
-        ([suite(1)], {"old": [suite(1, "FAILURE")]}, "no run of it passed on old"),
+        ([suite(1)], {}, "no run of it on old"),  # the older commit cannot be read
+        ([suite(1)], {"old": [suite(1, "SKIPPED")]}, "no run of it on old"),  # nothing ran there
     ],
 )
 def test_ready_refuses_a_bot_whose_runs_do_not_make_a_clean_pass(

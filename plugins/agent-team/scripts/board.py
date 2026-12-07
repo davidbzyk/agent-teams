@@ -1736,13 +1736,24 @@ def app_suites(suites: list[dict[str, Any]], bot: str) -> list[dict[str, Any]]:
     return [s for s in suites if (s.get("app") or {}).get("slug") == bot]
 
 
-def passed(suites: list[dict[str, Any]]) -> set[Any]:
-    """The workflows whose suite ended SUCCESS, by id; an app with no workflows has one, None."""
+def workflow_ids(suites: list[dict[str, Any]], keep: Callable[[str | None], bool]) -> set[Any]:
+    """The workflows, by id, with a suite whose conclusion `keep` accepts; an app with no
+    workflows has one, None."""
     return {
         ((s.get("workflowRun") or {}).get("workflow") or {}).get("databaseId")
         for s in suites
-        if s.get("conclusion") == "SUCCESS"
+        if keep(s.get("conclusion"))
     }
+
+
+def passed(suites: list[dict[str, Any]]) -> set[Any]:
+    """The workflows whose suite ended SUCCESS."""
+    return workflow_ids(suites, lambda c: c == "SUCCESS")
+
+
+def ran(suites: list[dict[str, Any]]) -> set[Any]:
+    """The workflows that ran at all: a suite that ended any way but SKIPPED."""
+    return workflow_ids(suites, lambda c: c != "SKIPPED")
 
 
 def clean_pass(
@@ -1754,9 +1765,9 @@ def clean_pass(
     """Why a bot with no review on the head has still not reviewed it, None when its runs say it
     has: a bot that finds nothing leaves no review, only runs. A check suite belongs to one commit,
     so the head's own suites are runs on the head. Every suite of the bot's app there succeeded or
-    was skipped (a run still going has no conclusion yet), and every workflow of that app that
-    succeeded on `then`, the commit the bot last reviewed, succeeded here too. Nothing readable on
-    `then` is no pass."""
+    was skipped (a run still going has no conclusion yet), and every workflow of that app that ran
+    on `then`, the commit the bot last reviewed, succeeded here too: its review workflow may have
+    failed there, and must not be allowed to go missing. Nothing readable on `then` is no pass."""
     mine = app_suites(head, bot)
     if not mine:
         return "no run of it at the head"
@@ -1764,11 +1775,11 @@ def clean_pass(
         return "a run of it at the head is unfinished or failed"
     if not then:
         return "its last review names no commit"
-    before = passed(app_suites(suites_at(then), bot))
+    before = ran(app_suites(suites_at(then), bot))
     if not before:
-        return f"no run of it passed on {then[:8]}, the commit it last reviewed"
+        return f"no run of it on {then[:8]}, the commit it last reviewed"
     if not before <= passed(mine):
-        return f"a workflow that passed on {then[:8]} did not pass at the head"
+        return f"a workflow that ran on {then[:8]} did not pass at the head"
     return None
 
 
