@@ -11,9 +11,9 @@ ticket for another seat, where it is assigned, graded and visible.
 
 | CLI | Never use |
 | --- | --- |
-| claude | the Agent (Task) tool, agent teams, workflows. Seats run with `--disallowedTools Agent`. |
-| codex | `spawn_agent`, `followup_task`, `wait_agent` |
-| agy | any tool that starts another agent or session |
+| claude | the Agent (Task) tool, agent teams, workflows. Seats run with `--disallowedTools Agent,Workflow`, which removes both tools. |
+| codex | `spawn_agent`, `followup_task`, `wait_agent`. Seats run with `-c agents.enabled=false`, which removes them. `--disable multi_agent` does not. |
+| agy | any tool that starts another agent or conversation. No switch removes it yet, so this rule is the only guard. |
 | cursor-agent | background agents and any tool that starts another agent |
 | pi | any tool that starts another agent or session |
 

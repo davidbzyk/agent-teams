@@ -26,7 +26,7 @@ class goes to which rung, and how a seat moves rung.
 
 ## The round loop
 
-1. Read `B cards` and the lineup's `rungs`.
+1. Read the lineup's `rungs` and work out the combined grades (`grading.md`, "Allocation").
 2. Assign each ticket by rung (`tiering.md`), then by grade within the rung, and `T log` why.
    `explore_per_round` in `team.toml` tries that many seats on a class they have no grade on.
 3. Stop 1: the seat's plan; approve or correct it.

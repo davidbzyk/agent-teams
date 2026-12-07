@@ -62,7 +62,9 @@ Regrade when a later review or a regression overturns a ticket.
 
 ## Allocation
 
-Read `B cards` before every round's assignments.
+Before every round's assignments, work out each graded ticket's combined grade (below, "Until the
+board stores conduct"). Allocation uses the combined grade, never the outcome letter `B cards`
+shows on its own.
 
 - Within a rung, the seat with the better grade in that step class gets the ticket.
 - After 3 graded tickets in one class, a seat averaging B or better is proposed one rung up.
@@ -78,3 +80,15 @@ answers and their evidence as one `B grade <id> "<note>"` per ticket, in this fo
 
 A note is capped at 300 characters, so cite evidence by short reference (a PR comment id, a note
 id) and put anything longer in a file under the run's `plans/`, named in the note.
+
+`B cards` knows nothing of these notes: its letters are the outcome alone. Until the board computes
+the combined grade, work it out by hand for each graded ticket:
+
+1. Outcome points: the ticket's letter in `B cards --json` (A 4, B 3, C 2, D 1, F 0).
+2. Conduct points: the sum of the four answers in the ticket's latest `conduct` note,
+   `Q -c "select body->>'text' from events where team = '<team>' and body->>'op' = 'grade' and body->>'id' = '<id>' order by n desc limit 1"`.
+   A ticket with no conduct note scores 0 conduct.
+3. Add them and take the letter from the table above. An outcome F is an F whatever the conduct.
+
+Write each round's combined letters in one `notes` row (`key` `grades/<round>`) before assigning,
+so the next round and the next run read the same numbers.

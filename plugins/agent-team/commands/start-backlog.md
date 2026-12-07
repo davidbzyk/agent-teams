@@ -13,7 +13,8 @@ earlier run is still there.
 
 First, the group's skill: the group is the lineup's name, `jq -r .team "$TEAM_RUN/store.json"`. If
 `${CLAUDE_PLUGIN_ROOT}/skills/<group>/SKILL.md` exists (server-b has `skills/server-b/`), load it
-before anything else. It holds the group's rungs, grading, rules and references.
+before anything else. It holds the group's rungs, grading, rules and references. A group without
+one (`server` has none) runs as described below, skipping the "With a group skill" parts.
 
 Run `echo "$TEAM_RUN"; cat "$TEAM_RUN/store.json"`. If `TEAM_RUN` is empty or has no `store.json`,
 stop and tell the user this session was not started by the launcher (start the team with its launcher,
@@ -69,12 +70,13 @@ branches and status updates go.
 
 1. `T log orchestrator started "<one line: the issue or the brief, and the round>"`.
 2. Put the first round's tickets on the board (`B add`), carried-over tickets first.
-3. Send each seat you will use a short opening message: its role and rung, the absolute paths of
-   its group's `references/lane-handbook.md` and `references/no-subagents.md`, how to reply
+3. Send each seat you will use a short opening message: its role, how to reply
    (`python3 <plugin>/scripts/team.py send orchestrator "<text>"`), and to wait for its assignment.
-4. Start round 1. Before each round's assignments, read `B cards` and the lineup's `rungs`, and
-   assign by rung, then by grade (the group's `references/tiering.md` and `references/grading.md`).
-   Record every assignment with `T ledger`, record every merged PR with
+   With a group skill, also its rung and the absolute paths of the group's
+   `references/lane-handbook.md` and `references/no-subagents.md`.
+4. Start round 1. With a group skill, before each round's assignments read the lineup's `rungs` and
+   the grades its `references/grading.md` says to use, and assign by rung, then by grade
+   (`references/tiering.md`). Record every assignment with `T ledger`, record every merged PR with
    `B outcome <id>` (it grades the ticket; the `run-team` skill's "Report cards" has the scoring),
    and keep your own decisions in the `notes` table so the next run can read them.
 
@@ -82,8 +84,10 @@ branches and status updates go.
 
 - Start a subagent, agent team, workflow or background agent, in any seat. A second look is a review
   ticket for another seat.
-- Be the runner: trials, prunes, watches and CPU pinning go to a LOW seat.
+- Be the runner: trials, prunes, watches and CPU pinning go to a seat (a LOW seat, in a group with
+  rungs).
 - Relay a lane's number or claim to the user before opening its artifact, unless it is marked
   "lane-reported, unchecked".
-- Merge outside the group's merge rules (`references/merge-and-wrapup.md`).
+- Merge outside the merge rules: the brief's, and with a group skill its
+  `references/merge-and-wrapup.md`.
 - Stop with anything assigned unfinished and not handed off, or anything left broken.

@@ -41,7 +41,7 @@ Send one line saying the plan is ready, then wait for "approved". Write no code 
 - Build what the spec says and nothing else: no fallback, timer, cap or component the spec does not name.
 - If the code disagrees with the spec, measure it, stop and report. Do not design around it.
 - Start no subagents, agent teams, workflows or background agents. There are no exceptions; a second look is a review ticket for another seat. If your group has a skill folder (`skills/<group>/`), read its `references/lane-handbook.md` and `references/no-subagents.md` by absolute path before your first task.
-- Keep heavy jobs (builds, renders, test suites, trials) to your CPU share: a quarter of the machine's cores unless the orchestrator says otherwise. Check the board's hold flag before any build.
+- Keep heavy jobs (builds, renders, test suites, trials) to your CPU share: a quarter of the machine's cores unless the orchestrator says otherwise. If the orchestrator has sent `hold builds` and not yet `builds resume`, start no build until it does.
 - Never merge. Never deploy. Never delete a worktree, branch, database or bucket object you did not create in this task. Never read or print `.env`.
 - A server you start takes its own ports, runs detached, and is stopped by you before you report done. When you finish, nothing you started is still running.
 

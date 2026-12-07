@@ -16,7 +16,11 @@ carries each seat's CPU share and the disk floor.
 ## Disk
 
 - Check free disk against the floor before a build.
-- A hold is a board flag. Check it before any build; while it is set, don't build.
+- A hold pauses every build on the box. The board has no hold flag yet, so a hold is a message from
+  the orchestrator, `hold builds: <why>`, and it lasts until the orchestrator sends
+  `builds resume`. While one is in force, don't start a build; no hold message means no hold.
+  The orchestrator logs both (`T log orchestrator "hold" "<why>"`) so a seat that joins late can
+  check `T logbook`.
 - Prune or delete only what the user approved, exactly that scope. Never images, caches or
   folders beyond it, and never another seat's.
 
