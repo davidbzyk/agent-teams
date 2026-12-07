@@ -1000,6 +1000,9 @@ def cmd_up(args: argparse.Namespace) -> int:
             "false",
         )
         note = "created"
+        made = find_workspace(tree(), title)
+        if made:  # on record before the tabs settle, so no other run's watcher takes it by title
+            write_roster(run, build_roster(run, made, seats, workdir))
     else:
         pane = (have.get("orchestrator") or next(iter(have.values()), {})).get("pane")
         where = ["--workspace", ws["ref"], *(["--pane", pane] if pane else [])]
