@@ -1868,7 +1868,7 @@ def cmd_ready(run: Path, args: argparse.Namespace) -> int:
         if not p:
             raise BoardError(f"GitHub has no PR {args.pr} in that repo")
         if seen_head not in (None, p["headRefOid"]):  # the pages must all describe one head
-            raise Refused(f"PR {args.pr}: its head moved while the board read it; ask again")
+            raise BoardError(f"PR {args.pr}: the head moved while reading; run it again")
         seen_head = p["headRefOid"]
         nodes = p["commits"]["nodes"]
         tip = nodes[0]["commit"] if nodes else {}  # the suites hang off the PR's last commit

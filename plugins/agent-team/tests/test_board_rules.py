@@ -567,8 +567,8 @@ def test_ready_takes_no_suites_of_another_commit_for_the_head(run, monkeypatch, 
 def test_ready_refuses_when_the_head_moves_between_pages(run, monkeypatch, capsys):
     three = [suite(1), suite(2), suite(3)]  # two pages of suites
     ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", EARLIER, suites=three, past={"old": three}, then_head="def456")  # fmt: skip
-    assert b(run, "ready", "7") == 1
-    assert "head moved while the board read it" in capsys.readouterr().err
+    assert b(run, "ready", "7") == 2
+    assert "the head moved while reading; run it again" in capsys.readouterr().err
 
 
 def test_ready_reads_no_older_commit_for_a_bot_that_reviewed_the_head(run, monkeypatch, capsys):
