@@ -247,7 +247,7 @@ On a Postgres board, every ticket has a comment box. A comment (up to 2000 chara
 
 Who may post: a board bound to 127.0.0.1 takes comments from that machine only. A board on a tailnet address takes them only from devices signed in as the same tailnet user that runs the board, never from tagged devices. Every post must also come from the board's own page (its Host and Origin are the board's address or tailnet name), so another website open in your browser cannot post.
 
-The board follows the open tabs: a watcher (`board.py watch`, started by each launcher) rereads the tabs every 10 seconds, adds new ones, and marks a closed seat that still holds a ticket `SEAT GONE` so the orchestrator can reassign it.
+The board follows the open tabs: a watcher (`board.py watch`, started by each launcher) rereads the tabs every 10 seconds, adds new ones, and marks a closed seat that still holds a ticket `SEAT GONE` so the orchestrator can reassign it. It never reads a workspace that another run of the team recorded as its own, and it ends by itself when its run's workspace is closed and another run has opened one with the same title; the launcher starts a watcher again for the next run.
 
 ## Recovery and restarts
 
@@ -293,6 +293,7 @@ To stop a team: close the `Mac Orchestra` workspace. For the lanes, closing a ta
 | What you see | Why | What to do |
 |---|---|---|
 | "Access denied - only processes started inside cmux can connect" | the team was started from an ssh shell | start it from a terminal inside that Mac's cmux app |
+| `<seat>: pane surface:N is missing` from `team.py send`, on one seat only | an older cmux install comes before the app's on that seat's `PATH` | nothing: the scripts use the app's own binary (`$CMUX_BUNDLED_CLI_PATH`) unless `$TEAM_CMUX` or `$ORCHESTRA_CMUX` is set |
 | `not on PATH: cursor-agent` | the roster names a CLI this machine lacks | [drop it](#drop-a-cli-you-dont-have) |
 | `<seat> runs '<old>', the lineup asks for '<new>'` | the roster changed under a running seat | restart that seat ([above](#change-a-model)) |
 | `is Postgres set up? ...` | the database is down or missing | `launch/mac --setup-db` or `launch/server --setup-db` |

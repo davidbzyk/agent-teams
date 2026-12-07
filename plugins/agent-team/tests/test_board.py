@@ -751,15 +751,21 @@ def test_recover_refuses_a_base_that_is_not_a_ref(run, tmp_path, capsys):
     assert "--base 'origin/main' is not a ref" in capsys.readouterr().err
 
 
-def live(run, monkeypatch, tabs, title="Mac Orchestra", ref="workspace:9"):
-    """A fake cmux whose one workspace has these terminal tabs, and a board tab."""
+def live(run, monkeypatch, tabs, title="Mac Orchestra", ref="workspace:9", wid=None):
+    """A fake cmux whose one workspace (cmux's id `wid`, when given) has these terminal tabs, and
+    a board tab."""
     surfaces = [{"title": t, "ref": r, "type": "terminal"} for t, r in tabs.items()]
     surfaces.append({"title": "board", "ref": "surface:99", "type": "browser"})
     tree = {
         "windows": [
             {
                 "workspaces": [
-                    {"ref": ref, "title": title, "panes": [{"surfaces": surfaces}]}
+                    {
+                        "ref": ref,
+                        **({"id": wid} if wid else {}),
+                        "title": title,
+                        "panes": [{"surfaces": surfaces}],
+                    }
                 ]
             }
         ]
@@ -1334,6 +1340,82 @@ def test_the_recorded_workspace_id_picks_the_teams_workspace(run, monkeypatch):
     fake.chmod(0o755)
     monkeypatch.setenv("ORCHESTRA_CMUX", str(fake))
     monkeypatch.setenv("BOARD_LIVE", "1")
+    assert board.live_tabs(run) == {"orchestrator": "surface:7"}
+
+
+def second_run(run, name, wid):
+    """Another run of the team beside `run`, whose roster recorded this workspace id."""
+    other = run.parent / name
+    other.mkdir()
+    data = {**ROSTER, "workspace_id": wid, "workspace_title": "Mac Orchestra"}
+    (other / "agents.json").write_text(json.dumps(data))
+    return other
+
+
+def test_a_run_never_reads_the_tabs_of_a_workspace_another_run_recorded(run, monkeypatch):
+    data = {**ROSTER, "workspace_id": "ID-OLD", "workspace_title": "Mac Orchestra"}
+    (run / "agents.json").write_text(json.dumps(data))
+    newer = second_run(run, "newer", "ID-NEW")
+    # the older run's workspace was closed and a newer run opened one with the same title
+    live(run, monkeypatch, {"orchestrator": "surface:7"}, wid="ID-NEW")
+    assert board.live_tabs(run) is None
+    assert board.live_tabs(newer) == {"orchestrator": "surface:7"}
+
+
+def test_a_workspace_only_renumbered_is_still_found_by_its_title(run, monkeypatch):
+    data = {**ROSTER, "workspace_id": "ID-OLD", "workspace_title": "Mac Orchestra"}
+    (run / "agents.json").write_text(json.dumps(data))
+    second_run(run, "elsewhere", "ID-ELSEWHERE")  # its workspace is not the one that is open
+    live(run, monkeypatch, {"orchestrator": "surface:7"}, wid="ID-RENUMBERED")
+    assert board.live_tabs(run) == {"orchestrator": "surface:7"}
+
+
+class Polled(Exception):
+    """The watcher went back to sleep: it did not end."""
+
+
+def end_at_sleep(monkeypatch):
+    def sleep(seconds):
+        raise Polled()
+
+    monkeypatch.setattr(board.time, "sleep", sleep)
+
+
+def test_a_watcher_ends_when_another_run_owns_the_workspace_with_its_title(
+    run, monkeypatch, capsys
+):
+    data = {**ROSTER, "workspace_id": "ID-OLD", "workspace_title": "Mac Orchestra"}
+    (run / "agents.json").write_text(json.dumps(data))
+    second_run(run, "newer", "ID-NEW")
+    live(run, monkeypatch, {"orchestrator": "surface:7", "agent9": "surface:8"}, wid="ID-NEW")
+    end_at_sleep(monkeypatch)
+    before = (run / "agents.json").read_text()
+    assert b(run, "watch") == 0  # returns; a watcher that kept polling would raise Polled
+    assert (run / "agents.json").read_text() == before
+    assert "another run" in capsys.readouterr().out
+
+
+def test_a_watcher_whose_workspace_is_only_closed_keeps_watching(run, monkeypatch):
+    data = {**ROSTER, "workspace_id": "ID-OLD", "workspace_title": "Mac Orchestra"}
+    (run / "agents.json").write_text(json.dumps(data))
+    second_run(run, "newer", "ID-NEW")
+    live(run, monkeypatch, {"x": "surface:1"}, title="Some other team", wid="ID-NEW")
+    end_at_sleep(monkeypatch)
+    with pytest.raises(Polled):
+        b(run, "watch")
+
+
+def test_the_apps_own_cmux_reads_the_tabs_when_no_command_is_set(run, monkeypatch):
+    (run / "agents.json").write_text(json.dumps({**ROSTER, "workspace_title": "Mac Orchestra"}))
+    live(run, monkeypatch, {"orchestrator": "surface:7"}, wid="ID-X")
+    # `cmux` on PATH may be an older install: the app hands every surface the path of its own
+    monkeypatch.setenv("CMUX_BUNDLED_CLI_PATH", os.environ["ORCHESTRA_CMUX"])
+    monkeypatch.delenv("ORCHESTRA_CMUX")
+    bindir = run.parent / "old"
+    bindir.mkdir()
+    (bindir / "cmux").write_text("#!/bin/sh\necho 'unknown resource scope' >&2\nexit 1\n")
+    (bindir / "cmux").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bindir}:{os.environ['PATH']}")
     assert board.live_tabs(run) == {"orchestrator": "surface:7"}
 
 

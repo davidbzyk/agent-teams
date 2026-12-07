@@ -37,6 +37,13 @@ def no_real_postgres(monkeypatch):
     monkeypatch.setenv("PGPORT", "1")
 
 
+@pytest.fixture(autouse=True)
+def no_apps_cmux(monkeypatch):
+    """The suite runs inside cmux, which sets CMUX_BUNDLED_CLI_PATH for every surface: a test's
+    own fake `cmux` must be the one that runs, so a test that wants the variable sets it."""
+    monkeypatch.delenv("CMUX_BUNDLED_CLI_PATH", raising=False)
+
+
 @pytest.fixture(scope="session")
 def pg_cluster():
     bindir = pg_bin()

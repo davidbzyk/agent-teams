@@ -80,9 +80,9 @@ cmux tree listing, and HOST's tabs have only cmux-tui (team.py writes into a sea
 ConnectTimeout=10`), $ORCHESTRA_REMOTE_SHELL (default `zsh -lc`, so HOST's login PATH applies) and
 $ORCHESTRA_REMOTE_PYTHON (default `python3`) are the commands used to reach it.
 
-$ORCHESTRA_CMUX is the cmux command (default `cmux`). $ORCHESTRA_SETTLE is the seconds to wait for
-new tabs before reading them back (default 2, three tries). Exit 0 ok, 1 a tab is missing, 2 bad
-input or a cmux failure.
+$ORCHESTRA_CMUX is the cmux command (default the app's own binary, $CMUX_BUNDLED_CLI_PATH, else
+`cmux`). $ORCHESTRA_SETTLE is the seconds to wait for new tabs before reading them back (default 2,
+three tries). Exit 0 ok, 1 a tab is missing, 2 bad input or a cmux failure.
 """
 
 from __future__ import annotations
@@ -122,7 +122,7 @@ class OrchestraError(Exception):
 
 
 def cmux(*args: str) -> str:
-    base = shlex.split(os.environ.get("ORCHESTRA_CMUX") or "cmux")
+    base = team.cmux_base("ORCHESTRA_CMUX")
     try:
         r = subprocess.run(
             base + list(args),
@@ -474,8 +474,8 @@ def refresh_board(run: Path) -> None:
 
 def start_watch(run: Path) -> None:
     """Start the run's board watcher in the background: it keeps agents.json and the board in step
-    with the tabs that are open. It exits by itself when one is already watching this run.
-    $ORCHESTRA_WATCH=0 starts none."""
+    with the tabs that are open. It exits by itself when one is already watching this run, or
+    when another run has taken its workspace. $ORCHESTRA_WATCH=0 starts none."""
     if os.environ.get("ORCHESTRA_WATCH") == "0":
         return
     (run / "locks").mkdir(parents=True, exist_ok=True)

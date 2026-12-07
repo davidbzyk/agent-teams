@@ -829,3 +829,18 @@ def test_after_a_cmux_restart_an_older_file_run_holding_the_reused_ref_is_not_pi
     restart_with_ref(env, old_ref)
     assert up(env) == 0
     assert Path(capsys.readouterr().out.splitlines()[0]) == second
+
+
+def test_up_reads_the_workspaces_with_the_apps_own_cmux_when_an_older_one_is_first_on_path(
+    env, monkeypatch
+):
+    old = env["tmp"] / "old"
+    old.mkdir()
+    (old / "cmux").write_text("#!/bin/sh\necho 'unknown resource scope' >&2\nexit 1\n")
+    (old / "cmux").chmod(0o755)
+    monkeypatch.delenv("ORCHESTRA_CMUX")
+    monkeypatch.setenv("PATH", f"{old}:/usr/bin:/bin")
+    with pytest.raises(orchestra.OrchestraError):
+        orchestra.cmux("tree", "--json")
+    monkeypatch.setenv("CMUX_BUNDLED_CLI_PATH", str(env["tmp"] / "bin" / "cmux"))
+    assert json.loads(orchestra.cmux("tree", "--json"))["windows"]

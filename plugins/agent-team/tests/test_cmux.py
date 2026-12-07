@@ -639,3 +639,31 @@ def test_log_refuses_bad_fields_and_a_missing_logbook(env, capsys):
     assert team(env, "log", "opus1", "done", "  ") == 2
     assert team(env, "log", "opus1", "done", "x", "--pr", "12\n| a | b | c | d |") == 2
     assert (env.run / "logbook.md").read_text() == ""
+
+
+# ------------------------------------------------------------------------------ the cmux command
+
+
+def old_cmux_first_on_path(env, monkeypatch):
+    """An older cmux install ahead of the fake on PATH, which answers every command with an error."""
+    old = env.tmp / "old"
+    old.mkdir()
+    (old / "cmux").write_text("#!/bin/sh\necho 'unknown resource scope' >&2\nexit 1\n")
+    (old / "cmux").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{old}:{__import__('os').environ['PATH']}")
+
+
+def test_the_cmux_command_is_the_override_then_the_apps_own_binary_then_path(monkeypatch):
+    monkeypatch.delenv("TEAM_CMUX", raising=False)
+    assert ht.cmux_base("TEAM_CMUX") == ["cmux"]
+    monkeypatch.setenv("CMUX_BUNDLED_CLI_PATH", "/Applications/My Apps/cmux.app/bin/cmux")
+    assert ht.cmux_base("TEAM_CMUX") == ["/Applications/My Apps/cmux.app/bin/cmux"]
+    monkeypatch.setenv("TEAM_CMUX", "other --flag")
+    assert ht.cmux_base("TEAM_CMUX") == ["other", "--flag"]
+
+
+def test_a_seat_reaches_the_apps_cmux_when_an_older_one_comes_first_on_path(env, monkeypatch):
+    old_cmux_first_on_path(env, monkeypatch)
+    assert ht.Cmux().run("tree", "--json").returncode != 0  # the failure a seat saw
+    monkeypatch.setenv("CMUX_BUNDLED_CLI_PATH", str(env.tmp / "bin" / "cmux"))
+    assert ht.Cmux().run("tree", "--json").returncode == 0
