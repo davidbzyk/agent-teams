@@ -2044,6 +2044,7 @@ def in_review(tickets: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
     waiting = [
         t for t in tickets.values() if t["state"] == "review" and not merged_pr(t)
     ]
+    # last.ts is always now()'s fixed-width UTC text, so it sorts as text, as in `columns`
     return {t["owner"]: t for t in sorted(waiting, key=lambda t: t["last"]["ts"])}
 
 
@@ -2163,6 +2164,7 @@ def board_view(
                     or ",".join(card["models"])
                     or "-"
                 ),
+                # in review: no seat or taken_at; the renderers read only id, title, state, last
                 "now": now_held.get(tab) or reviewing.get(tab),
                 "quiet": bool(now_held.get(tab) and quiet(now_held[tab], at)),
                 "live": None if live is None else open_now(tab),
