@@ -48,19 +48,17 @@ The seats come from the lanes' own roster, `lineups/lanes-roster.json`, the same
 3. **Stop 1.** Read the plan with `head` and reply `approved` or with the one correction. Plans that touch production, data or anything the user reserved go to them as a `--human` block first.
 4. The lane builds, pushes and opens the PR after **Stop 2**, its diff summary.
 5. The lane carries the PR through its review rounds, five at most, or fewer if the repo's rules say so. `watch` reports when a PR is clean or stuck, so you never watch CI or read threads yourself.
-6. When the lane puts the ticket back, read the PR yourself. Squash-merge it (`gh pr merge <n> --squash`) once you are comfortable with it and no review thread is open, at the fifth round at the latest with the rest in a follow-up. If a merge to `main` deploys in your repo, treat it as a release. Then `B done <id>` and grade it. Lanes never merge.
+6. When the lane puts the ticket back, read the PR yourself. Squash-merge it (`gh pr merge <n> --squash`) once you are comfortable with it and no review thread is open, at the fifth round at the latest with the rest in a follow-up. If a merge to `main` deploys in your repo, treat it as a release. Then `B done <id>` and `B outcome <id>`. Lanes never merge.
 
 ## Grading a lane
 
-Grade each ticket once it merges (`B grade <id> <A-F> "<why>"`). Base the grade on evidence the lane did not write: CI on the reviewed head, the review threads, the number of rounds and anything found after merge. A lane's own "tests green" note never counts.
+A lane's grade is measured from evidence the lane did not write, never typed. Once its PR merges, `B outcome <id>` reads the PR from GitHub and scores it from its review rounds, its follow-ups and its regressions; a dropped or reopened attempt scores F. Agent-team's `run-team` skill, section "Report cards", has the scoring.
 
-- **A**: ready to merge in one or two rounds, plan right the first time, nothing found later.
-- **B**: three or more rounds of small, real findings, or one correction at a stop.
-- **C**: its approach had to be redone, or it designed around the issue instead of reporting.
-- **D**: a defect reached the PR that a reviewer or the user caught, or you had to redo its work.
-- **F**: it broke a rule: merged, deployed, wrote production, or left servers running.
+- Open a lane's follow-up with `B add "<title>" --followup-of <id>`, so the parent's score counts it.
+- Record anything its merged work broke with `B regression <id> "<evidence>"`, which opens an audit ticket.
+- A broken rule (it merged, deployed, wrote production, or left servers running) goes in a note, `B grade <id> "<what it broke>"`, and to the user.
 
-Grades and replacing a lane are proposals to the user.
+Replacing a lane is a proposal to the user.
 
 ## Picking up
 

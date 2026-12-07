@@ -65,7 +65,7 @@ The orchestrator:
 
 - fills the board: `B import-epic <spec folder>` (one ticket per spec, `needs` resolved) or `B add "<title>" --spec PATH --needs IDS --prio N`;
 - closes merged work with `B done <id>`, which makes the tickets that need it ready;
-- grades every ticket that is put back: `B grade <id> A..F "<one line why>"`;
+- records every merged PR with `B outcome <id>`, which grades its ticket;
 - tells a free seat to `B take`, and reads the board rather than asking seats for status.
 
 ## Comments
@@ -74,7 +74,7 @@ On a live board (a Postgres run) the user comments on any ticket from its box. T
 
 ## Report cards
 
-`B cards` prints them, and the board shows them on top: per seat and per model, tickets taken, put, done, dropped, blocked, the mean grade and the median minutes from take to put. A grade goes to the seat that last held the ticket and to the model it ran then, so swapping a tab's model starts a fresh score for the new model. Grade from evidence: first-try pass, review rounds, defects found later. Replacing a seat is a proposal to the user.
+`B cards` prints them, and the board shows them on top: per seat and per model, tickets taken, put, done, dropped, blocked, PRs merged, their mean review rounds, follow-ups and regressions, the mean grade and the median minutes from take to put. Grades are measured from each merged PR and each failed attempt, never typed; the `run-team` skill's "Report cards" section has the scoring and the response to a regression. A grade goes to the seat that put the ticket back and to the model it ran then, so swapping a tab's model starts a fresh score for the new model. Replacing a seat is a proposal to the user.
 
 ## After a session dies
 

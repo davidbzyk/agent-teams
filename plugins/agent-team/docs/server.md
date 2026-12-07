@@ -144,9 +144,12 @@ psql "postgresql:///agent_team?port=5433"
 select distinct on (body->>'by') body->>'by' seat, body->>'id' ticket, body->>'op' op, body->>'ts' at
 from events where team = 'server' order by body->>'by', n desc;
 
--- grades per model, across every run
-select body->>'model' model, body->>'grade' grade, count(*)
-from events where team = 'server' and body->>'op' = 'grade' group by 1, 2 order by 1, 2;
+-- merged PRs per model across every run, from each ticket's last recorded outcome
+select model, count(*) merged, round(avg(rounds), 1) mean_rounds
+from (select distinct on (body->>'id') body->>'model' model, (body->>'rounds')::int rounds
+      from events where team = 'server' and body->>'op' = 'outcome'
+      order by body->>'id', n desc) o
+group by 1 order by 1;
 
 -- every comment on one ticket
 select ts, by, body from comments where team = 'server' and ticket = 'T12' order by n;

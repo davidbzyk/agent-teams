@@ -19,7 +19,7 @@ Shorthands for the rest (resolve `${CLAUDE_PLUGIN_ROOT}` to an absolute path onc
 are not Claude Code and need the real path):
 
 - `B` = `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/board.py` (the board: add, take, note, put, block,
-  grade, show, cards, comments)
+  outcome, regression, grade, show, cards, comments)
 - `T` = `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/team.py` (the seats: roster, status, peek, send,
   clear, log, logbook, ledger, tally)
 - `Q` = `psql "$(jq -r .store "$TEAM_RUN/store.json")"` (the database, for questions the tools do
@@ -67,5 +67,6 @@ branches and status updates go.
 2. Put the first round's tickets on the board (`B add`), carried-over tickets first.
 3. Send each seat you will use a short opening message: its role, how to reply
    (`python3 <plugin>/scripts/team.py send orchestrator "<text>"`), and to wait for its assignment.
-4. Start round 1. Record every assignment with `T ledger`, grade every ticket put back with
-   `B grade`, and keep your own decisions in the `notes` table so the next run can read them.
+4. Start round 1. Record every assignment with `T ledger`, record every merged PR with
+   `B outcome <id>` (it grades the ticket; the `run-team` skill's "Report cards" has the scoring),
+   and keep your own decisions in the `notes` table so the next run can read them.

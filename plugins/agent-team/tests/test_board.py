@@ -32,6 +32,7 @@ ROSTER = {
 def run(tmp_path, monkeypatch):
     monkeypatch.delenv("TEAM_SEAT", raising=False)
     monkeypatch.delenv("TEAM_RUN", raising=False)
+    monkeypatch.setenv("GH_REPO", "owner/repo")  # tickets here have no worktree to read it from
     monkeypatch.setenv(
         "BOARD_LIVE", "0"
     )  # the live-tab tests switch it on with a fake cmux
@@ -121,37 +122,296 @@ def test_block_and_waiting_on_the_user_free_the_seat(run):
     assert tickets(run)["T1"]["state"] == "open"
 
 
-def test_grades_go_to_the_seat_and_the_model_it_ran(run, capsys):
-    b(run, "add", "a", "--seat", "user")
-    b(run, "add", "b", "--seat", "user")
-    b(run, "take", "T1", "--seat", "agent4")
-    b(run, "put", "T1", "--seat", "agent4")
-    # agent4 is relaunched on another model; its old ticket keeps the old model's score
+def github(monkeypatch, prs: dict) -> list:
+    """Serve each PR to board.gh_graphql as GitHub does, two nodes a page: `prs` maps a number to
+    (merged, the commit each review landed on, its files as (path, additions, deletions))."""
+    calls = []
+
+    def page(nodes: list, cursor: str | None) -> dict:
+        at = int(cursor or 0)
+        more = at + 2 < len(nodes)
+        return {"nodes": nodes[at : at + 2], "pageInfo": {"hasNextPage": more, "endCursor": str(at + 2)}}
+
+    def fake(variables: dict, cwd: str | None, repo: str | None) -> dict:
+        calls.append(variables)
+        merged, heads, files = prs[int(variables["number"])]
+        reviews = [{"commit": {"oid": h}} for h in heads]
+        changed = [{"path": p, "additions": a, "deletions": d} for p, a, d in files]
+        pr = {"merged": merged, "reviews": page(reviews, variables.get("reviews")),
+              "files": page(changed, variables.get("files"))}  # fmt: skip
+        return {"data": {"repository": {"pullRequest": pr}}}
+
+    monkeypatch.setattr(board, "gh_graphql", fake)
+    return calls
+
+
+def card_of(run: Path, capsys) -> dict:
+    capsys.readouterr()
+    assert b(run, "cards", "--json") == 0
+    return json.loads(capsys.readouterr().out)
+
+
+def test_a_merged_pr_is_scored_from_its_review_rounds_and_follow_ups(run, monkeypatch, capsys):
+    # five reviews on three heads, over three pages; tests and lockfiles are not counted as lines
+    files = [("src/x.py", 30, 10), ("tests/test_x.py", 100, 0), ("uv.lock", 500, 20)]
+    github(monkeypatch, {10: (True, ["a", "a", "b", "c", "c"], files), 11: (True, ["d"], [("src/y.py", 5, 1)])})
+    b(run, "add", "parent", "--seat", "user")
+    b(run, "add", "the leftovers", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    b(run, "put", "T1", "--pr", "10", "--seat", "agent1")
+    b(run, "take", "T2", "--seat", "agent4")
+    b(run, "put", "T2", "--pr", "11", "--seat", "agent4")
+    assert b(run, "outcome", "T1", "--seat", "orchestrator") == 0
+    t1 = tickets(run)["T1"]
+    assert (t1["grade"], t1["reason"], t1["outcome"]["lines"]) == ("C", "3 rounds", 40)
+    # agent4 is relaunched on another model; its ticket keeps the model it ran on
     data = json.loads((run / "agents.json").read_text())
     data["agents"]["agent4"]["model"] = "terra"
     (run / "agents.json").write_text(json.dumps(data))
+    assert b(run, "outcome", "T2", "--followup-of", "T1", "--seat", "user") == 0
+    got = tickets(run)
+    assert (got["T1"]["grade"], got["T1"]["reason"]) == ("D", "3 rounds, 1 follow-up")
+    assert (got["T2"]["grade"], got["T2"]["reason"]) == ("A", "1 round")
+    assert b(run, "grade", "T1", "B", "--seat", "orchestrator") == 2
+    assert "grades are computed" in capsys.readouterr().err
+    assert b(run, "grade", "T1", "two heads needed a rebase", "--seat", "orchestrator") == 0
+    rc = card_of(run, capsys)
+    seat = rc["seats"]["agent1"]
+    assert (seat["merged"], seat["mean_rounds"], seat["followups"], seat["grade"]) == (1, 3, 1, "D")
+    assert seat["items"] == [{"id": "T1", "grade": "D", "reason": "3 rounds, 1 follow-up"}]
+    assert rc["models"]["opus"]["grade"] == "D" and rc["models"]["sol"]["grade"] == "A"
+    assert "terra" not in rc["models"]
+    # merged, mean rounds, follow-ups, regressions, then the grade
+    assert "| 1 | 3 | 1 | 0 | D (1) |" in (run / "board.md").read_text()
+
+
+def test_only_a_chief_records_an_outcome_and_only_for_a_merged_pr(run, monkeypatch, capsys):
+    github(monkeypatch, {10: (False, ["a"], [("src/x.py", 1, 0)])})
+    b(run, "add", "a", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    assert b(run, "outcome", "T1", "--pr", "10", "--seat", "orchestrator") == 1  # still taken
+    b(run, "put", "T1", "--seat", "agent1")
+    assert b(run, "outcome", "T1", "--seat", "orchestrator") == 2  # no PR known
+    assert b(run, "outcome", "T1", "--pr", "10", "--seat", "agent1") == 1  # seats do not score
+    assert b(run, "outcome", "T1", "--pr", "10", "--seat", "orchestrator") == 1
+    assert "not merged" in capsys.readouterr().err
+    assert tickets(run)["T1"]["outcome"] is None and tickets(run)["T1"]["grade"] is None
+
+
+def test_a_regression_costs_two_points_and_opens_a_hard_audit_of_the_chain(run, monkeypatch, capsys):
+    github(monkeypatch, {10: (True, ["a"], [("src/x.py", 3, 0)])})
+    b(run, "add", "base", "--seat", "user")
+    b(run, "add", "built on it", "--needs", "T1", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    b(run, "put", "T1", "--pr", "10", "--seat", "agent1")
+    b(run, "outcome", "T1", "--seat", "orchestrator")
+    b(run, "done", "T1", "--seat", "orchestrator")
     b(run, "take", "T2", "--seat", "agent4")
+    b(run, "put", "T2", "--pr", "11", "--seat", "agent4")
+    assert b(run, "regression", "T1", " ", "--seat", "agent4") == 2  # evidence is required
+    assert b(run, "regression", "T2", "it broke", "--seat", "agent4") == 1  # T2 never merged
+    assert b(run, "regression", "T1", "sign-in fails since the merge", "--seat", "agent4") == 0
+    got = tickets(run)
+    assert (got["T1"]["grade"], got["T1"]["reason"]) == ("C", "1 round, 1 regression")
+    audit = got["T3"]
+    assert audit["title"] == "Audit T1 and everything built on it (T2): sign-in fails since the merge"
+    assert (audit["prio"], audit["class"], got["T2"]["held_by"]) == (0, "hard", "T3")
+    assert "held by T3" in (run / "board.md").read_text()
+    b(run, "take", "T3", "--seat", "agent1")
+    b(run, "put", "T3", "--done", "--seat", "agent1")
+    assert tickets(run)["T2"]["held_by"] is None
+
+
+def test_a_bounced_or_dropped_attempt_scores_f_and_finishing_alone_earns_nothing(run, capsys):
+    for title in ("handed on", "dropped and retaken", "bounced", "abandoned"):
+        b(run, "add", title, "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    b(run, "drop", "T1", "stuck", "--seat", "agent1")
+    b(run, "take", "T1", "--seat", "agent4")
+    b(run, "put", "T1", "--seat", "agent4")
+    b(run, "take", "T2", "--seat", "agent4")
+    b(run, "drop", "T2", "lunch", "--seat", "agent4")
+    b(run, "take", "T2", "--seat", "agent4")  # the same seat again: that drop costs nothing
     b(run, "put", "T2", "--done", "--seat", "agent4")
-    assert b(run, "grade", "T1", "B", "--seat", "agent4") == 1  # seats do not grade
-    assert b(run, "grade", "T2", "Q", "--seat", "orchestrator") == 2
-    assert b(run, "grade", "T1", "A", "--seat", "orchestrator") == 0
-    assert (
-        b(run, "grade", "T1", "C", "fixups needed", "--seat", "user") == 0
-    )  # the last grade counts
-    assert b(run, "grade", "T2", "A", "--seat", "orchestrator") == 0
+    b(run, "take", "T3", "--seat", "agent1")
+    b(run, "put", "T3", "--seat", "agent1")
+    b(run, "reopen", "T3", "the tests were never run", "--seat", "orchestrator")
+    b(run, "take", "T4", "--seat", "agent1")
+    b(run, "drop", "T4", "out of ideas", "--seat", "agent1")
+    rc = card_of(run, capsys)
+    one, four = rc["seats"]["agent1"], rc["seats"]["agent4"]
+    assert (one["graded"], one["grade"]) == (3, "F")
+    assert [i["reason"] for i in one["items"]] == [
+        "dropped, taken over by agent4", "reopened after put", "dropped"]  # fmt: skip
+    assert (four["done"], four["graded"], four["grade"]) == (1, 0, None)
+
+
+def test_backfill_scores_every_merged_pr_once_and_lists_the_rest(run, monkeypatch, capsys):
+    github(monkeypatch, {10: (True, ["a", "b"], []), 11: (True, ["c"], []), 12: (False, [], [])})
+    b(run, "add", "first", "--seat", "user")
+    b(run, "add", "its leftovers", "--followup-of", "T1", "--seat", "user")
+    b(run, "add", "still open", "--seat", "user")
+    b(run, "add", "no PR", "--seat", "user")
+    for tid, seat, pr in (("T1", "agent1", "10"), ("T2", "agent4", "11"), ("T3", "agent1", "12")):
+        b(run, "take", tid, "--seat", seat)
+        b(run, "put", tid, "--pr", pr, "--seat", seat)
+    b(run, "take", "T4", "--seat", "agent4")
+    b(run, "put", "T4", "--done", "--seat", "agent4")
+    assert b(run, "backfill", "--seat", "agent1") == 1
     capsys.readouterr()
-    assert b(run, "cards", "--json") == 0
-    rc = json.loads(capsys.readouterr().out)
-    seat = rc["seats"]["agent4"]
-    assert (
-        seat["taken"],
-        seat["put"],
-        seat["done"],
-        seat["graded"],
-        seat["grade"],
-    ) == (2, 2, 1, 2, "B")
-    assert rc["models"]["sol"]["grade"] == "C" and rc["models"]["terra"]["grade"] == "A"
-    assert rc["models"]["terra"]["done"] == 1
+    assert b(run, "backfill", "--seat", "orchestrator") == 0
+    out = capsys.readouterr().out
+    assert "recorded 2 outcomes" in out and "T3 (PR 12 not merged)" in out and "T4 (no PR)" in out
+    got = tickets(run)
+    assert got["T2"]["outcome"]["followup_of"] == "T1"
+    assert (got["T1"]["grade"], got["T1"]["reason"]) == ("C", "2 rounds, 1 follow-up")
+    assert b(run, "backfill", "--seat", "orchestrator") == 0
+    assert "recorded 0 outcomes" in capsys.readouterr().out
+    assert sum(e["op"] == "outcome" for e in board.read_events(run)[0]) == 2
+
+
+def test_backfill_records_no_outcome_for_a_pr_changed_while_it_was_read(run, monkeypatch, capsys):
+    github(monkeypatch, {10: (True, ["a"], [])})
+    b(run, "add", "first", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    b(run, "put", "T1", "--pr", "10", "--seat", "agent1")
+    read = board.pr_facts
+
+    def moved(pr: int, cwd: str | None, repo: str | None) -> dict:
+        """The seat names PR 11 while backfill is reading PR 10."""
+        b(run, "note", "T1", "11 replaces 10", "--pr", "11", "--seat", "agent1")
+        return read(pr, cwd, repo)
+
+    monkeypatch.setattr(board, "pr_facts", moved)
+    assert b(run, "backfill", "--seat", "orchestrator") == 0
+    assert "T1 (PR changed to 11 during the read)" in capsys.readouterr().out
+    assert tickets(run)["T1"]["outcome"] is None
+
+
+def test_outcome_records_nothing_for_a_ticket_changed_while_it_was_read(run, monkeypatch, capsys):
+    github(monkeypatch, {10: (True, ["a"], [])})
+    b(run, "add", "first", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    b(run, "put", "T1", "--pr", "10", "--seat", "agent1")
+    read = board.pr_facts
+
+    def moved(pr: int, cwd: str | None, repo: str | None) -> dict:
+        """The seat names PR 11 while outcome is reading PR 10."""
+        b(run, "note", "T1", "11 replaces 10", "--pr", "11", "--seat", "agent1")
+        return read(pr, cwd, repo)
+
+    monkeypatch.setattr(board, "pr_facts", moved)
+    assert b(run, "outcome", "T1", "--seat", "orchestrator") == 1
+    assert "changed while PR 10 was read" in capsys.readouterr().err
+    got = tickets(run)["T1"]
+    assert (got["outcome"], got["pr"]) == (None, 11)
+
+
+def test_outcome_needs_a_repo_when_the_ticket_has_no_worktree_here(run, monkeypatch, capsys):
+    github(monkeypatch, {10: (True, ["a"], [])})
+    monkeypatch.delenv("GH_REPO")
+    b(run, "add", "first", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    b(run, "note", "T1", "working", "--worktree", "/gone/wt", "--seat", "agent1")
+    b(run, "put", "T1", "--pr", "10", "--seat", "agent1")
+    assert b(run, "outcome", "T1", "--seat", "orchestrator") == 2
+    assert "pass --repo OWNER/NAME" in capsys.readouterr().err
+    assert tickets(run)["T1"]["outcome"] is None
+    assert b(run, "outcome", "T1", "--repo", "owner/repo", "--seat", "orchestrator") == 0
+
+
+def test_a_follow_up_of_the_old_pr_is_not_charged_to_its_replacement(run, monkeypatch, capsys):
+    github(monkeypatch, {10: (True, ["a"], []), 11: (True, ["b"], [])})
+    b(run, "add", "first", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    b(run, "put", "T1", "--pr", "10", "--seat", "agent1")
+    b(run, "outcome", "T1", "--seat", "orchestrator")
+    b(run, "add", "PR 10's leftovers", "--followup-of", "T1", "--seat", "user")
+    assert tickets(run)["T1"]["reason"] == "1 round, 1 follow-up"
+    b(run, "reopen", "T1", "redo it", "--seat", "orchestrator")
+    b(run, "take", "T1", "--seat", "agent4")
+    b(run, "put", "T1", "--pr", "11", "--seat", "agent4")
+    b(run, "outcome", "T1", "--seat", "orchestrator")
+    t1 = tickets(run)["T1"]
+    assert (t1["grade"], t1["reason"]) == ("A", "1 round")
+
+
+def test_a_replacement_pr_is_backfilled_and_not_charged_the_old_prs_regression(run, monkeypatch, capsys):
+    github(monkeypatch, {10: (True, ["a"], []), 11: (True, ["b"], [])})
+    b(run, "add", "first", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    b(run, "put", "T1", "--pr", "10", "--seat", "agent1")
+    b(run, "outcome", "T1", "--seat", "orchestrator")
+    b(run, "regression", "T1", "sign-in fails since the merge", "--seat", "orchestrator")
+    b(run, "reopen", "T1", "redo it", "--seat", "orchestrator")
+    b(run, "take", "T1", "--seat", "agent4")
+    b(run, "put", "T1", "--pr", "11", "--seat", "agent4")
+    capsys.readouterr()
+    assert b(run, "backfill", "--seat", "orchestrator") == 0
+    assert "recorded 1 outcome" in capsys.readouterr().out
+    t1 = tickets(run)["T1"]
+    assert (t1["outcome"]["pr"], t1["grade"], t1["reason"]) == (11, "A", "1 round")
+    four = card_of(run, capsys)["seats"]["agent4"]
+    assert (four["regressions"], four["grade"]) == (0, "A")
+
+
+def test_a_regression_holds_the_new_pr_of_its_reopened_ticket(run, monkeypatch):
+    github(monkeypatch, {10: (True, ["a"], [])})
+    b(run, "add", "base", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    b(run, "put", "T1", "--pr", "10", "--seat", "agent1")
+    b(run, "outcome", "T1", "--seat", "orchestrator")
+    b(run, "regression", "T1", "sign-in fails since the merge", "--seat", "agent4")
+    assert tickets(run)["T1"]["held_by"] is None  # its merged PR has nothing left to hold
+    b(run, "reopen", "T1", "redo it", "--seat", "orchestrator")
+    b(run, "take", "T1", "--seat", "agent4")
+    b(run, "put", "T1", "--pr", "12", "--seat", "agent4")
+    assert tickets(run)["T1"]["held_by"] == "T2"
+
+
+def test_a_merged_attempt_reopened_after_put_is_graded_f_once(run, monkeypatch, capsys):
+    github(monkeypatch, {10: (True, ["a"], []), 11: (True, ["b"], [])})
+    b(run, "add", "first", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    b(run, "put", "T1", "--pr", "10", "--seat", "agent1")
+    b(run, "outcome", "T1", "--seat", "orchestrator")
+    b(run, "reopen", "T1", "it never worked", "--seat", "orchestrator")
+    one = card_of(run, capsys)["seats"]["agent1"]
+    reopened = [{"id": "T1", "grade": "F", "reason": "reopened after put"}]
+    assert (one["items"], one["merged"], one["grade"]) == (reopened, 0, "F")
+    # the next attempt that merges is graded on its own
+    b(run, "take", "T1", "--seat", "agent4")
+    b(run, "put", "T1", "--pr", "11", "--seat", "agent4")
+    b(run, "outcome", "T1", "--seat", "orchestrator")
+    rc = card_of(run, capsys)
+    assert rc["seats"]["agent1"]["items"] == reopened
+    assert rc["seats"]["agent4"]["items"] == [{"id": "T1", "grade": "A", "reason": "1 round"}]
+
+
+def test_the_pr_is_read_through_gh_in_the_repo_named_or_the_ticket_worktree(run, tmp_path, monkeypatch):
+    log, reply, wt = tmp_path / "gh.log", tmp_path / "reply.json", tmp_path / "wt"
+    wt.mkdir()
+    pr = {"merged": True, "reviews": {"nodes": [], "pageInfo": {"hasNextPage": False, "endCursor": None}},
+          "files": {"nodes": [], "pageInfo": {"hasNextPage": False, "endCursor": None}}}  # fmt: skip
+    reply.write_text(json.dumps({"data": {"repository": {"pullRequest": pr}}}))
+    fake = tmp_path / "bin" / "gh"
+    fake.parent.mkdir()
+    fake.write_text(f'#!/bin/sh\necho "${{GH_REPO:-none}}|$(pwd -P)|$*" >> {log}\ncat {reply}\n')
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{fake.parent}:{os.environ['PATH']}")
+    monkeypatch.delenv("GH_REPO", raising=False)
+    b(run, "add", "a", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    b(run, "note", "T1", "here", "--worktree", str(wt), "--seat", "agent1")
+    b(run, "put", "T1", "--pr", "7", "--seat", "agent1")
+    assert b(run, "outcome", "T1", "--seat", "orchestrator") == 0
+    assert b(run, "outcome", "T1", "--repo", "acme/widgets", "--seat", "orchestrator") == 0
+    assert b(run, "outcome", "T1", "--repo", "not a repo", "--seat", "orchestrator") == 2
+    first, second = log.read_text().splitlines()
+    assert first.startswith(f"none|{wt.resolve()}|api graphql")
+    assert second.startswith("acme/widgets|")
+    for arg in ("-F owner={owner}", "-F name={repo}", "-F number=7"):
+        assert arg in first and arg in second
 
 
 def test_who_is_acting_must_be_known(run, capsys, monkeypatch):
@@ -1114,8 +1374,8 @@ def test_agent_team_human_names_the_person_who_answers_and_grades(run, monkeypat
     assert "## Waiting on Sam" in (run / "board.md").read_text()
     b(run, "take", "T2", "--seat", "agent4")
     b(run, "put", "T2", "--done", "--seat", "agent4")
-    assert b(run, "grade", "T2", "A", "--seat", "user") != 0  # `user` is no one's seat now
-    assert b(run, "grade", "T2", "A", "--seat", "sam") == 0
+    assert b(run, "grade", "T2", "clean", "--seat", "user") != 0  # `user` is no one's seat now
+    assert b(run, "grade", "T2", "clean", "--seat", "sam") == 0
 
 
 def test_a_question_recorded_before_0_8_0_still_waits_on_the_person(run, monkeypatch):

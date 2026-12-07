@@ -20,7 +20,7 @@ You are the orchestrator. Seats are other agent sessions in cmux surfaces of one
 - The logbook: one row per step, appended by every seat with `T log` and read with `T logbook`.
 - `plans/`: each seat's plan (`<seat>-<spec>.md`) and diff summary (`<seat>-<spec>-diff.md`). Your ruling goes as the last line of the file.
 - `team.toml`: step classes and who fills them, and `merge_by`.
-- Report cards: `board.py grade` on every ticket put back, and `board.py cards` (also on the board). The ledger (`T ledger`, `T tally`) stays for pipeline rounds that are not tickets.
+- Report cards: `board.py outcome` on every ticket whose PR merged, and `board.py cards` (also on the board); "Report cards" below has the scoring. The ledger (`T ledger`, `T tally`) stays for pipeline rounds that are not tickets.
 
 ## Messaging over cmux
 
@@ -81,9 +81,20 @@ Keep as many seats busy as the machine allows. Measure cores, load and memory at
 5. **Stop 2, the diff.** It writes `plans/<seat>-<spec>-diff.md` (`git diff --stat origin/main` and three lines). Approve, and it opens the PR.
 6. CI and the review bots decide. A mechanical seat watches the PR and reports when it is clean or a thread needs a fix; the builder applies fixes in one pass. You don't watch CI or read threads yourself.
 7. **Merge** (when `merge_by = "orchestrator"`): one PR at a time, only when GitHub reports it clean at the head that was reviewed, and only after the release before it succeeded. A failed release stops the line. A PR pushed with `--no-verify` is tested at its head before it merges.
-8. The seat has already put the ticket back (`board.py put <id> --pr N`) and taken the next one. You `T log` the merge, `board.py done <id>` (its dependents become ready), `board.py grade <id> <A-F> "<why>"`, and update the epic README's lane-order row.
+8. The seat has already put the ticket back (`board.py put <id> --pr N`) and taken the next one. You `T log` the merge, `board.py done <id>` (its dependents become ready), `board.py outcome <id>` (add `--followup-of <parent>` when it fixed another ticket's leftover findings), and update the epic README's lane-order row.
 
 When the code disagrees with a spec, the seat stops and reports. You correct the spec file; the seat never designs around it. Seats measure before they build on a spec's claim; three specs were wrong in a way that mattered in the Mac run.
+
+## Report cards
+
+Grades are measured, never typed. `board.py outcome <id>` reads the ticket's merged PR from GitHub with `gh` and scores it 4 (A), less one per review round after the first, one per follow-up ticket and two per regression, never below 0 (F). A review round is a distinct commit the PR's reviews landed on. The card shows each grade's reason, such as "3 rounds, 1 follow-up". The grade goes to the seat that put the ticket back and to the model it ran when it took the ticket.
+
+- A seat's attempt scores F when it dropped a ticket another seat then took, dropped one nobody took again, or put one back that was reopened. A reopened attempt keeps only that F, even when its PR had merged. A ticket put back with no merged PR earns no grade.
+- A follow-up that fixes a ticket's leftover review findings is added with `board.py add "<title>" --followup-of <id>`, so the parent's score counts it.
+- `board.py backfill` records the outcome of every ticket in review or done whose PR merged, and lists the rest with the reason, including a ticket whose PR changed while backfill read GitHub.
+- `board.py grade <id> "<note>"` adds a note; it takes no letter.
+
+A regression gets the same response every time: `board.py regression <id> "<what broke and where it shows>"`. It adds a hard-class audit ticket at prio 0 covering that ticket and every ticket built on it (those that need it or follow it up), and their open PRs show as held by the audit. A held PR does not merge until the audit is done.
 
 ## Keeping the user oriented
 
@@ -105,4 +116,4 @@ A seat that finishes stops its servers, and nothing it started keeps running; le
 
 - Merge `main` into a branch: rebase onto `origin/main`.
 - Deploy beyond what merging to `main` already does, delete what a seat did not create, or read `.env`.
-- Replace a seat on your own: grades and replacements are proposals to the user.
+- Replace a seat on your own: a replacement is a proposal to the user.
