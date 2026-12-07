@@ -294,6 +294,7 @@ To stop a team: close the `Mac Orchestra` workspace. For the lanes, closing a ta
 |---|---|---|
 | "Access denied - only processes started inside cmux can connect" | the team was started from an ssh shell | start it from a terminal inside that Mac's cmux app |
 | `<seat>: pane surface:N is missing` from `team.py send`, on one seat only | an older cmux install comes before the app's on that seat's `PATH` | nothing: the scripts use the app's own binary (`$CMUX_BUNDLED_CLI_PATH`) unless `$TEAM_CMUX` or `$ORCHESTRA_CMUX` is set |
+| `did not finish` from `team.py clear`, exit 1 | Codex's `/new` and Antigravity's `/clear` open a menu; `clear` presses Enter on it once, and only when the row it wants is highlighted at the end of the screen | `team.py peek <seat>`, then pick the row yourself |
 | `not on PATH: cursor-agent` | the roster names a CLI this machine lacks | [drop it](#drop-a-cli-you-dont-have) |
 | `<seat> runs '<old>', the lineup asks for '<new>'` | the roster changed under a running seat | restart that seat ([above](#change-a-model)) |
 | `is Postgres set up? ...` | the database is down or missing | `launch/mac --setup-db` or `launch/server --setup-db` |
