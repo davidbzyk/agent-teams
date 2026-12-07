@@ -1,0 +1,17 @@
+{
+  "description": "Inside a team run (TEAM_RUN set): refuses the Agent, Task and Workflow tools, Bash commands that start a headless agent CLI (the one local review per ticket goes through scripts/review.py), and a git push from a branch whose ticket is held by the defect-class stop. Outside a team run it does nothing.",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Agent|Task|Workflow|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/team_guard.py\"",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}

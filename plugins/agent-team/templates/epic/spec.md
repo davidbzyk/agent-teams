@@ -1,6 +1,8 @@
 ---
 pr: NN
 tier: N
+class: build
+size: NNN
 needs: []
 unblocks: []
 worktree: .worktrees/<prefix>-NN-<slug>

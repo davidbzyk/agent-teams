@@ -42,12 +42,15 @@ Write `git diff --stat origin/main` and three lines on what changed to `{{run_di
 
 ## Ready to merge
 
-Carry the PR through its review rounds yourself. The repo's CLAUDE.md sets the rules; its fifth round is the last, and valid findings left then go in a follow-up PR:
+Before the first push, one local review: `python3 {{plugin}}/scripts/review.py <id>` (Sonnet, with no tool that starts agents); a rebase does not call for another. Then carry the PR through its review rounds yourself, by `{{plugin}}/skills/review-findings/SKILL.md`:
 
-- `PR status <n>` and `PR threads <n> --out <file>` each round.
-- Check every finding against the code before you agree or disagree. Fix the real ones in one push per round.
+- Wait until every bot has finished on your head (`watch` tells you), then `PR status <n>` and `PR threads <n> --out <file>`.
+- Check every finding against the code before you agree or disagree. Record each valid one's defect class, `B finding <id> "<class>"`, and fix them all in one push. A nit gets a one-line reply and is closed, with no commit.
+- At the second finding of one class, stop patching: the board refuses more until the orchestrator rules a redesign, which lands in this PR. There is no round limit and no follow-up PR for leftover findings.
 - Answer every thread and resolve it (`PR apply <n> <plan.json>`). A reply carries no attribution line.
-- Ready means: checks green on the head, no unresolved threads, and every reviewer has seen the head or is noted unavailable.
+- Ready means `B ready <n>` says ready: checks green on the head and on `main`, every review bot finished on the head, no unresolved threads. Paste its output into your ready message.
+
+Start no subagents, agent teams, workflows or headless agents; the plugin's hook refuses them. Read the toolkit skills by path: `{{plugin}}/skills/seat-basics/SKILL.md` once, and `database-work`, `research-brief` or `review-findings` there when your issue needs them.
 
 Then `B put <id> --pr <n>`, tell the orchestrator, and wait. Never merge, never deploy.
 

@@ -1,6 +1,6 @@
 ---
 name: run-team
-description: "[Mac] Use when orchestrating a team of coding agents in cmux surfaces on one Mac (or tmux panes) that builds an epic's specs into merged PRs, one seat per spec — seats by complexity, the two-stop lane protocol, cmux agent messages, the board and logbook, merges behind CI, and the mistakes that cost the last run."
+description: "[Mac] Use when orchestrating a team of coding agents in cmux surfaces on one Mac (or tmux panes) that builds an epic's specs into merged PRs, one seat per spec — seats by rung, the defect-class stop, the two-stop lane protocol, cmux agent messages, the board and logbook, merges behind CI, and the mistakes that cost the last run."
 ---
 
 # Run a team from specs to merged PRs
@@ -64,12 +64,11 @@ Seats must run Claude through cmux's wrapper: type `claude` in a cmux terminal. 
 
 Anything longer than a line goes in a file under `plans/`, and the line names it. `T send` does this itself for text with a newline or over 600 characters.
 
-## Seats by complexity
+## Seats by rung
 
-- **mechanical** (Haiku): renames, one-file fixes, boilerplate, watching a PR's CI and review threads (`gh pr checks`, `gh pr view`, or issue-lanes' `pr_round.py status|threads` when installed), board and logbook upkeep.
-- **build** (Sonnet, or a Codex seat): build to a settled spec, fix review findings.
-- **hard** (Opus): specs whose approach is still open, migrations, concurrency, anything a build seat bounced.
-- **ruling** (you): approvals, rulings, merges.
+Every seat sits on one rung, named in the lineup's `rungs` key; Opus, Neon and Sol are listed on XHIGH and HIGH both, and the seat's launch effort picks (xhigh or max is XHIGH). `docs/tiering.md` has the ladder, and `team.toml` has the step classes (research, mechanical, build, hard, database, review, ruling) and the rung each needs. Assign a ticket to a seat on its class's rung, then by that seat's card for the class. A higher-rung seat may take a ticket when its own rung is busy; a lower one never does, and `board.py take` refuses it.
+
+A seat may ask to hand a ticket up ("this touches migrations", "this needs judgment"). Answer that ask before any other message to that seat, and move the ticket up when it is right.
 
 Keep as many seats busy as the machine allows. Measure cores, load and memory at the start and before adding seats, and log the numbers.
 
@@ -77,25 +76,34 @@ Keep as many seats busy as the machine allows. Measure cores, load and memory at
 
 1. The board holds the work: `board.py import-epic <epic>` once (one ticket per spec), and `E status <epic> --repo <owner/repo>` to check GitHub agrees. A ticket is ready when every `needs` is done.
 2. `T clear <seat>`, then `T send <seat> "<seat>: read <RUN_DIR>/brief.md, then board.py take. Stop 1 first."` The seat takes the next ready ticket itself, or the one you name (`board.py take <id>`).
-3. **Stop 1, the plan.** The seat writes `plans/<seat>-<spec>.md` (at most 12 lines: model, files, first failing test, where the spec disagrees with the code, what it needs) and sends one line. Glance at it and reply `approved` or with the one correction. The point is catching a seat going off track, not redoing its work.
+3. **Stop 1, the plan.** The seat writes `plans/<seat>-<spec>.md` (at most 12 lines: model, step class, files, planned size, first failing test, where the spec disagrees with the code, what it needs) and sends one line. Before you approve, check four things and name them in your reply: the ticket's step class, that class's rung against the seat's rung in the lineup, the seat's card for that class, and the planned size against `max_pr_lines` (`board.py size`). A spec bigger than the limit is split before it is built. Reply `approved` or with the one correction.
 4. The seat builds in the worktree and branch its spec's frontmatter names, runs only the tests for the files it changed, and pushes in the background.
 5. **Stop 2, the diff.** It writes `plans/<seat>-<spec>-diff.md` (`git diff --stat origin/main` and three lines). Approve, and it opens the PR.
-6. CI and the review bots decide. A mechanical seat watches the PR and reports when it is clean or a thread needs a fix; the builder applies fixes in one pass. You don't watch CI or read threads yourself.
-7. **Merge** (when `merge_by = "orchestrator"`): one PR at a time, only when GitHub reports it clean at the head that was reviewed, and only after the release before it succeeded. A failed release stops the line. A PR pushed with `--no-verify` is tested at its head before it merges.
-8. The seat has already put the ticket back (`board.py put <id> --pr N`) and taken the next one. You `T log` the merge, `board.py done <id>` (its dependents become ready), `board.py outcome <id>` (add `--followup-of <parent>` when it fixed another ticket's leftover findings), and update the epic README's lane-order row.
+6. CI and the review bots review each push. A LOW seat watches the PR (one read every two minutes; a 403 means ask again later) and reports when every bot has finished on the head. The builder then fixes every valid finding in one push; nits get a one-line reply and close, with no commit. There is no round limit: a spiral ends with the defect-class stop below, never with a follow-up PR. A seat says a PR is ready only with `board.py ready <pr>`'s output pasted in; refuse a ready message without it.
+7. **Merge** (when `merge_by = "orchestrator"`), after the pre-merge checklist, on every PR, a seat's or nobody's:
+   - Read the whole diff yourself.
+   - Where the new code checks `main` (a guard, a migration, a query rule), run it against `main` as it is now.
+   - `board.py ready <pr>`: the head, every review thread (paginated), every check finished, and `main` green.
+   - Merge with the head pinned (`gh pr merge <n> --squash --match-head-commit <sha>`), one PR at a time, only after the release before it succeeded. A failed release stops the line. A PR pushed with `--no-verify` is tested at its head before it merges.
+8. The seat has already put the ticket back (`board.py put <id> --pr N`) and taken the next one. You `T log` the merge, `board.py done <id>` (its dependents become ready), `board.py outcome <id>`, then `board.py grade <id> --deduct <code> "<event>"` for each judged deduction the run's `report-cards.md` lists, and update the epic README's lane-order row.
+
+**The defect-class stop.** For each valid finding, the seat fixing it names its defect class with `board.py finding <id> "<class>"`; the model names the class, code only counts. At the second finding of one class on a ticket, `board.py` refuses `take` and `ready` for that ticket, and the plugin's hook refuses a push to its branch, until you record `board.py ruling <id> redesign "<what changes>"`. Stop the patching, move the ticket to a XHIGH seat if it is not on one (`board.py reassign`, which also moves one in review), and land the redesign in the same PR. Approving another patch of that class instead is an automatic F, for the seat and for you.
+
+**The idle sweep.** Each time you wake, read the board for seats idle past 30 minutes with an open ticket, and for seats whose last send did not say `delivered`. Fix each before you send new work. A takeover is `board.py reassign <id> <seat> "<why>"`, never a second assignment of a ticket someone still holds.
 
 When the code disagrees with a spec, the seat stops and reports. You correct the spec file; the seat never designs around it. Seats measure before they build on a spec's claim; three specs were wrong in a way that mattered in the Mac run.
 
 ## Report cards
 
-Grades are measured, never typed. `board.py outcome <id>` reads the ticket's merged PR from GitHub with `gh` and scores it 4 (A), less one per review round after the first, one per follow-up ticket and two per regression, never below 0 (F). A review round is a distinct commit the PR's reviews landed on. The card shows each grade's reason, such as "3 rounds, 1 follow-up". The grade goes to the seat that put the ticket back and to the model it ran when it took the ticket.
+Grades are measured first, then judged deductions are recorded, each against an event. The rubric is the run's `report-cards.md`. Every ticket is graded, failed and reassigned ones too. `board.py outcome <id>` reads the ticket's merged PR from GitHub with `gh` and scores it 4 (A), less one per review round after the first, one per follow-up ticket and two per regression, never below 0 (F). A review round is a distinct commit the PR's reviews landed on. The card shows each grade's reason, such as "3 rounds, 1 follow-up". The grade goes to the seat that put the ticket back and to the model it ran when it took the ticket.
 
 - A seat's attempt scores F when it dropped a ticket another seat then took, dropped one nobody took again, or put one back that was reopened. A reopened attempt keeps only that F, even when its PR had merged. A ticket put back with no merged PR earns no grade.
 - A follow-up that fixes a ticket's leftover review findings is added with `board.py add "<title>" --followup-of <id>`, so the parent's score counts it.
 - `board.py backfill` records the outcome of every ticket in review or done whose PR merged, and lists the rest with the reason, including a ticket whose PR changed while backfill read GitHub.
-- `board.py grade <id> "<note>"` adds a note; it takes no letter.
+- `board.py grade <id> "<note>"` adds a note; it takes no letter. `board.py grade <id> --deduct <code> "<event>"` records a judged deduction from the rubric's list, with the event that shows it.
+- You have a card too: the rubric's orchestrator deductions are recorded with `--seat orchestrator` the same way.
 
-A regression gets the same response every time: `board.py regression <id> "<what broke and where it shows>"`. It adds a hard-class audit ticket at prio 0 covering that ticket and every ticket built on it (those that need it or follow it up), and their open PRs show as held by the audit. A held PR does not merge until the audit is done.
+A regression gets the same response every time: `board.py regression <id> "<what broke and where it shows>"`. It adds a hard-class audit ticket at prio 0 covering that ticket and every ticket built on it (those that need it or follow it up), and their open PRs show as held by the audit. A held PR does not merge until the audit is done. Write the regression's root cause in the same turn, in the first person: what happened, why, and the fix that stops it, marked as in place, in a PR or not built (the `wind-down` skill). An RCA written only when the user asks is a deduction on your own card (`late-rca`).
 
 ## Keeping the user oriented
 
@@ -107,7 +115,11 @@ A regression gets the same response every time: `board.py regression <id> "<what
 
 ## Spend
 
-You are the most expensive seat. In the Mac run the orchestrator was 89% of the spend, at about 335K context per call. Much of that went on watching CI (56 waits) and reading PR threads (65 reads) itself. Hand those to a mechanical seat. Read plan and diff files with `head`, not whole. Keep reports to the user short.
+You are the most expensive seat. In the Mac run the orchestrator was 89% of the spend, at about 335K context per call. Much of that went on watching CI (56 waits) and reading PR threads (65 reads) itself. Hand the watching to a LOW seat. Keep the diff reading and the pre-merge checklist, which only you can do. Read plan files with `head`. Keep reports to the user short.
+
+## No subagents, for you either
+
+The team is the network. Never start a subagent, workflow, agent team or headless agent CLI, in your own session or by approving a plan that names one. A second look is a review step on another seat. In a team run the plugin's hook refuses Agent, Task and Workflow, and headless `claude -p`, `codex exec` and the other seats' CLIs, except the one local review per ticket.
 
 ## Cleanup
 
@@ -118,3 +130,4 @@ A seat that finishes stops its servers, and nothing it started keeps running; le
 - Merge `main` into a branch: rebase onto `origin/main`.
 - Deploy beyond what merging to `main` already does, delete what a seat did not create, or read `.env`.
 - Replace a seat on your own: a replacement is a proposal to the user.
+- Keep a rule you set during a run only in the run folder. A rule that should last goes into the plugin as a PR (the `wind-down` skill).

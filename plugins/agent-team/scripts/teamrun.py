@@ -2,8 +2,8 @@
 
 A run is one start of the seats. Its scratch folder is STATE/<team>/runs/<run id>, where STATE is
 $AGENT_TEAM_STATE or ~/.local/state/agent-team and the run id is the local start time
-(%Y-%m-%d-%H%M, then -b, -c, ... when taken). The folder holds store.json, lineup.json, msgs/ and
-the lineup's templates filled in; everything else is in the team's database, which rolls across
+(%Y-%m-%d-%H%M, then -b, -c, ... when taken). The folder holds store.json, lineup.json, msgs/, the
+shared templates and the lineup's own over them; everything else is in the database, which rolls across
 runs. Every seat is started with TEAM_SEAT and TEAM_RUN (the scratch folder), so board.py and
 team.py find the run with no flags.
 """
@@ -21,6 +21,7 @@ from string import ascii_lowercase
 from typing import Any
 
 import store
+from team import write_templates
 
 STATE = Path(os.environ.get("AGENT_TEAM_STATE") or Path.home() / ".local/state/agent-team")
 PLUGIN = Path(__file__).resolve().parents[1]
@@ -52,7 +53,8 @@ def fill(src: Path, dst: Path, values: dict[str, str]) -> None:
 
 
 def start(lineup_path: Path, lineup: dict[str, Any], seats_json: bytes) -> store.PgStore:
-    """Make a new run: scratch folder, `runs` row, lineup.json, templates."""
+    """Make a new run: scratch folder, `runs` row, lineup.json, the shared templates (team.toml,
+    brief.md, ...) and the lineup's own, which replace a shared file of the same name."""
     team = str(lineup["lineup"])
     runs = STATE / team / "runs"
     runs.mkdir(parents=True, exist_ok=True)
@@ -65,6 +67,7 @@ def start(lineup_path: Path, lineup: dict[str, Any], seats_json: bytes) -> store
         st = store.new_run(runs / rid, dsn, team, rid, STATE / team / "board.lock",
                            {"transport": "tmux", "tmux_socket": "default", "run": rid})
     (st.run / "lineup.json").write_bytes(seats_json)
+    write_templates(st.run)
     src = templates_dir(lineup_path, lineup)
     if src and src.is_dir():
         url = board_url(lineup)

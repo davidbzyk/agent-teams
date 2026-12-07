@@ -160,7 +160,7 @@ def test_up_starts_every_seat_and_the_board_and_writes_the_roster(env, capsys):
     by = {s["title"]: s for s in surfaces(env)}
     assert by["agent4"]["command"] == (
         f"export TEAM_SEAT=agent4 TEAM_RUN={run}; codex --dangerously-bypass-approvals-and-sandbox"
-        " --model gpt-6.2-sol -c 'model_reasoning_effort=\"high\"'"
+        " -c agents.enabled=false --model gpt-6.2-sol -c 'model_reasoning_effort=\"high\"'"
     )
     assert (
         by["board"]["type"] == "browser"

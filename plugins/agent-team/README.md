@@ -120,7 +120,7 @@ launch/server-from-mac --directory ~/Projects/my-repo   # a path on the server
 
 `--check` reads the server's lineup and board address over ssh and starts nothing on either machine. The second command opens an `Orchestra` workspace with one tab per seat, each attached to its tmux session over ssh, and the board beside them. The Mac reaches the server as the ssh host `server` (add a `Host server` entry to `~/.ssh/config`, with key login) and expects the clone at `~/Projects/agent-teams` there. Change either in `lineups/server.json` (`ssh_host`, `host_repo`). At the server's own desktop, `launch/server ~/Projects/my-repo` opens Ptyxis tabs instead.
 
-In the orchestrator tab: `/agent-team:start-backlog` to work the run's `brief.md`, `/agent-team:start-backlog <Linear project URL>` to work a Linear project, or `/agent-team:start-backlog <issue URL>` to work a GitHub issue. Details in [docs/server.md](docs/server.md); trackers in [docs/trackers.md](docs/trackers.md).
+In the orchestrator tab: `/agent-team:start-backlog` to work a `brief.md` the lineup's `templates` supplies, `/agent-team:start-backlog <Linear project URL>` to work a Linear project, or `/agent-team:start-backlog <issue URL>` to work a GitHub issue. Details in [docs/server.md](docs/server.md); trackers in [docs/trackers.md](docs/trackers.md).
 
 ### Issue lanes
 
@@ -142,7 +142,7 @@ launch/alert-triage --dry-run --dir ~/Projects/my-repo
 launch/alert-triage --dir ~/Projects/my-repo
 ```
 
-It opens the `Alert Triage` workspace: `orchestrator`, `opus`, `sonnet`, `haiku`, `sol`, `terra`, `luna`, `deepseek`, `cursor` and `board`. Its sessions are named `triage-<seat>`, so it can run beside the issue lanes on the same Mac, and its board uses port 8798. Its seats and models are listed in `lineups/alert-triage.json` itself, so the rosters do not affect it.
+It opens the `Alert Triage` workspace: `orchestrator`, `opus`, `sonnet`, `haiku`, `sol`, `terra`, `luna`, `deepseek`, `grok` and `board`. Its sessions are named `triage-<seat>`, so it can run beside the issue lanes on the same Mac, and its board uses port 8798. Its seats and models are listed in `lineups/alert-triage.json` itself, so the rosters do not affect it.
 
 In its orchestrator tab, name the lineup when you start the work: `/issue-lanes:start-team lineup <this folder>/lineups/alert-triage.json, <what to triage>`. Without it, `start-team` reads the issue lanes' lineup and coordinates their seats instead of the `triage-*` ones.
 
@@ -199,7 +199,7 @@ On a Mac, a launcher run over a changed seat stops with `agent4 runs 'gpt-6.2-so
 Add `without` to the lineup, naming seats by `model_window`:
 
 ```json
-{"lineup": "mac", "roster": "mac-roster.json", "without": ["cursor", "deepseek"], ...}
+{"lineup": "mac", "roster": "mac-roster.json", "without": ["grok", "deepseek"], ...}
 ```
 
 Or delete the seat from the roster. Either way the later seats move up a number, so do it before the first start, or restart the whole team afterwards.
@@ -214,15 +214,23 @@ Other lineup keys: `workspace` (the cmux title), `store` (a Postgres DSN; withou
 
 A group is one team with its own operating manual: `skills/<group>/SKILL.md` and its `references/`, where `<group>` is the lineup's name (the run's `store.json` `team`). `/agent-team:start-backlog` loads that skill first when it exists; a group without one, such as `server`, starts as it always has. `server-b` is the first group with a skill.
 
-A group with a skill lists its seats by rung in the lineup's `rungs` key, from `MAX` down to `LOW`:
+Every lineup lists its seats by rung in its `rungs` key, from `XHIGH` down to `LOW`. Opus, Neon and Sol are listed on XHIGH and HIGH, and the effort a seat launches at picks between them (xhigh or max sits on XHIGH, lower on HIGH); every other seat is on one rung. So the lanes a team starts are fixed, and moving a top seat between XHIGH and HIGH is an effort change in the roster:
 
 ```json
-{"lineup": "server-b", "rungs": {"MAX": ["opus", "neon"], "HIGH": ["opus", "neon", "sol"], "MEDIUM": ["sonnet", "terra", "deepseek", "cursor"], "LOW": ["haiku", "luna"]}, ...}
+{"lineup": "server-b", "rungs": {"XHIGH": ["opus", "neon", "sol"], "HIGH": ["opus", "neon", "sol"], "MEDIUM": ["sonnet", "terra", "deepseek", "grok", "hydrogen"], "LOW": ["haiku", "luna"]}, ...}
 ```
 
-Seats are named by `model_window`. The orchestrator assigns each ticket by rung, then by grade within the rung, and proposes moving a seat up or down a rung from its grades; you make the change by editing `rungs`. In the run's `team.toml`, each step class names a `rung` instead of a model. The group's `references/tiering.md` and `references/grading.md` explain both.
+Seats are named by `model_window`. The orchestrator assigns each ticket to a seat on its step class's rung, then by grade within the rung; when that rung is busy a higher-rung seat may take it, never a lower one. It proposes moving a seat up or down a rung from its grades between runs; you make the change by editing `rungs`. The seat `grok` runs Grok 4.7 through `cursor-agent`. In the run's `team.toml`, each step class names a `rung` instead of a model. `docs/tiering.md` explains the rungs for every team, and the group's `references/grading.md` the grades.
 
-The server roster starts its seats without a tool that starts other agents: Claude seats run with `--disallowedTools Agent,Workflow` and Codex seats with `-c agents.enabled=false`. Antigravity (`agy`) has no such switch, so for its seats the no-subagents rule in the brief is the only guard.
+Every roster starts its seats without a tool that starts other agents: Claude seats run with `--disallowedTools Agent,Workflow` and Codex seats with `-c agents.enabled=false`. Antigravity (`agy`) has no such switch, so for its seats the no-subagents rule in the brief is the only guard.
+
+The plugin's hook (`hooks/hooks.json`) acts only in a session with `TEAM_RUN` set, which the launchers export in every seat. There it refuses the Agent, Task and Workflow tools, a Bash command that starts a headless agent CLI (`claude -p`, `codex exec` and the like), and a `git push` from a branch whose ticket is held by the defect-class stop. Outside a team run it does nothing. The one local review per ticket is `scripts/review.py <id>`.
+
+### Grades, the defect-class stop and the toolkit
+
+A ticket's grade is measured from its merged PR (`board.py outcome`), then judged deductions come off it, each with its event (`board.py grade <id> "<event>" --deduct <code>`); the codes are in the run's `report-cards.md`, and the orchestrator has a card of its own. For each valid review finding the seat records its defect class (`board.py finding <id> "<class>"`); at the second finding of one class the ticket stops until the orchestrator records `board.py ruling <id> redesign "<what changes>"`, and the redesign lands in the same PR. There is no review-round limit. `board.py ready <pr>` and `board.py size <id>` check a PR before merge and a spec before it is built.
+
+Seats read the toolkit skills by path, whatever their CLI: `skills/database-work`, `skills/review-findings`, `skills/seat-basics`, `skills/research-brief` and `skills/wind-down`. The brief's toolkit table says which one a ticket's class calls for.
 
 ## The board and comments
 
@@ -267,7 +275,9 @@ To stop a team: close the `Mac Orchestra` workspace. For the lanes, closing a ta
 | `launch/mac`, `launch/server`, `launch/server-from-mac`, `launch/lanes`, `launch/alert-triage` | the launchers; each takes `--dry-run` (server-from-mac takes `--check`) |
 | `lineups/` | the lineups and rosters above |
 | `scripts/orchestra.py` | starts a lineup as cmux tabs (`up`); rereads tab ids (`roster`) |
-| `scripts/board.py` | the board: add, take, note, put, block, done, outcome, regression, backfill, grade, comment, show, cards, recover |
+| `scripts/board.py` | the board: add, take, note, put, block, done, outcome, regression, backfill, grade, finding, ruling, reassign, size, ready, comment, show, cards, recover |
+| `scripts/review.py` | the one local review of a ticket's diff before its first push |
+| `hooks/`, `scripts/shell_commands.py` | the team-run hook: no subagents, no headless agents, no push past a defect-class stop |
 | `scripts/team.py` | the seats: roster, status, send, clear, peek, inbox, log, ledger |
 | `scripts/epic.py` | an epic's specs: list, check, questions, status |
 | `scripts/board_server.py` | the live board and its comment box |

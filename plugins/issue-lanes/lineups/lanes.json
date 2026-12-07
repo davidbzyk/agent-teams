@@ -10,5 +10,11 @@
   "templates": "../templates/lanes",
   "paths": {
     "pr_round": "../scripts/pr_round.py"
+  },
+  "rungs": {
+    "XHIGH": ["opus", "neon", "sol"],
+    "HIGH": ["opus", "neon", "sol"],
+    "MEDIUM": ["sonnet", "terra", "deepseek", "grok", "hydrogen"],
+    "LOW": ["haiku", "luna"]
   }
 }

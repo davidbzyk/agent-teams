@@ -130,7 +130,7 @@ FAKE_SSH = r"""#!{python}
 import os, subprocess, sys
 argv = sys.argv[1:]
 if argv[0] == "-G":
-    print("user djb\nhostname " + os.environ["FAKE_SSH_HOSTNAME"] + "\nport 22")
+    print("user me\nhostname " + os.environ["FAKE_SSH_HOSTNAME"] + "\nport 22")
     sys.exit(0)
 while argv and argv[0].startswith("-"):
     argv = argv[2:] if argv[0] == "-o" else argv[1:]
@@ -443,7 +443,7 @@ TRIAGE_SEATS = [
     "terra",
     "luna",
     "deepseek",
-    "cursor",
+    "grok",
 ]
 
 
@@ -476,7 +476,7 @@ def test_alert_triage_runs_beside_another_team_on_the_same_mac(env, capsys):
         str(run) not in got["orchestrator"]["typed"]
     )  # the lanes' own seats are untouched
     roster = json.loads((run / "agents.json").read_text())
-    assert roster["agents"]["cursor"]["tmux_target"] == "triage-cursor"
+    assert roster["agents"]["grok"]["tmux_target"] == "triage-grok"
     assert (
         (run / "brief.md")
         .read_text()
@@ -585,8 +585,8 @@ def test_view_from_attaches_a_prefixed_lineups_sessions_under_plain_tab_names(ma
     assert view("--lineup", str(TRIAGE)) == 0
     got = view_tabs(mac1, "Alert Triage (mac1)")
     assert list(got) == [*TRIAGE_SEATS, "board"]  # each tab keeps the seat's name
-    assert got["cursor"]["command"].endswith(
-        "local-tmux attach triage-cursor --headless'"
+    assert got["grok"]["command"].endswith(
+        "local-tmux attach triage-grok --headless'"
     )
 
 

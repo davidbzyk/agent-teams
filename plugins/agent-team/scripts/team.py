@@ -1131,6 +1131,7 @@ def template_plan(
         "{{run_dir}}": str(run.resolve()),
         "{{team}}": str(Path(__file__).resolve()),
         "{{board}}": str(Path(__file__).resolve().parent / "board.py"),
+        "{{plugin}}": str(Path(__file__).resolve().parents[1]),
         "{{date}}": datetime.now(UTC).strftime("%Y-%m-%d"),
         **{f"{{{{{k}}}}}": v for k, v in (paths or {}).items()},
     }
@@ -1148,6 +1149,20 @@ def template_plan(
         plan.append((run / rel, text.encode()))
     plan.append((run / "ledger.jsonl", b""))
     return plan
+
+
+def write_templates(
+    run: Path, extra: Path | None = None, paths: dict[str, str] | None = None
+) -> None:
+    """Write the template files `run` lacks. A Postgres run keeps its logbook and ledger in the
+    database, so it gets neither."""
+    on_pg = store.store_for(run).pg
+    for path, content in template_plan(run, extra, paths):
+        if on_pg and path.name in ("logbook.md", "ledger.jsonl"):
+            continue
+        if not path.exists():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
 
 
 def cmd_team(args: argparse.Namespace) -> int:

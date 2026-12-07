@@ -15,19 +15,19 @@ them by absolute path.
 | Role | Who | Does |
 | --- | --- | --- |
 | Orchestrator | the ruling seat | specs, plan and diff approvals, rulings, merges, grades. Never the runner. |
-| MAX | Opus at xhigh, Neon at xhigh | open approaches: security, egress, migrations, concurrency, bounced specs, second looks |
+| XHIGH | Opus, Neon, Sol at xhigh | open approaches: security, egress, migrations, concurrency, bounced specs, second looks |
 | HIGH | Opus, Neon, Sol at high | build to a settled spec, fix findings |
 | MEDIUM | Sonnet, Terra, DeepSeek, Grok | smaller settled specs and fixes |
 | LOW | Haiku, Luna at xhigh | clerk and runner work: PR watching, publish loops, trials, board upkeep |
 | Reviewer | any seat but the builder, another model family where possible | read-only review; answers the conduct questions |
 
-A seat's rung lives in the lineup's `rungs` key, not here. `tiering.md` has the ladder, which step
+A seat's rung lives in the lineup's `rungs` key, not here. `../../docs/tiering.md` has the ladder, which step
 class goes to which rung, and how a seat moves rung.
 
 ## The round loop
 
 1. Read the lineup's `rungs` and work out the combined grades (`grading.md`, "Allocation").
-2. Assign each ticket by rung (`tiering.md`), then by grade within the rung, and `T log` why.
+2. Assign each ticket by rung (`../../docs/tiering.md`), then by grade within the rung, and `T log` why.
    `explore_per_round` in `team.toml` tries that many seats on a class they have no grade on.
 3. Stop 1: the seat's plan; approve or correct it.
 4. Stop 2: the seat's diff; approve, then it opens the PR.
@@ -67,7 +67,7 @@ grades, and are proposed as edits to this skill.
 
 ## Seats
 
-- `P2` MAX: open approaches and second looks; never bulk mechanical edits.
+- `P2` XHIGH: open approaches and second looks; never bulk mechanical edits.
 - `P3` HIGH and `P4` MEDIUM: build to the spec in the two stops; fix review findings in one pass; on a
   third review round with real findings, stop and write a design note before more patches.
 - `P5` LOW: clerk and runner work; never a security review or a design.
@@ -78,7 +78,7 @@ grades, and are proposed as edits to this skill.
 
 ## References
 
-- `tiering.md`: the ladder and rung moves
+- `../../docs/tiering.md`: the ladder and rung moves, shared by every team
 - `grading.md`: outcome, conduct, letter, allocation
 - `no-subagents.md`: the ban, per CLI
 - `lane-handbook.md`: commands, shell and report format for every seat

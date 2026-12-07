@@ -1,15 +1,24 @@
 # Team for run {{run}}. Seats come from the lineup and its roster (the JSON files under lineups/);
-# this file names no models. Each step class names a rung. A lineup with a `rungs` key lists which
-# seats sit on each rung; the orchestrator fills `tabs` from it at the start (the group's
-# references/tiering.md). A lineup without `rungs` fills them by model: haiku LOW, sonnet MEDIUM,
-# opus MAX. `team.py init` warns about tab names the roster lacks.
-# Settings read from here: merge_by, explore_per_round, handoff_repo.
+# this file names no models. Each step class names a rung. Every lineup's `rungs` key puts each seat
+# on exactly one rung; the orchestrator fills `tabs` from it at the start, one lane per seat
+# (docs/tiering.md). `team.py init` warns about tab names the roster lacks.
+# Settings read from here: merge_by, explore_per_round, max_pr_lines, handoff_repo.
 
 merge_by = "orchestrator"  # "orchestrator": merge a PR once CI and its reviews are clean; "user": the user merges
-explore_per_round = 1      # each round, try this many seats on a step class they have no grade on
+explore_per_round = 1      # each round, try this many seats on a step class they have no grade on, at or below their rung
+# Changed lines outside tests and lockfiles, as `board.py outcome` counts them. `board.py size`
+# checks a branch against it at Stop 1, and a spec bigger than this is split before it is built.
+# Set 2026-11-30, after a run approved two PRs of 4,500 and 5,900 lines at Stop 1 and each took
+# many review rounds.
+max_pr_lines = 1500
+
+[steps.research]
+does = "research to a question: code, rows, logs and specs read in full, cited, with confidence and gaps (skills/research-brief)"
+rung = "LOW"
+tabs = []
 
 [steps.mechanical]
-does = "renames, one-file fixes, boilerplate, babysitting CI and PR review threads, board and logbook upkeep, trials and watches"
+does = "renames, one-file fixes, boilerplate, data work, watching CI and PR review threads, board and logbook upkeep, trials and watches"
 rung = "LOW"
 tabs = []
 
@@ -19,13 +28,18 @@ rung = "MEDIUM"  # HIGH for a larger spec
 tabs = []
 
 [steps.hard]
-does = "specs whose approach is still open, security, migrations, concurrency, anything a build seat bounced"
-rung = "MAX"
+does = "specs whose approach is still open, security, concurrency, anything a build seat bounced, a redesign after a defect-class stop"
+rung = "XHIGH"
+tabs = []
+
+[steps.database]
+does = "SQL, migrations, triggers, locking, guards on queries, index and query-plan work (skills/database-work)"
+rung = "XHIGH"
 tabs = []
 
 [steps.review]
 does = "independent review of a seat's diff before its PR"
-rung = "MAX"
+rung = "XHIGH"
 tabs = []
 rule = "never the builder's own seat; a different model family when the team has one"
 

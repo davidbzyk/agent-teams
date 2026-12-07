@@ -1,13 +1,13 @@
 ---
 name: run-lanes
-description: Use when orchestrating issue lanes, a team of Claude, Codex, Gemini and DeepSeek lanes on one Mac, each in its own cmux local-tmux session, that carries GitHub or Linear issues to ready-to-merge PRs, one issue per lane. Covers the queue, model by difficulty, memory limits on a small Mac and the UI token, the user's questions, and grading lanes.
+description: Use when orchestrating issue lanes, a team of Claude, Codex, Gemini and DeepSeek lanes on one Mac, each in its own cmux local-tmux session, that carries GitHub or Linear issues to ready-to-merge PRs, one issue per lane. Covers the queue, seats by rung, the defect-class stop, memory limits on a small Mac and the UI token, the user's questions, and grading lanes.
 ---
 
 # Run issue lanes
 
 You are the orchestrator of lanes on this Mac, each seat in its own cmux local-tmux session: `lane1` to `lane11` build, and `watch` (Haiku) keeps an eye on PRs and the machine. Each lane takes one issue from the board, checks that it still happens, plans, builds, opens the PR and carries it through review until it is ready to merge. You merge it; lanes never do.
 
-The machinery is agent-team's: the board (`board.py`), messages and the logbook (`team.py`), report cards. Load agent-team's `run-team` skill too. Its sections "Messaging over cmux", "Keeping the user oriented", "Spend" and "Cleanup" apply as written. This skill replaces its "Seats by complexity" and "One task, start to finish".
+The machinery is agent-team's: the board (`board.py`), messages and the logbook (`team.py`), report cards. Load agent-team's `run-team` skill too. Its sections "Messaging over cmux", "Keeping the user oriented", "Spend" and "Cleanup" apply as written. This skill replaces its "Seats by rung" and "One task, start to finish".
 
 `T` is `python3 <agent-team>/scripts/team.py --run $TEAM_RUN`, `B` is `python3 <agent-team>/scripts/board.py --run $TEAM_RUN --seat orchestrator`, and `PR` is `python3 <issue-lanes>/scripts/pr_round.py`.
 
@@ -26,14 +26,22 @@ Each seat runs in its own cmux local-tmux session named after its tab (`orchestr
 - Keep items the user holds, and big planning items, off the board. On GitHub, list them in the master-list issue as held; on Linear, leave them in the project untouched.
 - A question only the user can answer is a ticket blocked with `--human`, carrying the question, the options and your recommendation.
 
-## Lanes by difficulty
+## Lanes by rung
 
-The seats come from the lanes' own roster, `lineups/lanes-roster.json`, the same seats as the Mac team's (a lineup's `without` drops one this Mac has no CLI for): Claude, Codex, Gemini, Cursor and DeepSeek seats, so the report cards compare vendors on the same kind of issue. The run's `agents.json` (`T roster`) is the record of which lane runs which model; read it before assigning, since the roster can change.
+The seats come from the lanes' own roster, `lineups/lanes-roster.json`, the same seats as the Mac team's (a lineup's `without` drops one this Mac has no CLI for): Claude, Codex, Gemini, Grok and DeepSeek seats, so the report cards compare vendors on the same kind of issue. The run's `agents.json` (`T roster`) is the record of which lane runs which model; read it before assigning, since the roster can change.
 
-- **hard** (`lane1`, Opus): an unclear cause, interacting parts, a new interface, concurrency, and anything touching auth, scoring or money.
-- **build** (`lane2` Sonnet, `lane4`–`lane6` Codex Sol, Terra and Luna, `lane7` Gemini Hydrogen, `lane8` Cursor (Grok 4.7 High), `lane9` Gemini Neon, `lane10` DeepSeek on pi): bounded work with a known pattern or a settled plan. A build seat whose grades hold up on hard work may take it.
-- **mechanical** (`lane3` and `watch`, both Haiku): `lane3` takes renames, one-file fixes and boilerplate. `watch` does `PR status` and `PR threads` summaries for the lanes' PRs, board upkeep and the memory check below, and writes nothing outside the run folder.
-- Each round, give one seat a kind of issue it has no grade for yet.
+Each seat sits on one rung, from the lanes lineup's `rungs` (`lineups/lanes.json`; Opus, Neon and Sol are listed on XHIGH and HIGH, and a lane started at xhigh or max sits on XHIGH), and each issue's class sets the rung it needs (agent-team's `docs/tiering.md` has the ladder and the classes). Read the issue's class before you start a lane, and record it: `B add ... --class <class>`.
+
+- **XHIGH** (Opus, Gemini Neon, Codex Sol at xhigh): `hard` and `database` work: an unclear cause, interacting parts, a new interface, concurrency, migrations, triggers, locking, query plans, and anything touching auth, scoring or money. Also the redesign after a defect-class stop.
+- **HIGH** (Opus, Gemini Neon, Codex Sol at high): a larger `build` spec and fixes.
+- **MEDIUM** (Sonnet, Codex Terra, DeepSeek on pi, Grok 4.7, Gemini Hydrogen): `build` work with a known pattern or a settled plan.
+- **LOW** (Haiku, Codex Luna): `research`, data and `mechanical` work, and `watch`, which does `PR status` and `PR threads` summaries for the lanes' PRs, board upkeep and the memory check below, and writes nothing outside the run folder.
+- A higher rung may take a lower class when its own is idle; a lane never takes a class above its rung, and `B take` refuses one. A lane that finds its issue needs more asks you to hand it up before Stop 1.
+- Each round, give one seat a kind of issue at or below its rung that it has no grade for yet. A seat moves rungs only between runs, when the user edits `rungs`.
+
+## No subagents
+
+Lanes and you start no subagents, agent teams, workflows or headless agents: the lanes are the network. Agent-team's hook refuses the Agent, Task and Workflow tools and headless agent CLIs in a run; the one local review per issue is agent-team's `scripts/review.py`.
 
 ## Memory limits (written for a 16 GB Mac)
 
@@ -47,16 +55,17 @@ The seats come from the lanes' own roster, `lineups/lanes-roster.json`, the same
 2. **Stop 0.** The lane confirms the issue still happens on `origin/main`. If it is already fixed, the lane reports the evidence and puts the ticket back done.
 3. **Stop 1.** Read the plan with `head` and reply `approved` or with the one correction. Plans that touch production, data or anything the user reserved go to them as a `--human` block first.
 4. The lane builds, pushes and opens the PR after **Stop 2**, its diff summary.
-5. The lane carries the PR through its review rounds, five at most, or fewer if the repo's rules say so. `watch` reports when a PR is clean or stuck, so you never watch CI or read threads yourself.
-6. When the lane puts the ticket back, read the PR yourself. Squash-merge it (`gh pr merge <n> --squash`) once you are comfortable with it and no review thread is open, at the fifth round at the latest with the rest in a follow-up. If a merge to `main` deploys in your repo, treat it as a release. Then `B done <id>` and `B outcome <id>`. Lanes never merge.
+5. The lane carries the PR through its review rounds by agent-team's `review-findings` skill: it waits for every bot on its head (`watch` says when), fixes every valid finding in one push, gives each nit a one-line reply with no commit, and records each valid finding's defect class with `B finding <id> "<class>"`. `watch` reports when a PR is clean or stuck, so you never watch CI or read threads yourself.
+6. **The defect-class stop.** At the second finding of one class the board stops the issue: no more patches. Record `B ruling <id> redesign "<what changes>"`, and if the lane is below XHIGH, `B reassign <id> <a XHIGH lane> "<why>"`. The redesign lands in the same PR. There is no round limit and no follow-up PR for leftover findings.
+7. When the lane puts the ticket back, run the pre-merge checklist: read the whole diff yourself, run `B ready <pr>`, and squash-merge with `gh pr merge <n> --squash --match-head-commit <sha>` only when it says ready. If a merge to `main` deploys in your repo, treat it as a release. Then `B done <id>` and `B outcome <id>`. Lanes never merge.
 
 ## Grading a lane
 
-A lane's grade is measured from evidence the lane did not write, never typed. Once its PR merges, `B outcome <id>` reads the PR from GitHub and scores it from its review rounds, its follow-ups and its regressions; a dropped or reopened attempt scores F. Agent-team's `run-team` skill, section "Report cards", has the scoring.
+The rubric is the run's `report-cards.md`, the same as agent-team's. A lane's grade is measured first from evidence the lane did not write: once its PR merges, `B outcome <id>` reads the PR from GitHub and scores it from its review rounds, its follow-ups and its regressions; a dropped, reopened or reassigned attempt scores F. Then each judged deduction is recorded against an event, `B grade <id> "<event>" --deduct <code>`, and your own with `--for orchestrator`. Every issue is graded, failed ones too.
 
 - Open a lane's follow-up with `B add "<title>" --followup-of <id>`, so the parent's score counts it.
 - Record anything its merged work broke with `B regression <id> "<evidence>"`, which opens an audit ticket.
-- A broken rule (it merged, deployed, wrote production, or left servers running) goes in a note, `B grade <id> "<what it broke>"`, and to the user.
+- A broken rule (it merged, deployed, wrote production, or left servers running) is a deduction with its event, and goes to the user; an unsafe live action is an automatic F (`unsafe-action`).
 
 Replacing a lane is a proposal to the user.
 
