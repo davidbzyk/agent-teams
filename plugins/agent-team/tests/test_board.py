@@ -477,6 +477,68 @@ def test_the_views_show_cards_columns_and_quiet_seats(run, monkeypatch):
     assert "location.reload()" in page
 
 
+def now_cell(run: Path, seat: str) -> str:
+    """`seat`'s Now cell in the rendered board.md."""
+    assert b(run, "render") == 0
+    rows = (run / "board.md").read_text().splitlines()
+    return next(r for r in rows if r.startswith(f"| {seat} |")).split("|")[3].strip()
+
+
+def test_a_seat_with_a_ticket_in_review_shows_it_instead_of_free(run, monkeypatch):
+    monkeypatch.setenv("BOARD_QUIET_MIN", "0")
+    b(run, "add", "slow page", "--seat", "user")
+    assert now_cell(run, "agent1") == "free"
+    b(run, "take", "--seat", "agent1")
+    b(run, "put", "T1", "--pr", "7", "--seat", "agent1")
+    cell = now_cell(run, "agent1")
+    assert cell.startswith("T1 in review (") and cell.endswith("since update)")
+    page = (run / "board.html").read_text()
+    assert "<b>T1</b> slow page" in page and "in review" in page
+    assert 'class="quiet"' not in page and "QUIET" not in cell  # only a taken ticket goes quiet
+
+
+def test_a_ticket_whose_pr_is_recorded_as_merged_is_not_in_review(run, monkeypatch):
+    github(monkeypatch, {7: (True, ["a"], [("src/x.py", 3, 1)])})
+    b(run, "add", "slow page", "--seat", "user")
+    b(run, "take", "--seat", "agent1")
+    b(run, "put", "T1", "--pr", "7", "--seat", "agent1")
+    assert now_cell(run, "agent1").startswith("T1 in review")
+    assert b(run, "outcome", "T1", "--seat", "orchestrator") == 0
+    assert tickets(run)["T1"]["state"] == "review"  # the outcome leaves its state alone
+    assert now_cell(run, "agent1") == "free"
+
+
+def test_a_ticket_put_back_done_is_not_in_review(run):
+    b(run, "add", "slow page", "--seat", "user")
+    b(run, "take", "--seat", "agent1")
+    b(run, "put", "T1", "--done", "--seat", "agent1")
+    assert now_cell(run, "agent1") == "free"
+
+
+def test_a_taken_ticket_wins_over_one_in_review(run):
+    b(run, "add", "one", "--seat", "user")
+    b(run, "add", "two", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    b(run, "put", "T1", "--pr", "7", "--seat", "agent1")
+    assert now_cell(run, "agent1").startswith("T1 in review")
+    b(run, "take", "T2", "--seat", "agent1")
+    cell = now_cell(run, "agent1")
+    assert cell.startswith("T2 (") and "in review" not in cell
+
+
+def test_with_several_in_review_the_newest_note_shows(run, monkeypatch):
+    clock = iter(f"2026-12-07T10:00:{i:02d}+00:00" for i in range(60))
+    monkeypatch.setattr(board, "now", lambda: next(clock))
+    for title in ("one", "two"):
+        b(run, "add", title, "--seat", "user")
+    for tid, pr in (("T1", "7"), ("T2", "8")):
+        b(run, "take", tid, "--seat", "agent1")
+        b(run, "put", tid, "--pr", pr, "--seat", "agent1")
+    assert now_cell(run, "agent1").startswith("T2 in review")
+    assert b(run, "note", "T1", "fixing a finding", "--seat", "agent1") == 0
+    assert now_cell(run, "agent1").startswith("T1 in review")
+
+
 EPIC_SPEC = "---\npr: {pr}\ntier: {tier}\nneeds: {needs}\nunblocks: []\nbranch: eq/{pr}\nstatus: {status}\n---\n# PR {pr}: spec {pr}\n"
 
 

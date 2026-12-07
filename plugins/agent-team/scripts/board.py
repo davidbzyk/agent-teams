@@ -2030,9 +2030,22 @@ def live_age(ts: str) -> str:
 
 
 def live_quiet(t: dict[str, Any], at: datetime) -> str:
-    """The quiet flag in the page: shown when due now, and switched on by its script once due."""
+    """The quiet flag in the page: shown when due now, and switched on by its script once due.
+    Only a taken ticket can be quiet, so any other state gets no flag for the script to switch on."""
+    if t["state"] != "taken":
+        return ""
     hidden = "" if quiet(t, at) else " hidden"
     return f'<span class="quiet" data-last="{esc(t["last"]["ts"])}"{hidden}> · quiet</span>'
+
+
+def in_review(tickets: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """{seat: its ticket in review with the newest note}, for tickets whose PR is not recorded as
+    merged: what a seat holding nothing is still working on."""
+    waiting = [
+        t for t in tickets.values() if t["state"] == "review" and not merged_pr(t)
+    ]
+    # last.ts is always now()'s fixed-width UTC text, so it sorts as text, as in `columns`
+    return {t["owner"]: t for t in sorted(waiting, key=lambda t: t["last"]["ts"])}
 
 
 def columns(tickets: dict[str, dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
@@ -2092,6 +2105,7 @@ def board_view(
     rc = cards(events, tickets)
     at = datetime.now(UTC)
     now_held = {t["seat"]: t for t in tickets.values() if t["state"] == "taken"}
+    reviewing = in_review(tickets)
     known = list(seats) + [s for s in rc["seats"] if s not in seats]
     renamed = renamed_tabs(run, live)  # seat -> the tab it is in now
     seat_in = {tab: seat for seat, tab in renamed.items()}
@@ -2150,7 +2164,8 @@ def board_view(
                     or ",".join(card["models"])
                     or "-"
                 ),
-                "now": now_held.get(tab),
+                # in review: no seat or taken_at; the renderers read only id, title, state, last
+                "now": now_held.get(tab) or reviewing.get(tab),
                 "quiet": bool(now_held.get(tab) and quiet(now_held[tab], at)),
                 "live": None if live is None else open_now(tab),
                 **card,
@@ -2297,11 +2312,11 @@ def render_md(v: dict[str, Any]) -> str:
         "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for s in v["seats"]:
-        now_ = (
-            f"{s['now']['id']} ({age(s['now']['last']['ts'])} since update)"
-            if s["now"]
-            else "free"
-        )
+        if s["now"]:
+            review = " in review" if s["now"]["state"] == "review" else ""
+            now_ = f"{s['now']['id']}{review} ({age(s['now']['last']['ts'])} since update)"
+        else:
+            now_ = "free"
         if s["quiet"]:
             now_ += " QUIET"
         if s["live"] is False:
@@ -2449,7 +2464,8 @@ def render_html(v: dict[str, Any]) -> str:
     for s in v["seats"]:
         if s["now"]:
             now_ = f"<b>{esc(s['now']['id'])}</b> {esc(s['now']['title'][:60])}"
-            now_ += f'<div class="mono">{live_age(s["now"]["last"]["ts"])} since update'
+            review = "in review · " if s["now"]["state"] == "review" else ""
+            now_ += f'<div class="mono">{review}{live_age(s["now"]["last"]["ts"])} since update'
             now_ += live_quiet(s["now"], v["at"]) + "</div>"
         else:
             now_ = '<span class="empty">free</span>'
