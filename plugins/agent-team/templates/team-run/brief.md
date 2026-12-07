@@ -40,7 +40,8 @@ Send one line saying the plan is ready, then wait for "approved". Write no code 
 
 - Build what the spec says and nothing else: no fallback, timer, cap or component the spec does not name.
 - If the code disagrees with the spec, measure it, stop and report. Do not design around it.
-- Start no subagents, teams or workflows unless the repo's own rules name them.
+- Start no subagents, agent teams, workflows or background agents. There are no exceptions; a second look is a review ticket for another seat. If your group has a skill folder (`skills/<group>/`), read its `references/lane-handbook.md` and `references/no-subagents.md` by absolute path before your first task.
+- If the orchestrator gives you a CPU share, keep heavy jobs (builds, renders, test suites, trials) within it. If the orchestrator has sent `hold builds` and not yet `builds resume`, start no build until it does.
 - Never merge. Never deploy. Never delete a worktree, branch, database or bucket object you did not create in this task. Never read or print `.env`.
 - A server you start takes its own ports, runs detached, and is stopped by you before you report done. When you finish, nothing you started is still running.
 
@@ -58,5 +59,9 @@ Messages travel as cmux agent messages (github.com/manaflow-ai/cmux/blob/main/do
 - Pass the text as a plain argument after `--`. Never use the stdin form `-`: it delivered empty messages in the Mac run.
 - `--reply-to <id>` takes no target (`cmux agent message --reply-to <id> -- "<text>"`) and fails once the sender's surface has closed, so address the orchestrator's surface instead.
 - Anything longer than one line goes in a file under `plans/`, and the line names the file.
-- Message at four moments: plan ready, blocked (say what you need), PR open (give the URL), done.
+- Message at four moments: plan ready, blocked (say what you need), PR open (give the URL), done (with your tokens in and out, spend and minutes; send them whenever you put a ticket back).
 - Log every step with `T log <seat> "<event>" "<one sentence>" --pr <n>`. Events: `started`, `plan sent`, `approved`, `test red`, `test green`, `pushed`, `no-verify`, `PR open`, `blocked`, `done`. A step that failed gets a line too, with what failed. Never write a secret value.
+
+## This run's rulings
+
+The orchestrator adds each of the user's rulings here, word for word, as it is made. A ruling outranks your own fresh measurement: ask, don't act. Re-read this section after every compaction.

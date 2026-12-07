@@ -210,6 +210,20 @@ Add new seats at the **end** of `seats`, so no one is renumbered. An extra tab t
 
 Other lineup keys: `workspace` (the cmux title), `store` (a Postgres DSN; without one the record is files), `board_port`, `board_bind`, `templates` (a folder whose files replace the run templates, such as `brief.md`), `paths`, `sessions` (a session-name prefix for a second local-tmux team), and for the server `ssh_host`, `host_repo` and `host_lineup`.
 
+### Group skills and rungs
+
+A group is one team with its own operating manual: `skills/<group>/SKILL.md` and its `references/`, where `<group>` is the lineup's name (the run's `store.json` `team`). `/agent-team:start-backlog` loads that skill first when it exists; a group without one, such as `server`, starts as it always has. `server-b` is the first group with a skill.
+
+A group with a skill lists its seats by rung in the lineup's `rungs` key, from `MAX` down to `LOW`:
+
+```json
+{"lineup": "server-b", "rungs": {"MAX": ["opus", "neon"], "HIGH": ["opus", "neon", "sol"], "MEDIUM": ["sonnet", "terra", "deepseek", "cursor"], "LOW": ["haiku", "luna"]}, ...}
+```
+
+Seats are named by `model_window`. The orchestrator assigns each ticket by rung, then by grade within the rung, and proposes moving a seat up or down a rung from its grades; you make the change by editing `rungs`. In the run's `team.toml`, each step class names a `rung` instead of a model. The group's `references/tiering.md` and `references/grading.md` explain both.
+
+The server roster starts its seats without a tool that starts other agents: Claude seats run with `--disallowedTools Agent,Workflow` and Codex seats with `-c agents.enabled=false`. Antigravity (`agy`) has no such switch, so for its seats the no-subagents rule in the brief is the only guard.
+
 ## The board and comments
 
 | Setup | Board | Who can read it | Comments |

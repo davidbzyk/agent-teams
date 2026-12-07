@@ -9,5 +9,11 @@
   "board_port": 8796,
   "ssh_host": "server",
   "host_repo": "~/Projects/agent-teams",
-  "host_lineup": "~/Projects/agent-teams/plugins/agent-team/lineups/server-b.json"
+  "host_lineup": "~/Projects/agent-teams/plugins/agent-team/lineups/server-b.json",
+  "rungs": {
+    "MAX": ["opus", "neon"],
+    "HIGH": ["opus", "neon", "sol"],
+    "MEDIUM": ["sonnet", "terra", "deepseek", "cursor"],
+    "LOW": ["haiku", "luna"]
+  }
 }
