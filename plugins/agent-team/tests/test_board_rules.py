@@ -579,3 +579,17 @@ def test_a_blocked_waiting_or_done_ticket_is_reopened_before_a_reassign(run, end
     assert b(run, "reassign", "T1", "agent1", "move", "--seat", "orchestrator") == 1
     assert b(run, "reopen", "T1", "--seat", "orchestrator") == 0
     assert b(run, "reassign", "T1", "agent1", "move", "--seat", "orchestrator") == 0
+
+
+def test_a_deduction_is_charged_to_the_model_that_made_the_attempt(run):
+    b(run, "add", "guard", "--class", "build", "--seat", "orchestrator")
+    b(run, "take", "T1", "--seat", "agent2")
+    b(run, "reassign", "T1", "agent1", "stalled", "--seat", "orchestrator")
+    roster = json.loads(json.dumps(ROSTER))
+    roster["agents"]["agent2"]["model"] = "haiku"  # restarted on another model
+    (run / "agents.json").write_text(json.dumps(roster))
+    assert b(run, "grade", "T1", "event-1", "--deduct", "unsafe-action", "--for", "agent2", "--seat", "orchestrator") == 0  # fmt: skip
+    events = board.read_events(run)[0]
+    models = board.cards(events, board.fold(events))["models"]
+    assert [i["grade"] for i in models["sonnet"]["items"]] == ["F"]
+    assert "haiku" not in models

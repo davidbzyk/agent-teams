@@ -2,6 +2,10 @@
 
 All notable changes to the plugins in this repository. Versions are per plugin.
 
+## Unreleased
+
+- `board.py grade --deduct --for <seat>` charges the model that seat ran when it got the ticket, so restarting the seat on another model no longer moves the deduction to that model's card.
+
 ## agent-team 0.9.0 and issue-lanes 0.4.0
 
 - Rungs in every lineup, the top one renamed from MAX to XHIGH. Each lineup's `rungs` lists Opus, Neon and Sol on XHIGH and HIGH, where the effort a seat launches at picks (xhigh or max is XHIGH, below is HIGH), and every other seat once (MEDIUM Sonnet, Terra, DeepSeek, Grok and Hydrogen, LOW Haiku and Luna), and `team.toml`'s step classes (research, mechanical, build, hard, database, review, ruling) each need a rung. The ladder moved to `docs/tiering.md`, shared by every team. `board.py take` refuses a class above the seat's rung and the first-ready pick skips one; a higher rung may take a lower class. Seats are tried only at or below their rung, and move rungs only between runs, by the user. `add`, `note` and `import-epic` record a ticket's `--class`; specs carry `class` and an estimated `size`, and `import-epic` warns on a spec over `max_pr_lines` (1,500 in the template).

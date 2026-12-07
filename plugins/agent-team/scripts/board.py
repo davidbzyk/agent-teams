@@ -345,6 +345,7 @@ def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
                 "seat": None,
                 "owner": None,
                 "model": None,
+                "models": {},  # seat -> the model it ran when it last got the ticket
                 "taken_at": None,
                 "added": ts,
                 "outcome": None,
@@ -370,9 +371,11 @@ def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
             t.update(
                 state="taken", seat=by, owner=by, model=e.get("model"), taken_at=ts
             )
+            t["models"][by] = e.get("model")
         elif op == "reassign":
             to = str(e.get("to"))
             t.update(state="taken", seat=to, owner=to, model=e.get("model"), taken_at=ts)
+            t["models"][to] = e.get("model")
         elif op == "finding":
             t["findings"].append(str(e.get("defect")))
             if t["stop"] is None and t["findings"].count(t["findings"][-1]) >= FINDINGS_STOP:
@@ -1503,7 +1506,8 @@ def deduct(run: Path, seat: str, args: argparse.Namespace, text: str) -> int:
         who = args.for_seat or t["owner"]
         if not who:
             raise Refused(f"nobody has held {t['id']}: name the seat with --for")
-        model = t["model"] if who == t["owner"] else roster(run).get(who, {}).get("model")
+        # the model of the attempt: the seat may have been restarted on another since
+        model = t["models"][who] if who in t["models"] else roster(run).get(who, {}).get("model")
         return [
             event(
                 seat,
