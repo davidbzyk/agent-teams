@@ -329,7 +329,9 @@ def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
             t["outcome"] = e
             t["followup_of"] = e.get("followup_of") or t["followup_of"]
         elif op == "regression" and e.get("audit"):
-            t["regressions"].append(str(e["audit"]))
+            # charged to the merged PR it was recorded against, not to a later replacement
+            against = t["outcome"].get("pr") if t["outcome"] else None
+            t["regressions"].append({"audit": str(e["audit"]), "pr": str(against)})
         t["last"] = {"ts": ts, "by": by, "text": e.get("text") or OP_TEXT[op]}
     scored(tickets)
     return tickets
@@ -343,11 +345,11 @@ def scored(tickets: dict[str, dict[str, Any]]) -> None:
             tickets[t["followup_of"]]["followups"] += 1
     for t in tickets.values():
         if t["outcome"]:
-            rounds, n = int(t["outcome"].get("rounds") or 0), len(t["regressions"])
+            rounds, n = int(t["outcome"].get("rounds") or 0), charged(t)
             t["points"] = score(rounds, t["followups"], n)
             t["grade"] = letter(t["points"])
             t["reason"] = reason(rounds, t["followups"], n)
-        for audit in t["regressions"]:
+        for audit in (r["audit"] for r in t["regressions"]):
             if tickets.get(audit, {}).get("state") in (None, "done"):
                 continue
             # the audit covers the ticket itself: reopened, its new PR waits too
@@ -360,6 +362,12 @@ def scored(tickets: dict[str, dict[str, Any]]) -> None:
 def merged_pr(t: dict[str, Any]) -> bool:
     """Whether `t`'s PR on the board is the one its outcome recorded as merged."""
     return bool(t["outcome"]) and str(t["outcome"].get("pr")) == str(t["pr"])
+
+
+def charged(t: dict[str, Any]) -> int:
+    """The regressions recorded against the merged PR `t`'s outcome now names."""
+    pr = str(t["outcome"].get("pr")) if t["outcome"] else None
+    return sum(r["pr"] == pr for r in t["regressions"])
 
 
 def score(rounds: int, followups: int, regressions: int) -> int:
@@ -1201,12 +1209,18 @@ def cmd_outcome(run: Path, args: argparse.Namespace) -> int:
     parent = on_board(args.followup_of or t["followup_of"], tickets)
     if parent == t["id"]:
         raise BoardError(f"{t['id']} cannot follow itself up")
+    attempt = (t["pr"], t["owner"], t["taken_at"])
     facts = pr_facts(int(pr), workdir(t), repo)  # outside the lock: GitHub may be slow
     if not facts["merged"]:
         raise Refused(f"PR {pr} is not merged; record its outcome once it merges")
 
     def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
         t = put_back(ticket(tickets, args.id), "its outcome is recorded")
+        if (t["pr"], t["owner"], t["taken_at"]) != attempt:
+            raise Refused(
+                f"{t['id']} changed while PR {pr} was read (now PR {t['pr']}, "
+                f"{t['owner']}); run outcome again"
+            )
         return [outcome_event(seat, t, int(pr), facts, parent)]
 
     change(run, build)
@@ -1247,7 +1261,7 @@ def cmd_backfill(run: Path, args: argparse.Namespace) -> int:
     found: dict[str, dict[str, Any]] = {}
     skipped: list[str] = []
     for t in fold(read_events(run)[0]).values():
-        if t["state"] not in ("review", "done") or not t["owner"] or t["outcome"]:
+        if t["state"] not in ("review", "done") or not t["owner"] or merged_pr(t):
             continue
         if t["pr"] is None:
             skipped.append(f"{t['id']} (no PR)")
@@ -1266,7 +1280,7 @@ def cmd_backfill(run: Path, args: argparse.Namespace) -> int:
         out = []
         for tid, (pr, facts) in found.items():
             t = tickets[tid]
-            if t["outcome"] or t["state"] not in ("review", "done"):
+            if merged_pr(t) or t["state"] not in ("review", "done"):
                 continue
             if t["pr"] is None or int(t["pr"]) != pr:
                 skipped.append(f"{tid} (PR changed to {t['pr']} during the read)")
@@ -1394,7 +1408,7 @@ def cards(
                 card["points"].append(t["points"])
                 card["rounds"].append(int(o.get("rounds") or 0))
                 card["followups"] += t["followups"]
-                card["regressions"] += len(t["regressions"])
+                card["regressions"] += charged(t)
                 card["items"].append(
                     {"id": t["id"], "grade": t["grade"], "reason": t["reason"]}
                 )

@@ -287,6 +287,44 @@ def test_backfill_records_no_outcome_for_a_pr_changed_while_it_was_read(run, mon
     assert tickets(run)["T1"]["outcome"] is None
 
 
+def test_outcome_records_nothing_for_a_ticket_changed_while_it_was_read(run, monkeypatch, capsys):
+    github(monkeypatch, {10: (True, ["a"], [])})
+    b(run, "add", "first", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    b(run, "put", "T1", "--pr", "10", "--seat", "agent1")
+    read = board.pr_facts
+
+    def moved(pr: int, cwd: str | None, repo: str | None) -> dict:
+        """The seat names PR 11 while outcome is reading PR 10."""
+        b(run, "note", "T1", "11 replaces 10", "--pr", "11", "--seat", "agent1")
+        return read(pr, cwd, repo)
+
+    monkeypatch.setattr(board, "pr_facts", moved)
+    assert b(run, "outcome", "T1", "--seat", "orchestrator") == 1
+    assert "changed while PR 10 was read" in capsys.readouterr().err
+    got = tickets(run)["T1"]
+    assert (got["outcome"], got["pr"]) == (None, 11)
+
+
+def test_a_replacement_pr_is_backfilled_and_not_charged_the_old_prs_regression(run, monkeypatch, capsys):
+    github(monkeypatch, {10: (True, ["a"], []), 11: (True, ["b"], [])})
+    b(run, "add", "first", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    b(run, "put", "T1", "--pr", "10", "--seat", "agent1")
+    b(run, "outcome", "T1", "--seat", "orchestrator")
+    b(run, "regression", "T1", "sign-in fails since the merge", "--seat", "orchestrator")
+    b(run, "reopen", "T1", "redo it", "--seat", "orchestrator")
+    b(run, "take", "T1", "--seat", "agent4")
+    b(run, "put", "T1", "--pr", "11", "--seat", "agent4")
+    capsys.readouterr()
+    assert b(run, "backfill", "--seat", "orchestrator") == 0
+    assert "recorded 1 outcome" in capsys.readouterr().out
+    t1 = tickets(run)["T1"]
+    assert (t1["outcome"]["pr"], t1["grade"], t1["reason"]) == (11, "A", "1 round")
+    four = card_of(run, capsys)["seats"]["agent4"]
+    assert (four["regressions"], four["grade"]) == (0, "A")
+
+
 def test_a_regression_holds_the_new_pr_of_its_reopened_ticket(run, monkeypatch):
     github(monkeypatch, {10: (True, ["a"], [])})
     b(run, "add", "base", "--seat", "user")
