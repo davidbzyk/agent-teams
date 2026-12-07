@@ -1,8 +1,12 @@
 """shell_commands: the simple commands a Bash command line runs, read in one pass.
 
 Quoted text, comments, redirections, arithmetic and here-document bodies are not commands. What is
-inside `$(...)`, backticks, `<(...)` or a subshell is, and so is a here-document fed to a shell.
+inside `$(...)`, backticks, `<(...)` or a subshell is, and so is text the line hands to a shell:
+`bash -c '...'`, `eval '...'`, a here-document or a here-string. A wrapper (`env`, `timeout 60`,
+`xargs`) is read as the command it starts.
+
 Nothing is expanded or run: a variable stays as written, and a substitution's output reads as "".
+So a script file's contents, a variable's value and what a pipe feeds a shell are not seen.
 """
 
 from __future__ import annotations
@@ -15,10 +19,23 @@ from pathlib import Path
 Scope = tuple[int, ...]  # the subshells a command runs in, outermost first; () is the shell itself
 Command = tuple[list[str], Scope]
 
-SHELLS = {"bash", "sh", "zsh"}
-# what may stand before a command's own name
-PREFIXES = {"env", "exec", "nohup", "time", "command", "!", "{", "if", "then", "elif", "else",
-            "while", "until", "do"}  # fmt: skip
+SHELLS = {"bash", "dash", "sh", "zsh"}
+KEYWORDS = {"!", "{", "if", "then", "elif", "else", "while", "until", "do"}
+# a command that starts the command in its arguments -> its options that take a value
+WRAPPERS: dict[str, set[str]] = {
+    "caffeinate": {"-t", "-w"},
+    "command": set(),
+    "env": {"-u", "--unset", "-C", "--chdir"},
+    "exec": {"-a"},
+    "nice": {"-n", "--adjustment"},
+    "nohup": set(),
+    "setsid": set(),
+    "stdbuf": {"-i", "-o", "-e"},
+    "sudo": {"-u", "--user", "-g", "--group", "-D", "--chdir"},
+    "time": {"-f", "-o"},
+    "timeout": {"-k", "--kill-after", "-s", "--signal"},
+    "xargs": {"-a", "-d", "-E", "-I", "-L", "-n", "-P", "-s"},
+}
 WORD_ENDS = " \t\n;|&<>()"
 REDIRECT = re.compile(r"<<<|<<-?|&>>?|>>|[<>]&|<>|>\||[<>]")
 BACKTICKS = re.compile(r"`((?:\\.|[^`\\])*)`?", re.DOTALL)
@@ -28,18 +45,62 @@ ANSI_QUOTED = re.compile(r"\$'((?:\\.|[^'\\])*)'?", re.DOTALL)
 def simple_commands(text: str) -> list[Command]:
     """Each simple command in `text` as (words, scope), in the order the shell starts them, with
     leading assignments, wrappers and keywords dropped."""
-    out: list[Command] = []
-    Reader(text, out, count()).commands(())
-    return [(w, scope) for words, scope in out if (w := program(words))]
+    return list(followed(text, (), count()))
+
+
+def followed(text: str, scope: Scope, ids: Iterator[int]) -> Iterator[Command]:
+    """The commands of `text`, each followed by those in the text it hands to a shell."""
+    read: list[Command] = []
+    Reader(text, read, ids).commands(scope)
+    for words, at in read:
+        cmd = program(words)
+        if not cmd:
+            continue
+        yield cmd, at
+        if cmd[0] == "eval":  # in this same shell
+            yield from followed(" ".join(cmd[1:]), at, ids)
+        elif Path(cmd[0]).name in SHELLS:
+            flags, rest = shell_args(cmd[1:])
+            if "c" in flags and rest:
+                yield from followed(rest[0], (*at, next(ids)), ids)
 
 
 def program(words: list[str]) -> list[str]:
+    """`words` from the command they run: past assignments, keywords and wrappers."""
     i = 0
-    while i < len(words) and (
-        words[i] in PREFIXES or ("=" in words[i] and not words[i].startswith("-"))
-    ):
-        i += 1
+    while i < len(words):
+        word = words[i]
+        valued = WRAPPERS.get(name := Path(word).name)
+        if valued is not None:
+            i += 1
+            while i < len(words) and words[i].startswith("-"):
+                i += 2 if words[i] in valued else 1
+            i += name == "timeout"  # its duration
+        elif word in KEYWORDS or ("=" in word and not word.startswith("-")):
+            i += 1
+        else:
+            break
     return words[i:]
+
+
+def shell_args(args: list[str]) -> tuple[str, list[str]]:
+    """A shell's arguments as its one-letter flags and what follows its options."""
+    flags, i = "", 0
+    while i < len(args) and args[i][:1] in ("-", "+") and args[i] not in ("-", "--"):
+        long = args[i].startswith("--")
+        flags += "" if long else args[i][1:]
+        valued = args[i] in ("--rcfile", "--init-file") if long else args[i][-1] in "oO"
+        i += 2 if valued else 1
+    return flags, args[i + (args[i : i + 1] in (["-"], ["--"])) :]
+
+
+def reads_input(words: list[str]) -> bool:
+    """Whether `words` start a shell that runs what is on its standard input."""
+    cmd = program(words)
+    if not cmd or Path(cmd[0]).name not in SHELLS:
+        return False
+    flags, rest = shell_args(cmd[1:])
+    return "c" not in flags and ("s" in flags or not rest)
 
 
 class Reader:
@@ -181,6 +242,8 @@ class Reader:
         if m[0] in ("<<", "<<-") and raw:
             literal = any(q in raw for q in "'\"\\")
             self.docs.append((target, literal, m[0] == "<<-", words))
+        elif m[0] == "<<<" and reads_input(words):
+            Reader(target, self.out, self.ids).commands(self.sub(scope))
 
     def bodies(self, scope: Scope) -> None:
         """Read past the here-document bodies that start here."""
@@ -196,8 +259,7 @@ class Reader:
                     break
                 lines.append(line)
             body = Reader("\n".join(lines), self.out, self.ids)
-            cmd = program(words)
-            if cmd and Path(cmd[0]).name in SHELLS and all(a.startswith("-") for a in cmd[1:]):
+            if reads_input(words):
                 body.commands(self.sub(scope))
             elif not literal:
                 body.quoted(scope, "")

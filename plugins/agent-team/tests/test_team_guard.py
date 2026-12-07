@@ -73,6 +73,15 @@ def test_a_team_run_refuses_the_subagent_tools(run, tool):
     "cat <<EOF\n$(claude -p x)\nEOF",
     "cat <<'EOF'\ntext\nEOF\nclaude -p x",
     "echo $((1<<2))\nclaude -p x",
+    "bash -c 'claude -p review'",
+    "cd wt && bash -eo pipefail -c 'git diff | claude -p review'",
+    "zsh -lc \"sh -c 'codex exec x'\"",
+    "eval 'claude -p x'",
+    "bash <<< 'claude -p x'",
+    "bash -s arg <<'EOF'\nclaude -p x\nEOF",
+    "timeout -k 5 60 claude -p x",
+    "env -u FOO BAR=1 claude -p x",
+    "git ls-files | xargs -n 1 claude -p",
 ])  # fmt: skip
 def test_a_team_run_refuses_headless_agent_clis(run, command):
     got = guard(bash(command), run)
@@ -96,6 +105,12 @@ def test_a_team_run_refuses_headless_agent_clis(run, command):
     "cat <<A <<'B'\ngemini -p a\nA\nclaude -p b\nB",
     "git status  # then claude -p review; claude -p again",
     "args=(claude -p x)",
+    "args=(bash -c 'claude -p x')",
+    "bash -c 'echo \"claude -p x\"'",
+    "bash run.sh 'claude -p x'",
+    "cat <<< 'claude -p x'",
+    "command -v claude",
+    "timeout 60 git log -p",
 ])  # fmt: skip
 def test_other_commands_pass(run, command):
     assert guard(bash(command), run) is None
@@ -124,8 +139,11 @@ def test_a_push_from_a_stopped_tickets_branch_is_refused_until_a_redesign(
     assert guard(bash("git push", str(elsewhere)), run) is None
     for passed in (f"(cd {repo}); git push", f"x=$(cd {repo} && pwd); git push"):
         assert guard(bash(passed, str(elsewhere)), run) is None, passed  # only the subshell moved
-    got = guard(bash(f"(cd {repo} && git push)", str(elsewhere)), run)
-    assert got and got["permissionDecision"] == "deny"
+    for sub in (f"(cd {repo} && git push)", f"bash -c 'cd {repo} && git push'", f"eval 'cd {repo}'; git push"):
+        got = guard(bash(sub, str(elsewhere)), run)
+        assert got and got["permissionDecision"] == "deny", sub
+    passed = f"bash -c 'cd {repo}'; git push"
+    assert guard(bash(passed, str(elsewhere)), run) is None
     quoted = "git commit -m 'wip && git push later'"  # a push in quoted text is not a push
     assert guard(bash(quoted, str(repo)), run) is None
     b("ruling", "T1", "redesign", "track quoted values", "--seat", "orchestrator")

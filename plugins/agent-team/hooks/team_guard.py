@@ -6,7 +6,8 @@ There it refuses:
   - the Agent, Task and Workflow tools: the team is the network, so a seat starts no subagents;
   - a Bash command that starts a headless agent CLI (`claude -p`, `codex exec`, `cursor-agent -p`,
     `grok -p`, `gemini -p`, `pi -p`): the one local review per ticket runs through
-    scripts/review.py, which this check lets pass;
+    scripts/review.py, which this check lets pass. It reads the command line (shell_commands.py),
+    so a script file that starts one is not seen;
   - a `git push` from a branch whose ticket is held by the defect-class stop (`board.py finding`),
     until the orchestrator records `board.py ruling <id> redesign`.
 
