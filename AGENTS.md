@@ -43,8 +43,8 @@ Rules for any coding agent working in this repository. One sentence per rule; re
 2. One purpose per PR.
 3. Update a branch by rebasing onto `origin/main` and pushing with `--force-with-lease`; PRs are squash-merged.
 4. Validate every review finding against the code: a valid one is fixed in the PR with a test, and an invalid one is answered with the evidence and a short note at the flagged code, then resolved.
-6. Merge only the head commit every review has finished on: each review bot's summary names that commit as completed, the test suite passed on it locally (CI does not run it), and no thread is open; a quiet thread list before a review reports is a review still running.
 5. Every valid finding is fixed in the PR that raised it; there is no round limit and no follow-up PR. At the second finding of one defect class, stop patching and redesign that part in the same PR.
+6. Merge only the head commit every review has finished on: each review bot's summary names that commit as completed, the test suite passed on it locally (CI does not run it), and no thread is open; a quiet thread list before a review reports is a review still running.
 
 ## Agents
 

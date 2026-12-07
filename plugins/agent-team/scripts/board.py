@@ -188,7 +188,8 @@ OP_TEXT = {
     "reassign": "reassigned",
     "deduct": "deduction recorded",
 }
-RUNGS = ("LOW", "MEDIUM", "HIGH", "MAX")  # lowest first
+RUNGS = ("LOW", "MEDIUM", "HIGH", "XHIGH")  # lowest first
+TOP_EFFORTS = ("xhigh", "max")  # a seat launched at one of these may sit on XHIGH
 FINDINGS_STOP = 2  # findings of one defect class that stop the patching until a redesign ruling
 # The judged deductions a chief records with `grade --deduct`, as the run's report-cards.md lists
 # them: points off that ticket's grade for the seat named, or None for an automatic F.
@@ -540,18 +541,22 @@ def class_rung(run: Path, cls: str | None) -> str | None:
 
 
 def seat_rung(run: Path, seat: str) -> str | None:
-    """The rung the run's lineup puts `seat` on: its `rungs` key names seats by model_window.
-    None when the lineup has no rungs or does not place this seat."""
+    """The rung the run's lineup puts `seat` on: its `rungs` key names seats by model_window. A
+    model listed on XHIGH and on a lower rung sits on XHIGH only when its seat launches at xhigh
+    or max effort (`reasoning`), else on the highest lower rung that lists it. None when the
+    lineup has no rungs or does not place this seat."""
     try:
         rungs = json.loads((run / "lineup.json").read_text()).get("rungs")
     except (OSError, ValueError, AttributeError):
         return None
     if not isinstance(rungs, dict):
         return None
-    window = lineup_seat(run, seat).get("model_window") or seat
-    return next(
-        (r for r, names in rungs.items() if r in RUNGS and window in (names or [])), None
-    )
+    s = lineup_seat(run, seat)
+    window = s.get("model_window") or seat
+    listed = [r for r in reversed(RUNGS) if window in (rungs.get(r) or [])]
+    if len(listed) > 1 and str(s.get("reasoning") or "") not in TOP_EFFORTS:
+        listed = [r for r in listed if r != RUNGS[-1]]
+    return listed[0] if listed else None
 
 
 def above(run: Path, seat: str, t: dict[str, Any]) -> str | None:
@@ -1619,14 +1624,72 @@ READY_QUERY = (  # one line: gh passes it as a field
     " defaultBranchRef { name target { ... on Commit { oid statusCheckRollup { state } } } }"
     " pullRequest(number: $number) { state headRefOid"
     " commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }"
+    " reviews(last: 100) { nodes { author { login __typename } commit { oid } } }"
+    " comments(first: 100) { nodes { author { login __typename } body } }"
     " reviewThreads(first: 100, after: $threads) { nodes { isResolved }"
     " pageInfo { hasNextPage endCursor } } } } }"
 )
+# the machine-readable state a review bot keeps in its summary comment:
+# {"<review>": {"commit_sha": ..., "status": "completed" | "running" | ...}, ...}
+REVIEW_STATE = "codex-review-state:v1"
 
 
 def ready_page(variables: dict[str, Any], cwd: str | None, repo: str | None) -> dict[str, Any]:
     """One `gh api graphql` read of READY_QUERY."""
     return gh_graphql(variables, cwd, repo, query=READY_QUERY)
+
+
+def review_state(body: str) -> dict[str, Any] | None:
+    """The review state a bot's summary comment carries, None when it carries none."""
+    at = body.find(REVIEW_STATE)
+    if at < 0:
+        return None
+    try:
+        got, _ = json.JSONDecoder().raw_decode(body[at + len(REVIEW_STATE) :].lstrip())
+    except ValueError:
+        return None
+    return got if isinstance(got, dict) else None
+
+
+def unreviewed(pr: dict[str, Any]) -> list[str]:
+    """Why the PR's head is not reviewed yet, one reason per review bot. The reviewers are the bots
+    that left a review or a summary comment with a review state. A bot's summary state decides for
+    it: every review it lists must be completed at the head. A bot with no summary state needs a
+    review on the head commit. No reviewer at all is a reason too: an empty thread list is not a
+    finished review."""
+    head = pr["headRefOid"]
+    bots: set[str] = set()
+    at_head: set[str] = set()
+    states: dict[str, dict[str, Any]] = {}
+    for r in (pr.get("reviews") or {}).get("nodes") or []:
+        a = r.get("author") or {}
+        if a.get("__typename") == "Bot":
+            bots.add(a["login"])
+            if (r.get("commit") or {}).get("oid") == head:
+                at_head.add(a["login"])
+    for c in (pr.get("comments") or {}).get("nodes") or []:
+        a = c.get("author") or {}
+        state = review_state(str(c.get("body") or "")) if a.get("__typename") == "Bot" else None
+        if state is not None:
+            bots.add(a["login"])
+            states[a["login"]] = state
+    if not bots:
+        return ["no review bot has reported on it"]
+    why = []
+    for bot in sorted(bots):
+        if bot in states:
+            open_ = [
+                name
+                for name, v in states[bot].items()
+                if isinstance(v, dict)
+                and v.get("status")
+                and (v.get("status") != "completed" or v.get("commit_sha") != head)
+            ]
+            if open_:
+                why.append(f"{bot} has not finished its {', '.join(open_)} at the head")
+        elif bot not in at_head:
+            why.append(f"{bot} has not reviewed the head")
+    return why
 
 
 def rollup(commit: dict[str, Any] | None) -> str:
@@ -1636,7 +1699,8 @@ def rollup(commit: dict[str, Any] | None) -> str:
 
 def cmd_ready(run: Path, args: argparse.Namespace) -> int:
     """The facts a ready claim rests on, read from GitHub: the PR's head, its unresolved review
-    threads (every page), its checks at the head, and the default branch's checks. Exit 1 when
+    threads (every page), whether every review bot finished at the head (`unreviewed`), its checks
+    at the head, and the default branch's checks. Exit 1 when
     any of them says it is not ready, or the PR's ticket is held by the defect-class stop."""
     tickets = tickets_now(run)
     t = next((x for x in tickets.values() if str(x["pr"]) == str(args.pr)), None)
@@ -1663,7 +1727,9 @@ def cmd_ready(run: Path, args: argparse.Namespace) -> int:
     base = r.get("defaultBranchRef") or {}
     main_state = rollup(base.get("target"))
     print(f"PR {args.pr} ({p['state'].lower()}), head {p['headRefOid']}")
+    pending = unreviewed(p)
     print(f"  unresolved review threads: {unresolved}")
+    print(f"  reviews at the head: {'; '.join(pending) or 'every review bot finished'}")
     print(f"  checks at the head: {checks.lower()}")
     print(f"  {base.get('name') or 'default branch'}: {main_state.lower()}")
     if t:
@@ -1673,6 +1739,7 @@ def cmd_ready(run: Path, args: argparse.Namespace) -> int:
         nots.append(f"the PR is {p['state'].lower()}")
     if unresolved:
         nots.append(f"{plural(unresolved, 'review thread')} open")
+    nots.extend(pending)
     if checks not in ("SUCCESS", "none"):
         nots.append(f"checks {checks.lower()}")
     if main_state not in ("SUCCESS", "none"):
@@ -1760,6 +1827,8 @@ def cards(
                 for card in both(seat, was):
                     card["dropped"] += 1
                 failed((seat, was), tid, f"reassigned to {to}")
+            elif tid in dropped and dropped[tid][0] != to:
+                failed(dropped[tid], tid, f"dropped, reassigned to {to}")
             dropped.pop(tid, None)
             put.pop(tid, None)
             merged.discard(tid)

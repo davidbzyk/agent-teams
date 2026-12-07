@@ -30,10 +30,10 @@ Each seat runs in its own cmux local-tmux session named after its tab (`orchestr
 
 The seats come from the lanes' own roster, `lineups/lanes-roster.json`, the same seats as the Mac team's (a lineup's `without` drops one this Mac has no CLI for): Claude, Codex, Gemini, Grok and DeepSeek seats, so the report cards compare vendors on the same kind of issue. The run's `agents.json` (`T roster`) is the record of which lane runs which model; read it before assigning, since the roster can change.
 
-Each seat sits on one rung, from the lanes lineup's `rungs` (`lineups/lanes.json`), and each issue's class sets the rung it needs (agent-team's `docs/tiering.md` has the ladder and the classes). Read the issue's class before you start a lane, and record it: `B add ... --class <class>`.
+Each seat sits on one rung, from the lanes lineup's `rungs` (`lineups/lanes.json`; Opus, Neon and Sol are listed on XHIGH and HIGH, and a lane started at xhigh or max sits on XHIGH), and each issue's class sets the rung it needs (agent-team's `docs/tiering.md` has the ladder and the classes). Read the issue's class before you start a lane, and record it: `B add ... --class <class>`.
 
-- **MAX** (Opus, Gemini Neon): `hard` and `database` work: an unclear cause, interacting parts, a new interface, concurrency, migrations, triggers, locking, query plans, and anything touching auth, scoring or money. Also the redesign after a defect-class stop.
-- **HIGH** (Codex Sol): a larger `build` spec and fixes.
+- **XHIGH** (Opus, Gemini Neon, Codex Sol at xhigh): `hard` and `database` work: an unclear cause, interacting parts, a new interface, concurrency, migrations, triggers, locking, query plans, and anything touching auth, scoring or money. Also the redesign after a defect-class stop.
+- **HIGH** (Opus, Gemini Neon, Codex Sol at high): a larger `build` spec and fixes.
 - **MEDIUM** (Sonnet, Codex Terra, DeepSeek on pi, Grok 4.7, Gemini Hydrogen): `build` work with a known pattern or a settled plan.
 - **LOW** (Haiku, Codex Luna): `research`, data and `mechanical` work, and `watch`, which does `PR status` and `PR threads` summaries for the lanes' PRs, board upkeep and the memory check below, and writes nothing outside the run folder.
 - A higher rung may take a lower class when its own is idle; a lane never takes a class above its rung, and `B take` refuses one. A lane that finds its issue needs more asks you to hand it up before Stop 1.
@@ -56,7 +56,7 @@ Lanes and you start no subagents, agent teams, workflows or headless agents: the
 3. **Stop 1.** Read the plan with `head` and reply `approved` or with the one correction. Plans that touch production, data or anything the user reserved go to them as a `--human` block first.
 4. The lane builds, pushes and opens the PR after **Stop 2**, its diff summary.
 5. The lane carries the PR through its review rounds by agent-team's `review-findings` skill: it waits for every bot on its head (`watch` says when), fixes every valid finding in one push, gives each nit a one-line reply with no commit, and records each valid finding's defect class with `B finding <id> "<class>"`. `watch` reports when a PR is clean or stuck, so you never watch CI or read threads yourself.
-6. **The defect-class stop.** At the second finding of one class the board stops the issue: no more patches. Record `B ruling <id> redesign "<what changes>"`, and if the lane is below MAX, `B reassign <id> <a MAX lane> "<why>"`. The redesign lands in the same PR. There is no round limit and no follow-up PR for leftover findings.
+6. **The defect-class stop.** At the second finding of one class the board stops the issue: no more patches. Record `B ruling <id> redesign "<what changes>"`, and if the lane is below XHIGH, `B reassign <id> <a XHIGH lane> "<why>"`. The redesign lands in the same PR. There is no round limit and no follow-up PR for leftover findings.
 7. When the lane puts the ticket back, run the pre-merge checklist: read the whole diff yourself, run `B ready <pr>`, and squash-merge with `gh pr merge <n> --squash --match-head-commit <sha>` only when it says ready. If a merge to `main` deploys in your repo, treat it as a release. Then `B done <id>` and `B outcome <id>`. Lanes never merge.
 
 ## Grading a lane

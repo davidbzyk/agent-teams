@@ -7,8 +7,8 @@
   "board_port": 8798,
   "templates": "../templates/alert-triage",
   "rungs": {
-    "MAX": ["opus"],
-    "HIGH": ["sol"],
+    "XHIGH": ["opus", "sol"],
+    "HIGH": ["opus", "sol"],
     "MEDIUM": ["sonnet", "terra", "deepseek", "grok"],
     "LOW": ["haiku", "luna"]
   },

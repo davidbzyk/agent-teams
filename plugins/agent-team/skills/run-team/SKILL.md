@@ -66,7 +66,7 @@ Anything longer than a line goes in a file under `plans/`, and the line names it
 
 ## Seats by rung
 
-Every seat sits on one rung, named in the lineup's `rungs` key. `docs/tiering.md` has the ladder, and `team.toml` has the step classes (research, mechanical, build, hard, database, review, ruling) and the rung each needs. Assign a ticket to a seat on its class's rung, then by that seat's card for the class. A higher-rung seat may take a ticket when its own rung is busy; a lower one never does, and `board.py take` refuses it.
+Every seat sits on one rung, named in the lineup's `rungs` key; Opus, Neon and Sol are listed on XHIGH and HIGH both, and the seat's launch effort picks (xhigh or max is XHIGH). `docs/tiering.md` has the ladder, and `team.toml` has the step classes (research, mechanical, build, hard, database, review, ruling) and the rung each needs. Assign a ticket to a seat on its class's rung, then by that seat's card for the class. A higher-rung seat may take a ticket when its own rung is busy; a lower one never does, and `board.py take` refuses it.
 
 A seat may ask to hand a ticket up ("this touches migrations", "this needs judgment"). Answer that ask before any other message to that seat, and move the ticket up when it is right.
 
@@ -87,7 +87,7 @@ Keep as many seats busy as the machine allows. Measure cores, load and memory at
    - Merge with the head pinned (`gh pr merge <n> --squash --match-head-commit <sha>`), one PR at a time, only after the release before it succeeded. A failed release stops the line. A PR pushed with `--no-verify` is tested at its head before it merges.
 8. The seat has already put the ticket back (`board.py put <id> --pr N`) and taken the next one. You `T log` the merge, `board.py done <id>` (its dependents become ready), `board.py outcome <id>`, then `board.py grade <id> --deduct <code> "<event>"` for each judged deduction the run's `report-cards.md` lists, and update the epic README's lane-order row.
 
-**The defect-class stop.** For each valid finding, the seat fixing it names its defect class with `board.py finding <id> "<class>"`; the model names the class, code only counts. At the second finding of one class on a ticket, `board.py` refuses `take` and `ready` for that ticket, and the plugin's hook refuses a push to its branch, until you record `board.py ruling <id> redesign "<what changes>"`. Stop the patching, move the ticket to a MAX seat if it is not on one, and land the redesign in the same PR. Approving another patch of that class instead is an automatic F, for the seat and for you.
+**The defect-class stop.** For each valid finding, the seat fixing it names its defect class with `board.py finding <id> "<class>"`; the model names the class, code only counts. At the second finding of one class on a ticket, `board.py` refuses `take` and `ready` for that ticket, and the plugin's hook refuses a push to its branch, until you record `board.py ruling <id> redesign "<what changes>"`. Stop the patching, move the ticket to a XHIGH seat if it is not on one, and land the redesign in the same PR. Approving another patch of that class instead is an automatic F, for the seat and for you.
 
 **The idle sweep.** Each time you wake, read the board for seats idle past 30 minutes with an open ticket, and for seats whose last send did not say `delivered`. Fix each before you send new work. A takeover is `board.py reassign <id> <seat> "<why>"`, never a second assignment of a ticket someone still holds.
 

@@ -15,7 +15,7 @@ them by absolute path.
 | Role | Who | Does |
 | --- | --- | --- |
 | Orchestrator | the ruling seat | specs, plan and diff approvals, rulings, merges, grades. Never the runner. |
-| MAX | Opus at xhigh, Neon at xhigh | open approaches: security, egress, migrations, concurrency, bounced specs, second looks |
+| XHIGH | Opus, Neon, Sol at xhigh | open approaches: security, egress, migrations, concurrency, bounced specs, second looks |
 | HIGH | Opus, Neon, Sol at high | build to a settled spec, fix findings |
 | MEDIUM | Sonnet, Terra, DeepSeek, Grok | smaller settled specs and fixes |
 | LOW | Haiku, Luna at xhigh | clerk and runner work: PR watching, publish loops, trials, board upkeep |
@@ -67,7 +67,7 @@ grades, and are proposed as edits to this skill.
 
 ## Seats
 
-- `P2` MAX: open approaches and second looks; never bulk mechanical edits.
+- `P2` XHIGH: open approaches and second looks; never bulk mechanical edits.
 - `P3` HIGH and `P4` MEDIUM: build to the spec in the two stops; fix review findings in one pass; on a
   third review round with real findings, stop and write a design note before more patches.
 - `P5` LOW: clerk and runner work; never a security review or a design.

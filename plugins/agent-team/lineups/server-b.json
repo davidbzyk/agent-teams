@@ -11,8 +11,8 @@
   "host_repo": "~/Projects/agent-teams",
   "host_lineup": "~/Projects/agent-teams/plugins/agent-team/lineups/server-b.json",
   "rungs": {
-    "MAX": ["opus", "neon"],
-    "HIGH": ["sol"],
+    "XHIGH": ["opus", "neon", "sol"],
+    "HIGH": ["opus", "neon", "sol"],
     "MEDIUM": ["sonnet", "terra", "deepseek", "grok", "hydrogen"],
     "LOW": ["haiku", "luna"]
   }

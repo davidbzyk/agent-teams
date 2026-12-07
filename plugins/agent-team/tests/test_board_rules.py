@@ -32,7 +32,7 @@ LINEUP = {
         "agent2": {"model_window": "sonnet"},
         "agent3": {"model_window": "haiku"},
     },
-    "rungs": {"MAX": ["opus"], "HIGH": [], "MEDIUM": ["sonnet"], "LOW": ["haiku"]},
+    "rungs": {"XHIGH": ["opus"], "HIGH": [], "MEDIUM": ["sonnet"], "LOW": ["haiku"]},
 }
 TEAM = """max_pr_lines = 100
 [steps.research]
@@ -40,7 +40,7 @@ rung = "LOW"
 [steps.build]
 rung = "MEDIUM"
 [steps.database]
-rung = "MAX"
+rung = "XHIGH"
 [steps.ruling]
 tabs = ["orchestrator"]
 """
@@ -83,17 +83,42 @@ def test_a_seat_never_takes_a_class_above_its_rung_and_a_higher_one_may_help(
     assert b(run, "add", "page copy", "--class", "build", "--seat", "orchestrator") == 0
     assert b(run, "take", "T1", "--seat", "agent2") == 1
     assert (
-        "T1 is database work, rung MAX; agent2 is on MEDIUM" in capsys.readouterr().err
+        "T1 is database work, rung XHIGH; agent2 is on MEDIUM" in capsys.readouterr().err
     )
     assert b(run, "take", "--seat", "agent2") == 0  # the first ready one it may take
     assert tickets(run)["T2"]["seat"] == "agent2"
     assert b(run, "take", "--seat", "agent3") == 1  # nothing at or below LOW is ready
-    assert b(run, "take", "T1", "--seat", "agent1") == 0  # MAX takes MAX
+    assert b(run, "take", "T1", "--seat", "agent1") == 0  # XHIGH takes XHIGH
     assert b(run, "add", "more copy", "--class", "build", "--seat", "orchestrator") == 0
     assert b(run, "put", "T1", "--done", "--seat", "agent1") == 0
     assert (
         b(run, "take", "T3", "--seat", "agent1") == 0
     )  # a higher rung may take a lower class
+
+
+@pytest.mark.parametrize(
+    ("reasoning", "rung"), [("xhigh", "XHIGH"), ("max", "XHIGH"), ("high", "HIGH"), (None, "HIGH")]
+)
+def test_a_model_on_both_top_rungs_sits_where_its_launch_effort_puts_it(run, capsys, reasoning, rung):
+    lineup = json.loads(json.dumps(LINEUP))
+    lineup["rungs"]["HIGH"] = ["opus"]
+    if reasoning:
+        lineup["agents"]["agent1"]["reasoning"] = reasoning
+    (run / "lineup.json").write_text(json.dumps(lineup))
+    assert board.seat_rung(run, "agent1") == rung
+    assert b(run, "add", "guard the DML", "--class", "database", "--seat", "orchestrator") == 0
+    if rung == "XHIGH":
+        assert b(run, "take", "T1", "--seat", "agent1") == 0
+    else:
+        assert b(run, "take", "T1", "--seat", "agent1") == 1
+        assert "rung XHIGH; agent1 is on HIGH" in capsys.readouterr().err
+
+
+def test_a_model_only_on_xhigh_stays_there_whatever_its_effort(run):
+    lineup = json.loads(json.dumps(LINEUP))
+    lineup["agents"]["agent1"]["reasoning"] = "high"
+    (run / "lineup.json").write_text(json.dumps(lineup))
+    assert board.seat_rung(run, "agent1") == "XHIGH"
 
 
 def test_a_class_must_be_one_of_the_runs_steps_and_only_a_chief_changes_it(run, capsys):
@@ -158,6 +183,15 @@ def test_the_second_finding_of_one_class_stops_the_ticket_until_a_redesign_rulin
     t = tickets(run)["T1"]
     assert (t["stop"], t["findings"]) == (None, [])
     assert b(run, "take", "T1", "--seat", "agent2") == 0
+
+
+def test_reassigning_a_dropped_ticket_keeps_the_dropped_attempts_f(run):
+    b(run, "add", "guard", "--class", "build", "--seat", "orchestrator")
+    b(run, "take", "T1", "--seat", "agent2")
+    assert b(run, "drop", "T1", "out of time", "--seat", "agent2") == 0
+    assert b(run, "reassign", "T1", "agent1", "dropped", "--seat", "orchestrator") == 0
+    reasons = [(i["grade"], i["reason"]) for i in card(run, "agent2")["items"]]
+    assert reasons == [("F", "dropped, reassigned to agent1")]
 
 
 def test_a_reassigned_ticket_moves_to_the_new_seat_and_fails_the_old_attempt(
@@ -330,15 +364,34 @@ def test_import_epic_records_each_specs_class_and_warns_on_size(run, capsys):
         "build",
         None,
     )
-    assert b(run, "take", "01", "--seat", "agent2") == 1  # database work stays on MAX
+    assert b(run, "take", "01", "--seat", "agent2") == 1  # database work stays on XHIGH
     (epic_dir / "04-x.md").write_text(SPEC.format(pr="04", extra="class: astrology\n"))
     assert b(run, "import-epic", str(epic_dir), "--seat", "orchestrator") == 2
     assert "04-x.md: 'astrology' is not a step class" in capsys.readouterr().err
 
 
-def ready_github(monkeypatch, threads: list[bool], checks: str, main: str) -> list:
-    """Serve READY_QUERY the way GitHub does, two review threads a page."""
+BOT = {"login": "review-bot", "__typename": "Bot"}
+
+
+def summary(**reviews: tuple[str, str]) -> dict:
+    """A bot's summary comment carrying its review state, {review: (commit, status)}."""
+    state = {k: {"commit_sha": sha, "status": st} for k, (sha, st) in reviews.items()}
+    return {"author": BOT, "body": f"<!-- {board.REVIEW_STATE} {json.dumps(state)} -->\nSummary"}
+
+
+def ready_github(
+    monkeypatch,
+    threads: list[bool],
+    checks: str,
+    main: str,
+    reviews: list | None = None,
+    comments: list | None = None,
+) -> list:
+    """Serve READY_QUERY the way GitHub does, two review threads a page. By default one bot has
+    reviewed the head."""
     calls = []
+    if reviews is None:
+        reviews = [{"author": BOT, "commit": {"oid": "abc123"}}]
 
     def fake(variables: dict, cwd, repo) -> dict:
         calls.append(variables)
@@ -351,6 +404,8 @@ def ready_github(monkeypatch, threads: list[bool], checks: str, main: str) -> li
             "commits": {
                 "nodes": [{"commit": {"statusCheckRollup": {"state": checks}}}]
             },
+            "reviews": {"nodes": reviews},
+            "comments": {"nodes": comments or []},
             "reviewThreads": {"nodes": nodes, "pageInfo": info},
         }
         base = {
@@ -377,6 +432,41 @@ def test_ready_reads_every_thread_page_and_says_what_is_not_ready(
     ready_github(monkeypatch, [True] * 5, "SUCCESS", "SUCCESS")
     assert b(run, "ready", "7") == 0
     assert "PR 7 is ready at abc123" in capsys.readouterr().out
+
+
+LINK = {"author": {"login": "tracker", "__typename": "Bot"}, "body": "Linked to ENG-1"}
+HUMAN = {"login": "someone", "__typename": "User"}
+
+
+@pytest.mark.parametrize(
+    ("reviews", "comments", "why"),
+    [
+        ([], [LINK], "no review bot has reported on it"),
+        ([{"author": HUMAN, "commit": {"oid": "abc123"}}], [], "no review bot has reported"),
+        ([{"author": BOT, "commit": {"oid": "old"}}], [], "review-bot has not reviewed the head"),
+        (
+            [{"author": BOT, "commit": {"oid": "abc123"}}],
+            [summary(code=("abc123", "completed"), security=("abc123", "running"))],
+            "review-bot has not finished its security at the head",
+        ),
+        ([], [summary(code=("old", "completed"))], "review-bot has not finished its code"),
+    ],
+)
+def test_ready_needs_every_review_bot_finished_at_the_head(
+    run, monkeypatch, capsys, reviews, comments, why
+):
+    ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", reviews, comments)
+    assert b(run, "ready", "7") == 1
+    assert why in capsys.readouterr().err
+
+
+def test_ready_takes_a_bots_completed_summary_at_the_head_with_no_review(
+    run, monkeypatch, capsys
+):
+    done = summary(code=("abc123", "completed"), security=("abc123", "completed"))
+    ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", [], [done, LINK])
+    assert b(run, "ready", "7") == 0
+    assert "every review bot finished" in capsys.readouterr().out
 
 
 def test_ready_refuses_a_pr_whose_ticket_is_stopped(run, monkeypatch, capsys):

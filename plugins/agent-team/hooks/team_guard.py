@@ -99,16 +99,28 @@ def headless(text: str) -> str | None:
     return None
 
 
-def pushes(text: str) -> bool:
+def push_dirs(text: str, cwd: str) -> list[str]:
+    """The directory each `git push` in `text` runs in: `cwd`, moved by every `cd` or `pushd`
+    before it and by the push's own `git -C`. A `cd -` is not followed."""
+    here, out = Path(cwd), []
     for w in commands(text):
-        if Path(w[0]).name != "git":
+        name = Path(w[0]).name
+        if name in ("cd", "pushd"):
+            if len(w) == 1:
+                here = Path.home()
+            elif w[1] != "-":
+                here = here / Path(w[1]).expanduser()
             continue
-        rest = w[1:]
+        if name != "git":
+            continue
+        rest, at = w[1:], here
         while rest and rest[0] in ("-C", "-c"):
+            if rest[0] == "-C" and len(rest) > 1:
+                at = at / Path(rest[1]).expanduser()
             rest = rest[2:]
         if rest and rest[0] == "push":
-            return True
-    return False
+            out.append(str(at))
+    return out
 
 
 def stopped_branch(run: Path, cwd: str) -> str | None:
@@ -151,9 +163,9 @@ def main() -> int:
             f"`{cli}` starts a headless agent, which a team run does not use. The one local "
             "review per ticket is `python3 <plugin>/scripts/review.py <ticket>`."
         )
-    if pushes(text):
+    for where in push_dirs(text, str(call.get("cwd") or os.getcwd())):
         try:
-            why = stopped_branch(Path(run), str(call.get("cwd") or os.getcwd()))
+            why = stopped_branch(Path(run), where)
         except (
             board.BoardError,
             pg.PgError,

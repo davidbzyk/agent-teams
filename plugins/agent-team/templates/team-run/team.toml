@@ -29,17 +29,17 @@ tabs = []
 
 [steps.hard]
 does = "specs whose approach is still open, security, concurrency, anything a build seat bounced, a redesign after a defect-class stop"
-rung = "MAX"
+rung = "XHIGH"
 tabs = []
 
 [steps.database]
 does = "SQL, migrations, triggers, locking, guards on queries, index and query-plan work (skills/database-work)"
-rung = "MAX"
+rung = "XHIGH"
 tabs = []
 
 [steps.review]
 does = "independent review of a seat's diff before its PR"
-rung = "MAX"
+rung = "XHIGH"
 tabs = []
 rule = "never the builder's own seat; a different model family when the team has one"
 

@@ -1,5 +1,6 @@
-"""Every lineup's `rungs`: one rung per seat, so the lanes a team starts are fixed, and the
-names are the roster's `model_window`s, so a rung never names a seat the lineup lacks."""
+"""Every lineup's `rungs`: each seat on one rung, or on XHIGH and HIGH both, where its launch effort
+picks, so the lanes a team starts are fixed; and the names are the roster's `model_window`s, so a
+rung never names a seat the lineup lacks."""
 
 from __future__ import annotations
 
@@ -18,15 +19,17 @@ LINEUPS = sorted(
     for p in [*(PLUGINS / "agent-team" / "lineups").glob("*.json"), *(PLUGINS / "issue-lanes" / "lineups").glob("*.json")]
     if not p.stem.endswith("roster")
 )
-RUNGS = ["MAX", "HIGH", "MEDIUM", "LOW"]
+RUNGS = ["XHIGH", "HIGH", "MEDIUM", "LOW"]
 
 
 @pytest.mark.parametrize("path", LINEUPS, ids=lambda p: p.stem)
-def test_every_seat_sits_on_exactly_one_rung(path):
+def test_every_seat_sits_on_one_rung_or_on_both_top_rungs(path):
     _, seats = orchestra.load_lineup(path)
     rungs = json.loads(path.read_text())["rungs"]
     assert list(rungs) == RUNGS
-    named = [name for rung in RUNGS for name in rungs[rung]]
-    assert len(named) == len(set(named)), f"a seat on two rungs in {path.name}"
+    for name in {n for names in rungs.values() for n in names}:
+        on = [r for r in RUNGS if name in rungs[r]]
+        assert len(on) == 1 or on == ["XHIGH", "HIGH"], f"{name} on {on} in {path.name}"
+    named = {n for names in rungs.values() for n in names}
     windows = {s["model_window"] for s in seats if s["role"] != "orchestrator"}
-    assert set(named) == windows
+    assert named == windows

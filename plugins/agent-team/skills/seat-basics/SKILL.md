@@ -31,8 +31,10 @@ Each item here cost a seat a turn or more in an earlier run.
 - Run the tests again after your last edit, every time, before you say they pass. "Tests pass" from
   before an edit is a rubric deduction (`untested-claim`).
 - Say what you ran, with its output, and list what you did not run as not verified.
-- A connection string, a read-only role or a fact you found earlier goes in your ticket's notes
-  (`board.py note`), so you never grep your own transcript for it.
+- A read-only role's name, where a secret lives (an env var or file name) or a fact you found
+  earlier goes in your ticket's notes (`board.py note`), so you never grep your own transcript for
+  it. Never a password, token or full connection string: notes are stored in the run and served on
+  its board page.
 
 ## Actions that need a yes
 

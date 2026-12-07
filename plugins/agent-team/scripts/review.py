@@ -12,7 +12,8 @@ and records why. After that, CI and the review bots on GitHub review each push.
 
 The plugin's team hook refuses other headless agent CLIs in a team run; this script is the way
 through for this one review. RUN_DIR defaults to env TEAM_RUN and SEAT to env TEAM_SEAT.
-Exit 0 reviewed, 1 refused (already reviewed), 2 bad input.
+A review is recorded only when the reviewer exits 0, so a failed one can be run again.
+Exit 0 reviewed, 1 refused (already reviewed), 2 bad input, else the reviewer's own exit code.
 """
 
 from __future__ import annotations
@@ -73,23 +74,37 @@ def main(argv: list[str] | None = None) -> int:
             raise board.BoardError(f"{t['id']} has no changes against {args.base}")
         why = board.one_line(args.again, "why") if args.again else None
         text = f"local review by {MODEL}" + (f", again: {why}" if why else "")
-        board.change(
-            run, lambda _: [board.event(seat, "note", t["id"], text=text, review=True)]
-        )
     except board.Refused as e:
         print(f"refused: {e}", file=sys.stderr)
         return 1
     except board.BoardError as e:
         print(f"review: {e}", file=sys.stderr)
         return 2
-    r = subprocess.run(
-        ["claude", "-p", "--model", MODEL, "--disallowedTools", "Agent,Task,Workflow"],
-        input=PROMPT + diff,
-        text=True,
-        cwd=wt,
-        check=False,
-    )
-    return r.returncode
+    try:
+        r = subprocess.run(
+            ["claude", "-p", "--model", MODEL, "--disallowedTools", "Agent,Task,Workflow"],
+            input=PROMPT + diff,
+            text=True,
+            cwd=wt,
+            check=False,
+        )
+    except OSError as e:
+        print(f"review: the reviewer did not start ({e}); nothing recorded", file=sys.stderr)
+        return 2
+    if r.returncode != 0:
+        print(
+            f"review: the reviewer exited {r.returncode}; nothing recorded, so run it again",
+            file=sys.stderr,
+        )
+        return r.returncode
+    try:
+        board.change(
+            run, lambda _: [board.event(seat, "note", t["id"], text=text, review=True)]
+        )
+    except board.BoardError as e:
+        print(f"review: reviewed, but the board did not record it: {e}", file=sys.stderr)
+        return 2
+    return 0
 
 
 if __name__ == "__main__":

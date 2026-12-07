@@ -5,7 +5,7 @@ description: "Use for any team ticket of the database class, or any ticket that 
 
 # Database work
 
-Database tickets are MAX work (`team.toml`'s `database` class). A MEDIUM or LOW seat that finds its
+Database tickets are XHIGH work (`team.toml`'s `database` class). A MEDIUM or LOW seat that finds its
 ticket touches migrations, triggers, locking or a query plan hands it up before Stop 1. In the run
 this skill came from, database guards and migrations on MEDIUM and LOW seats grew into a five-PR
 chain of about 11,700 lines; the one HIGH seat that read these references first measured read-only,

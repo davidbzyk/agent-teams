@@ -97,6 +97,12 @@ def test_a_push_from_a_stopped_tickets_branch_is_refused_until_a_redesign(
         got["permissionDecision"] == "deny"
         and "2 findings of 'quoting'" in got["permissionDecisionReason"]
     )
+    elsewhere = tmp_path / "main-checkout"
+    subprocess.run(["git", "init", "-q", "-b", "main", str(elsewhere)], check=True)
+    for moved in (f"cd {repo} && git push", f"git -C {repo} push", "cd ../repo; git push"):
+        got = guard(bash(moved, str(elsewhere)), run)
+        assert got and got["permissionDecision"] == "deny", moved
+    assert guard(bash("git push", str(elsewhere)), run) is None
     b("ruling", "T1", "redesign", "track quoted values", "--seat", "orchestrator")
     assert guard(bash("git push", str(repo)), run) is None
 
@@ -137,13 +143,17 @@ def test_review_runs_sonnet_once_per_ticket_and_again_only_with_a_reason(
     bin_ = tmp_path / "bin"
     bin_.mkdir()
     seen = tmp_path / "argv"
-    (bin_ / "claude").write_text(
-        f'#!/bin/sh\necho "$@" > {seen}\ncat > /dev/null\necho no defects\n'
-    )
+    (bin_ / "claude").write_text("#!/bin/sh\ncat > /dev/null\nexit 42\n")
     (bin_ / "claude").chmod(0o755)
     monkeypatch.setenv("PATH", f"{bin_}{os.pathsep}{os.environ['PATH']}")
     git("add", "-A")
     argv = ["--run", str(run), "--seat", "agent1", "T1", "--base", "main"]
+    assert review.main(argv) == 42  # a reviewer that fails records no review
+    assert "nothing recorded" in capsys.readouterr().err
+    assert not [e for e in board.read_events(run)[0] if e.get("review")]
+    (bin_ / "claude").write_text(
+        f'#!/bin/sh\necho "$@" > {seen}\ncat > /dev/null\necho no defects\n'
+    )
     assert review.main(argv) == 0
     assert seen.read_text().split() == [
         "-p",
