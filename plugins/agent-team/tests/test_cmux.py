@@ -16,7 +16,9 @@ import team as ht
 
 # Records every call to calls.jsonl. read-screen serves screens/<surface>.txt (exit 1 for surfaces in
 # `missing`); send exits 1 for surfaces in `drafts` (cmux refuses to type over a draft); send-key
-# enter on a surface in `starts` makes its screen busy; tree serves tree.json. agent message stores
+# enter on a surface in `starts` makes its screen busy, on one in `opens` paints $FAKE_CMUX_MENU (and
+# a forced one paints $FAKE_CMUX_AFTER, else an empty prompt) and on one in `refuses` fails unless
+# forced, as cmux does into an open dialog; tree serves tree.json. agent message stores
 # the message in messages.json and answers like cmux --json (state queued); the stored state is
 # delivered for surfaces in `wakes`, failed for `fails`, else queued; it exits 1 for `muted`.
 # agent inbox serves the stored messages for --surface, newest first.
@@ -48,8 +50,14 @@ elif cmd == "send":
         sys.stderr.write("Error: the prompt holds a draft\n")
         sys.exit(1)
 elif cmd == "send-key":
+    screen, forced = state / "screens" / (surface() + ".txt"), "--force" in argv
+    if surface() in listed("opens"):
+        screen.write_text(os.environ.get("FAKE_CMUX_AFTER", "> \n") if forced else os.environ["FAKE_CMUX_MENU"])
+    if surface() in listed("refuses") and not forced:
+        sys.stderr.write("Error: waiting on a question or dialog\n")
+        sys.exit(1)
     if surface() in listed("starts"):
-        (state / "screens" / (surface() + ".txt")).write_text(os.environ["FAKE_CMUX_BUSY"])
+        screen.write_text(os.environ["FAKE_CMUX_BUSY"])
 elif cmd == "tree":
     sys.stdout.write((state / "tree.json").read_text())
 elif cmd == "agent" and argv[1] == "message":
@@ -79,6 +87,30 @@ else:
 IDLE = "earlier output\n\n> \n  ? for shortcuts\n"
 BUSY = "working\n  ⏵⏵ bypass permissions on · esc to interrupt\n"
 CODEX_BUSY = "output\n\n  gpt-6.2-sol high · Working · ~/x\n"
+# What read-screen showed: Codex 0.174.0 after /new and Enter, and Antigravity after /clear was typed
+# (its rows past the first are that Mac's own commands, so one stands in here).
+CODEX_MENU = (
+    "  Where should the new conversation run?\n"
+    "› 1. Use current Git worktree  Keep using the current working directory\n"
+    "  2. Create new Git worktree   Create a separate checkout of this repository in another directory\n"
+    "  enter select · esc back\n"
+)
+CODEX_ROW_2 = CODEX_MENU.replace("› 1.", "  1.").replace("  2. Create", "› 2. Create")
+CODEX_QUOTED = CODEX_MENU + "\n› \n  gpt-6.2-sol high · ~/x\n"
+AGY_MENU = (
+    "───────────────\n"
+    "> /clear\n"
+    "───────────────\n"
+    "> /clear            Clear conversation and start a new one\n"
+    "  /other            Another command\n"
+    "   ↓ 27 more\n"
+    "  ↑/↓ Navigate · enter Select · tab Complete\n"
+    "esc to cancel                                  auto · model\n"
+)
+AGY_ROW_2 = AGY_MENU.replace(
+    "> /clear            Clear", "  /clear            Clear"
+).replace("  /other ", "> /other ")
+AGY_DRAFT = AGY_MENU.replace("> /clear\n", "> notes /clear\n")
 ROSTER = {
     "run": "mac-1",
     "transport": "cmux",
@@ -355,6 +387,94 @@ def test_clear_types_the_slash_command_unpasted_then_enter(env, capsys):
     assert capsys.readouterr().out.strip() == "cleared codex1 (/new)"
 
 
+def agy_seat(env):
+    """An Antigravity seat, agy1, on surface:4."""
+    seat = {
+        "tab_title": "agy1",
+        "surface": "surface:4",
+        "model": "agy",
+        "command": "agy",
+    }
+    roster = {**ROSTER, "agents": {**ROSTER["agents"], "agy1": seat}}
+    (env.run / "agents.json").write_text(json.dumps(roster))
+
+
+def opens_menu(env, monkeypatch, surface, menu, refused=False):
+    """The seat's Enter opens `menu`; cmux refuses that Enter when `refused`; a forced Enter closes it."""
+    monkeypatch.setenv("FAKE_CMUX_MENU", menu)
+    listed(env, "opens", surface)
+    if refused:
+        listed(env, "refuses", surface)
+
+
+def forced(env):
+    """The Enters that went in with --force."""
+    return [c for c in sent(env) if "--force" in c]
+
+
+def test_clear_presses_enter_on_the_menu_codex_opens(env, capsys, monkeypatch):
+    opens_menu(env, monkeypatch, "surface:3", CODEX_MENU)
+    assert team(env, "clear", "codex1") == 0
+    assert sent(env) == [
+        ["send", "--surface", "surface:3", "--", "/new"],
+        ["send-key", "--surface", "surface:3", "enter"],
+        ["send-key", "--force", "--surface", "surface:3", "enter"],
+    ]
+    assert capsys.readouterr().out.strip() == "cleared codex1 (/new)"
+
+
+def test_clear_forces_the_enter_cmux_refused_at_agys_command_list(
+    env, capsys, monkeypatch
+):
+    agy_seat(env)
+    opens_menu(env, monkeypatch, "surface:4", AGY_MENU, refused=True)
+    assert team(env, "clear", "agy1") == 0
+    assert forced(env) == [["send-key", "--force", "--surface", "surface:4", "enter"]]
+    assert capsys.readouterr().out.strip() == "cleared agy1 (/clear)"
+
+
+@pytest.mark.parametrize(
+    "seat,surface,menu,refused",
+    [
+        ("codex1", "surface:3", CODEX_ROW_2, False),
+        ("codex1", "surface:3", CODEX_QUOTED, False),
+        ("agy1", "surface:4", AGY_ROW_2, True),
+        ("agy1", "surface:4", AGY_DRAFT, True),
+    ],
+)
+def test_clear_forces_enter_only_on_the_wanted_row_at_the_end_of_the_screen(
+    env, capsys, monkeypatch, seat, surface, menu, refused
+):
+    agy_seat(env)
+    opens_menu(env, monkeypatch, surface, menu, refused)
+    assert team(env, "clear", seat) == 1
+    assert "did not finish" in capsys.readouterr().err
+    assert forced(env) == []
+
+
+def test_clear_says_so_when_the_menu_is_still_up_after_its_one_forced_enter(
+    env, capsys, monkeypatch
+):
+    opens_menu(env, monkeypatch, "surface:3", CODEX_MENU)
+    monkeypatch.setenv("FAKE_CMUX_AFTER", CODEX_MENU)
+    assert team(env, "clear", "codex1") == 1
+    assert "did not finish" in capsys.readouterr().err
+    assert len(forced(env)) == 1
+
+
+def test_a_refused_enter_with_no_menu_on_screen_fails_as_it_always_did(env, capsys):
+    agy_seat(env)
+    listed(env, "refuses", "surface:4")
+    assert team(env, "clear", "agy1") == 2
+    assert "cmux send-key enter failed" in capsys.readouterr().err
+    assert forced(env) == []
+
+
+def test_a_claude_seat_is_not_read_after_its_clear(env, capsys):
+    assert team(env, "clear", "opus1") == 0
+    assert [c[0] for c in calls(env)][-2:] == ["send", "send-key"]
+
+
 def relay_roster(env):
     """The roster of seats orchestra started on another Mac with cmux ssh."""
     (env.run / "agents.json").write_text(json.dumps({**ROSTER, "ssh": "studio"}))
@@ -481,6 +601,23 @@ def test_a_pi_seat_is_busy_while_working_shows_and_clears_with_new(
         "--text",
         "/new",
     ]
+
+
+def test_a_codex_seat_over_cmux_tui_gets_its_second_enter_on_the_menu(
+    env, capsys, monkeypatch
+):
+    tui(env, monkeypatch)
+    roster = {
+        "transport": "cmux-tui",
+        "tui_session": "lanes",
+        "agents": {"opus1": {"tab_title": "opus1", "command": "codex"}},
+    }
+    (env.run / "agents.json").write_text(json.dumps(roster))
+    screen(env, "term_1", CODEX_MENU)  # the fake's screen does not change on Enter
+    assert team(env, "clear", "opus1") == 1
+    assert "did not finish" in capsys.readouterr().err
+    enter = ["--session", "lanes", "terminal", "term_1", "keys", "enter"]
+    assert tui_calls(env).count(enter) == 2
 
 
 def test_on_the_seats_mac_a_seat_never_types_into_its_own_terminal(

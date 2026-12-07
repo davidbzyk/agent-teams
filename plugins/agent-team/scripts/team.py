@@ -48,7 +48,13 @@ still queued at an idle seat exits 1 (its Claude is not running through cmux's w
 permission or question prompt is open); failed exits 1 with the reason. A busy codex seat gets a
 message too (it takes it when its turn stops); an idle codex, and any other harness, gets the line
 typed (`cmux send --paste`, then `cmux send-key enter` as its own call, then its screen is read
-again). clear always types its slash command. cmux never sends or clears into the caller's own
+again). clear always types its slash command, then reads the screen once. Codex's `/new` opens
+"Where should the new conversation run?" and agy's `/clear` opens its command list; when that menu
+ends the screen with the row Enter picks highlighted (codex `1. Use current Git worktree`, agy
+`/clear` alone in the prompt and first), clear presses Enter once more (cmux: `send-key --force`,
+which cmux needs into an open dialog) and reads again. Another row highlighted, the menu above other
+output, or the menu still up after that Enter presses nothing more and exits 1 "did not finish". A
+harness with no row in CLEAR_MENU is not read. cmux never sends or clears into the caller's own
 surface. inbox lists a seat's agent messages and their states. A message with a newline,
 or over 600 characters, is written to RUN_DIR/msgs/<utc>-<tab>.md and one pointer line is sent
 instead, because a newline would submit early. Every send is appended to RUN_DIR/messages.jsonl.
@@ -76,7 +82,7 @@ median minutes from started to ended.
 tmux is `$TEAM_TMUX` (default `tmux`) with `-L <tmux_socket>`; cmux is `$TEAM_CMUX` (default
 the app's own binary, `$CMUX_BUNDLED_CLI_PATH`, else `cmux`). `$TEAM_PAUSE` is the seconds between
 text and Enter (default 1), `$TEAM_VERIFY_WAIT` the seconds before a cmux seat's screen is read
-again (default 3). Exit 0 ok, 1 refused or a problem found, 2 usage or environment.
+again, and before clear reads a menu (default 3). Exit 0 ok, 1 refused or a problem found, 2 usage or environment.
 """
 
 from __future__ import annotations
@@ -131,6 +137,26 @@ BUSY_LINE = {
         rf"{SPINNER} Working\b"
     ),  # pi 1.5: "── ⠧ Working ───" over the prompt
 }
+# The menu a harness's clear command opens (captured live): a line that names it anywhere on screen,
+# and the whole menu as it must end the screen with the row Enter picks highlighted.
+CLEAR_MENU = {
+    "codex": (  # 0.174.0: /new asks where the new conversation runs
+        re.compile(r"Where should the new conversation run\?"),
+        re.compile(
+            r"Where should the new conversation run\?\n"
+            r"\s*› 1\. Use current Git worktree[^\n]*\n"
+            r"(?:[^\n]*\n)*?\s*enter select · esc back\Z"
+        ),
+    ),
+    "agy": (  # /clear opens the command list with /clear alone in the prompt and first
+        re.compile(r"enter Select · tab Complete"),
+        re.compile(
+            r"─+\n\s*> /clear\n\s*─+\n\s*> /clear\s{2,}[^\n]*\n"
+            r"(?:[^\n]*\n)*?\s*↑/↓ Navigate · enter Select · tab Complete\n"
+            r"\s*esc to cancel[^\n]*\Z"
+        ),
+    ),
+}
 # A character that must never reach a pane: C0 controls except tab and newline, DEL, C1, LS and PS.
 CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f\x80-\x9f\u2028\u2029]")
 LOCK_WAIT = 60  # seconds to wait for another sender to finish in the same pane
@@ -166,6 +192,10 @@ TEMPLATE_DIR = Path(__file__).resolve().parents[1] / "templates" / "team-run"
 
 class TeamError(Exception):
     """Usage or environment problem: exit 2."""
+
+
+class EnterRefused(TeamError):
+    """cmux refused the Enter after a typed line, as it does into an open dialog: exit 2."""
 
 
 class Refused(Exception):
@@ -338,12 +368,16 @@ class Tmux:
         if self.run("send-keys", "-t", target, "C-u").returncode != 0:
             raise TeamError(f"tmux send-keys C-u failed for {target}")
 
+    def enter(self, target: str, force: bool = False) -> bool:
+        """Press Enter; True when it went in. Only cmux refuses one, so `force` means nothing here."""
+        return self.run("send-keys", "-t", target, "Enter").returncode == 0
+
     def type_line(self, target: str, text: str, sleep: Callable[[float], None]) -> None:
         """Text, a pause, then Enter as its own call."""
         if self.run("send-keys", "-t", target, "-l", "--", text).returncode != 0:
             raise TeamError(f"tmux send-keys failed for {target}")
         sleep(float(os.environ.get("TEAM_PAUSE") or 1.0))
-        if self.run("send-keys", "-t", target, "Enter").returncode != 0:
+        if not self.enter(target):
             raise TeamError(f"tmux send-keys Enter failed for {target}")
 
     def guard(self, agent: Agent) -> None:
@@ -411,6 +445,11 @@ class Cmux:
         if self.run("send-key", "--surface", target, "ctrl+u").returncode != 0:
             raise TeamError(f"cmux send-key ctrl+u failed for {target}")
 
+    def enter(self, target: str, force: bool = False) -> bool:
+        """Press Enter; True when cmux took it. cmux refuses one into an open dialog unless forced."""
+        flag = ["--force"] if force else []
+        return self.run("send-key", *flag, "--surface", target, "enter").returncode == 0
+
     def guard(self, agent: Agent) -> None:
         """Never type into the caller's own surface (a /clear there clears the sender)."""
         if self.caller() and agent.target == self.caller():
@@ -431,8 +470,8 @@ class Cmux:
         if r.returncode != 0:
             return r
         sleep(float(os.environ.get("TEAM_PAUSE") or 1.0))
-        if self.run("send-key", "--surface", target, "enter").returncode != 0:
-            raise TeamError(f"cmux send-key enter failed for {target}")
+        if not self.enter(target):
+            raise EnterRefused(f"cmux send-key enter failed for {target}")
         return r
 
     def post(self, agent: Agent, line: str, sender: str) -> str:
@@ -564,6 +603,13 @@ class Tui(Tmux):
         if not term or self.run("terminal", term, "keys", "ctrl+u").returncode != 0:
             raise TeamError(f"cmux-tui ctrl+u failed for {term or target}")
 
+    def enter(self, target: str, force: bool = False) -> bool:
+        """Press Enter; True when it went in. Only cmux refuses one, so `force` means nothing here."""
+        term = self.term(target)
+        return (
+            bool(term) and self.run("terminal", term, "keys", "enter").returncode == 0
+        )
+
     def type_line(self, target: str, text: str, sleep: Callable[[float], None]) -> None:
         term = self.term(target)
         if not term:
@@ -573,7 +619,7 @@ class Tui(Tmux):
         if self.run("terminal", term, "write", "--text", text).returncode != 0:
             raise TeamError(f"cmux-tui write failed for {term}")
         sleep(float(os.environ.get("TEAM_PAUSE") or 1.0))
-        if self.run("terminal", term, "keys", "enter").returncode != 0:
+        if not self.enter(target):
             raise TeamError(f"cmux-tui enter failed for {term}")
 
     def guard(self, agent: Agent) -> None:
@@ -611,6 +657,53 @@ def pane_state(tmux: Tmux | Cmux, agent: Agent) -> str:
     shape = BUSY_LINE.get(agent.harness)
     tail = nonblank(text)[-BUSY_TAIL:]
     return "busy" if shape and any(shape.search(ln) for ln in tail) else "idle"
+
+
+def menu_state(tmux: Tmux | Cmux, agent: Agent) -> str:
+    """The seat's clear menu on screen: "" for none, "wanted" when it ends the screen with the row
+    Enter picks highlighted, else "other" (another row highlighted, or the menu quoted above output)."""
+    seen, ends = CLEAR_MENU[agent.harness]
+    text = tmux.capture(agent.target, 60)
+    if text is None:
+        raise Refused(f"{agent.tab}: pane {agent.target} is missing")
+    text = "\n".join(nonblank(text))
+    if not seen.search(text):
+        return ""
+    return "wanted" if ends.search(text) else "other"
+
+
+def settle_menu(
+    tmux: Tmux | Cmux,
+    agent: Agent,
+    sleep: Callable[[float], None],
+    refused: EnterRefused | None = None,
+) -> None:
+    """Read the screen once after a clear command's Enter. A menu its command opened gets one more
+    Enter (forced into cmux's dialog), only with the row Enter picks highlighted at the end of the
+    screen; any other menu, or one still up after it, is Refused. `refused` is cmux's refusal of the
+    first Enter, raised when no menu explains it."""
+    if agent.harness not in CLEAR_MENU:
+        if refused:
+            raise refused
+        return
+    wait = float(os.environ.get("TEAM_VERIFY_WAIT") or 3.0)
+    sleep(wait)
+    state = menu_state(tmux, agent)
+    if state == "wanted":
+        if not tmux.enter(agent.target, force=True):
+            raise TeamError(f"{agent.tab}: Enter on its menu failed for {agent.target}")
+        sleep(wait)
+        if menu_state(tmux, agent):
+            raise Refused(
+                f"{agent.tab}: did not finish: its menu is still up after Enter; peek {agent.tab}"
+            )
+    elif state:
+        raise Refused(
+            f"{agent.tab}: did not finish: its menu is up without the wanted row highlighted at the"
+            f" end of the screen, so no Enter was pressed; peek {agent.tab}"
+        )
+    elif refused:
+        raise refused
 
 
 def safe_name(tab: str) -> str:
@@ -819,13 +912,18 @@ def cmd_clear(
     with pane_lock(Path(args.run), agent.tab):
         check_pane(tmux, agent, args.force)
         empty_input(tmux, agent)
-        if isinstance(tmux, Cmux):  # typed, not pasted: a slash command
-            r = tmux.type_line(agent.target, command, sleep, paste=False)
-            if r.returncode != 0:
-                tail = (r.stderr or r.stdout or "").strip()[-300:]
-                raise Refused(f"{agent.tab}: cmux would not type {command}: {tail}")
-        else:
-            tmux.type_line(agent.target, command, sleep)
+        refused = None
+        try:
+            if isinstance(tmux, Cmux):  # typed, not pasted: a slash command
+                r = tmux.type_line(agent.target, command, sleep, paste=False)
+                if r.returncode != 0:
+                    tail = (r.stderr or r.stdout or "").strip()[-300:]
+                    raise Refused(f"{agent.tab}: cmux would not type {command}: {tail}")
+            else:
+                tmux.type_line(agent.target, command, sleep)
+        except EnterRefused as e:  # the command may have opened the dialog cmux saw
+            refused = e
+        settle_menu(tmux, agent, sleep, refused)
     print(f"cleared {agent.tab} ({command})")
     return 0
 

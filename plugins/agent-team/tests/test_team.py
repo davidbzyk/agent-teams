@@ -15,11 +15,13 @@ import pytest
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 import team as ht
+from test_cmux import CODEX_MENU
 
 FIXTURE = Path(__file__).parent / "fixtures" / "team-agents.json"
 
 # Records every call to calls.jsonl; capture-pane serves panes/<target>.txt; targets listed in
-# `missing` fail display-message; FAKE_TMUX_FAIL_SEND makes send-keys fail.
+# `missing` fail display-message; FAKE_TMUX_FAIL_SEND makes send-keys fail; each Enter sent to a
+# target with enters/<target>.json shows the next screen of the list in it.
 FAKE_TMUX = r"""#!{python}
 import json, os, sys
 from pathlib import Path
@@ -42,6 +44,12 @@ elif args[0] == "capture-pane":
 elif args[0] == "send-keys":
     if os.environ.get("FAKE_TMUX_FAIL_SEND"):
         sys.exit(1)
+    queued = state / "enters" / (target + ".json")
+    if args[-1] == "Enter" and queued.exists():
+        screens = json.loads(queued.read_text())
+        if screens:
+            (state / "panes" / (target + ".txt")).write_text(screens.pop(0))
+            queued.write_text(json.dumps(screens))
 """
 
 IDLE = "some earlier output\n\n> \n  ? for shortcuts\n"
@@ -543,6 +551,14 @@ def test_clear_refuses_busy_unless_forced(env, capsys):
     assert keys(env) == []
     assert team(env, "clear", "agent4", "--force") == 0
     assert keys(env)[0][-1] == "/new"
+
+
+def test_clear_presses_enter_on_the_menu_a_codex_seat_opens_in_tmux(env, capsys):
+    (env.state / "enters").mkdir()
+    (env.state / "enters" / "%27.json").write_text(json.dumps([CODEX_MENU, IDLE]))
+    assert team(env, "clear", "agent4") == 0
+    assert [k[-1] for k in keys(env)] == ["/new", "Enter", "Enter"]
+    assert capsys.readouterr().out.strip() == "cleared agent4 (/new)"
 
 
 def test_clear_unknown_harness(env, capsys):

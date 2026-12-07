@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- `team.py clear` finishes the menu a harness's clear command opens. Codex 0.174.0's `/new` asks where the new conversation runs, and Antigravity's `/clear` opens its command list, where cmux refuses the Enter into the dialog: `clear` printed "cleared" with the Codex seat stuck at the menu, and exited 2 with `/clear` left in the prompt for agy. After its Enter, `clear` now reads the screen once. When the menu ends the screen with the row Enter picks highlighted (Codex `1. Use current Git worktree`, agy `/clear` alone in the prompt and first), it presses Enter once more (`send-key --force` over cmux) and reads again. Another row highlighted, the menu above other output, or the menu still up after that Enter presses nothing more and exits 1 with "did not finish". A harness with no row in `CLEAR_MENU` is typed to as before, and tmux and cmux-tui get the same step.
+
 ## agent-team 0.9.2 and issue-lanes 0.4.1
 
 - A run can name its own review command. `review_command` in the run's `team.toml` is a shell command that `review.py <id>` runs in the ticket's worktree in place of the built-in Sonnet review, so a repo whose pre-push hook wants the receipt its own review command writes gets it without a second review. It is sent no diff; one per ticket, `--again`, the board note on exit 0 and the built-in review when the key is unset are unchanged. The three briefs say so.
