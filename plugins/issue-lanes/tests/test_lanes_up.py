@@ -130,7 +130,7 @@ FAKE_SSH = r"""#!{python}
 import os, subprocess, sys
 argv = sys.argv[1:]
 if argv[0] == "-G":
-    print("user djb\nhostname " + os.environ["FAKE_SSH_HOSTNAME"] + "\nport 22")
+    print("user me\nhostname " + os.environ["FAKE_SSH_HOSTNAME"] + "\nport 22")
     sys.exit(0)
 while argv and argv[0].startswith("-"):
     argv = argv[2:] if argv[0] == "-o" else argv[1:]

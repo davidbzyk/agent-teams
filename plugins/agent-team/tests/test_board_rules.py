@@ -1,0 +1,212 @@
+"""board.py's team rules: a step class's rung against the seat's, the defect-class stop and the
+redesign ruling, reassignment, judged deductions on the report cards, the size limit, and the
+ready check read from GitHub."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+import board
+
+ROSTER = {
+    "run": "t",
+    "transport": "cmux",
+    "agents": {
+        "orchestrator": {"tab_title": "orchestrator", "role": "orchestrator", "surface": "surface:1", "model": "opus", "command": "claude"},
+        "agent1": {"tab_title": "agent1", "surface": "surface:2", "model": "opus", "command": "claude"},
+        "agent2": {"tab_title": "agent2", "surface": "surface:3", "model": "sonnet", "command": "claude"},
+        "agent3": {"tab_title": "agent3", "surface": "surface:4", "model": "haiku", "command": "claude"},
+    },
+}  # fmt: skip
+LINEUP = {
+    "agents": {
+        "orchestrator": {"model_window": "orchestrator"},
+        "agent1": {"model_window": "opus"},
+        "agent2": {"model_window": "sonnet"},
+        "agent3": {"model_window": "haiku"},
+    },
+    "rungs": {"MAX": ["opus"], "HIGH": [], "MEDIUM": ["sonnet"], "LOW": ["haiku"]},
+}
+TEAM = """max_pr_lines = 100
+[steps.research]
+rung = "LOW"
+[steps.build]
+rung = "MEDIUM"
+[steps.database]
+rung = "MAX"
+[steps.ruling]
+tabs = ["orchestrator"]
+"""
+
+
+@pytest.fixture
+def run(tmp_path, monkeypatch):
+    for name in ("TEAM_SEAT", "TEAM_RUN"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("GH_REPO", "owner/repo")
+    monkeypatch.setenv("BOARD_LIVE", "0")
+    r = tmp_path / "run"
+    r.mkdir()
+    (r / "agents.json").write_text(json.dumps(ROSTER))
+    (r / "lineup.json").write_text(json.dumps(LINEUP))
+    (r / "team.toml").write_text(TEAM)
+    return r
+
+
+def b(run: Path, *argv: str) -> int:
+    return board.main(["--run", str(run), *argv])
+
+
+def tickets(run: Path) -> dict:
+    return board.fold(board.read_events(run)[0])
+
+
+def card(run: Path, seat: str) -> dict:
+    events = board.read_events(run)[0]
+    return board.cards(events, board.fold(events))["seats"][seat]
+
+
+def test_a_seat_never_takes_a_class_above_its_rung_and_a_higher_one_may_help(run, capsys):
+    assert b(run, "add", "guard the DML", "--class", "database", "--seat", "orchestrator") == 0
+    assert b(run, "add", "page copy", "--class", "build", "--seat", "orchestrator") == 0
+    assert b(run, "take", "T1", "--seat", "agent2") == 1
+    assert "T1 is database work, rung MAX; agent2 is on MEDIUM" in capsys.readouterr().err
+    assert b(run, "take", "--seat", "agent2") == 0  # the first ready one it may take
+    assert tickets(run)["T2"]["seat"] == "agent2"
+    assert b(run, "take", "--seat", "agent3") == 1  # nothing at or below LOW is ready
+    assert b(run, "take", "T1", "--seat", "agent1") == 0  # MAX takes MAX
+    assert b(run, "add", "more copy", "--class", "build", "--seat", "orchestrator") == 0
+    assert b(run, "put", "T1", "--done", "--seat", "agent1") == 0
+    assert b(run, "take", "T3", "--seat", "agent1") == 0  # a higher rung may take a lower class
+
+
+def test_a_class_must_be_one_of_the_runs_steps_and_only_a_chief_changes_it(run, capsys):
+    assert b(run, "add", "x", "--class", "astrology", "--seat", "orchestrator") == 2
+    assert "not a step class in team.toml" in capsys.readouterr().err
+    assert b(run, "add", "x", "--class", "database", "--seat", "orchestrator") == 0
+    assert b(run, "note", "T1", "it is only copy", "--class", "build", "--seat", "agent2") == 1
+    assert tickets(run)["T1"]["class"] == "database"
+    assert b(run, "note", "T1", "it is only copy", "--class", "build", "--seat", "orchestrator") == 0
+    assert tickets(run)["T1"]["class"] == "build"
+
+
+def test_the_second_finding_of_one_class_stops_the_ticket_until_a_redesign_ruling(run, capsys):
+    b(run, "add", "guard", "--class", "build", "--seat", "orchestrator")
+    b(run, "take", "T1", "--seat", "agent2")
+    assert b(run, "finding", "T1", "SQL text matched by regex", "--seat", "agent2") == 0
+    assert b(run, "finding", "T1", "missing index", "--seat", "agent2") == 0
+    assert tickets(run)["T1"]["stop"] is None  # two classes, one finding each
+    assert b(run, "finding", "T1", "SQL text matched by regex", "--seat", "agent2") == 0
+    assert "stop: T1 has 2 findings of 'SQL text matched by regex'" in capsys.readouterr().out
+    assert b(run, "finding", "T1", "missing index", "--seat", "agent2") == 1  # stopped
+    b(run, "drop", "T1", "stopped", "--seat", "agent2")
+    capsys.readouterr()
+    assert b(run, "take", "T1", "--seat", "agent2") == 1
+    assert "no more patches until the orchestrator records" in capsys.readouterr().err
+    assert b(run, "ruling", "T1", "redesign", "track quoted values", "--seat", "agent2") == 1
+    assert b(run, "ruling", "T1", "redesign", "track quoted values", "--seat", "orchestrator") == 0
+    t = tickets(run)["T1"]
+    assert (t["stop"], t["findings"]) == (None, [])
+    assert b(run, "take", "T1", "--seat", "agent2") == 0
+
+
+def test_a_reassigned_ticket_moves_to_the_new_seat_and_fails_the_old_attempt(run, capsys):
+    b(run, "add", "guard", "--class", "build", "--seat", "orchestrator")
+    b(run, "take", "T1", "--seat", "agent2")
+    assert b(run, "reassign", "T1", "agent1", "twelve rounds", "--seat", "agent2") == 1
+    assert b(run, "reassign", "T1", "agent3", "cheaper", "--seat", "orchestrator") == 1
+    assert "agent3 is on LOW" in capsys.readouterr().err
+    assert b(run, "reassign", "T1", "agent1", "twelve rounds", "--seat", "orchestrator") == 0
+    t = tickets(run)["T1"]
+    assert (t["state"], t["seat"], t["owner"], t["model"]) == ("taken", "agent1", "agent1", "opus")
+    old = card(run, "agent2")
+    assert old["items"] == [{"id": "T1", "grade": "F", "reason": "reassigned to agent1"}]
+    assert card(run, "agent1")["taken"] == 1
+
+
+def test_deductions_come_off_the_measured_grade_and_an_automatic_f_is_zero(run, monkeypatch, capsys):
+    monkeypatch.setattr(board, "pr_facts", lambda pr, cwd, repo: {"merged": True, "rounds": 1, "lines": 40})
+    b(run, "add", "guard", "--class", "build", "--pr", "7", "--seat", "orchestrator")
+    b(run, "take", "T1", "--seat", "agent2")
+    b(run, "put", "T1", "--pr", "7", "--seat", "agent2")
+    assert b(run, "outcome", "T1", "--seat", "orchestrator") == 0
+    assert card(run, "agent2")["grade"] == "A"
+    assert b(run, "grade", "T1", "event-1", "--deduct", "false-ready", "--seat", "agent2") == 1
+    assert b(run, "grade", "T1", "event-1", "--deduct", "vibes", "--seat", "orchestrator") == 2
+    assert b(run, "grade", "T1", "event-1", "--deduct", "false-ready", "--seat", "orchestrator") == 0
+    assert b(run, "grade", "T1", "event-2", "--deduct", "nit-commit", "--seat", "orchestrator") == 0
+    c = card(run, "agent2")
+    assert (c["grade_points"], c["items"][0]["reason"]) == (2.5, "1 round, -1 false-ready, -0.5 nit-commit")
+    assert b(run, "grade", "T1", "event-3", "--deduct", "defect-class-patch", "--seat", "orchestrator") == 0
+    assert card(run, "agent2")["grade"] == "F"
+    # the orchestrator's own card: a judged item from 4
+    assert b(run, "grade", "T1", "event-4", "--deduct", "wrong-rung", "--for", "orchestrator", "--seat", "orchestrator") == 0
+    o = card(run, "orchestrator")
+    assert o["items"] == [{"id": "T1", "grade": "B", "reason": "judged, -1 wrong-rung"}]
+
+
+def test_size_checks_a_planned_count_and_a_worktree_against_max_pr_lines(run, tmp_path, capsys):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git = lambda *a: subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True)  # noqa: E731
+    git("init", "-q", "-b", "main")
+    git("-c", "user.email=a@b", "-c", "user.name=a", "commit", "-q", "--allow-empty", "-m", "base")
+    (repo / "app.py").write_text("x = 1\n" * 60)
+    (repo / "tests").mkdir()
+    (repo / "tests" / "test_app.py").write_text("y = 1\n" * 500)
+    git("add", "-A")
+    b(run, "add", "page", "--worktree", str(repo), "--seat", "orchestrator")
+    assert b(run, "size", "T1", "--base", "main") == 0
+    assert "T1: 60 changed lines outside tests and lockfiles; max_pr_lines 100" in capsys.readouterr().out
+    (repo / "app.py").write_text("x = 1\n" * 160)
+    assert b(run, "size", "T1", "--base", "main") == 1
+    assert "over max_pr_lines 100: split the spec" in capsys.readouterr().err
+    assert b(run, "size", "T1", "--lines", "90") == 0
+
+
+def ready_github(monkeypatch, threads: list[bool], checks: str, main: str) -> list:
+    """Serve READY_QUERY the way GitHub does, two review threads a page."""
+    calls = []
+
+    def fake(variables: dict, cwd, repo) -> dict:
+        calls.append(variables)
+        at = int(variables.get("threads") or 0)
+        nodes = [{"isResolved": r} for r in threads[at : at + 2]]
+        info = {"hasNextPage": at + 2 < len(threads), "endCursor": str(at + 2)}
+        pr = {"state": "OPEN", "headRefOid": "abc123",
+              "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": checks}}}]},
+              "reviewThreads": {"nodes": nodes, "pageInfo": info}}
+        base = {"name": "main", "target": {"oid": "def", "statusCheckRollup": {"state": main}}}
+        return {"data": {"repository": {"defaultBranchRef": base, "pullRequest": pr}}}  # fmt: skip
+
+    monkeypatch.setattr(board, "ready_page", fake)
+    return calls
+
+
+def test_ready_reads_every_thread_page_and_says_what_is_not_ready(run, monkeypatch, capsys):
+    calls = ready_github(monkeypatch, [True, True, True, False, True], "PENDING", "SUCCESS")
+    assert b(run, "ready", "7") == 1
+    out, err = capsys.readouterr()
+    assert len(calls) == 3  # the open thread was on the second page
+    assert "unresolved review threads: 1" in out and "head abc123" in out
+    assert "not ready: 1 review thread open; checks pending" in err
+    ready_github(monkeypatch, [True] * 5, "SUCCESS", "SUCCESS")
+    assert b(run, "ready", "7") == 0
+    assert "PR 7 is ready at abc123" in capsys.readouterr().out
+
+
+def test_ready_refuses_a_pr_whose_ticket_is_stopped(run, monkeypatch, capsys):
+    ready_github(monkeypatch, [], "SUCCESS", "SUCCESS")
+    b(run, "add", "guard", "--pr", "7", "--seat", "orchestrator")
+    b(run, "finding", "T1", "quoting", "--seat", "agent2")
+    b(run, "finding", "T1", "quoting", "--seat", "agent2")
+    capsys.readouterr()
+    assert b(run, "ready", "7") == 1
+    assert "T1 has 2 findings of 'quoting'" in capsys.readouterr().err
