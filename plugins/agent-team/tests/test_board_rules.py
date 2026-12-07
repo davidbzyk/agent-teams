@@ -379,6 +379,19 @@ def summary(**reviews: tuple[str, str]) -> dict:
     return {"author": BOT, "body": f"<!-- {board.REVIEW_STATE} {json.dumps(state)} -->\nSummary"}
 
 
+def paged(items: list, at: str | None) -> dict:
+    """Two of `items` from cursor `at`, the way GitHub pages a connection."""
+    start = int(at or 0)
+    return {"nodes": items[start : start + 2], "pageInfo": {"hasNextPage": start + 2 < len(items), "endCursor": str(start + 2)}}  # fmt: skip
+
+
+def suite(workflow: int | None, conclusion: str | None = "SUCCESS", app: str = "review-bot") -> dict:
+    """A check suite as READY_QUERY reads it: one workflow run of an app, or the app's own single
+    suite when `workflow` is None. A run still going has no conclusion."""
+    run = {"workflow": {"databaseId": workflow}} if workflow else None
+    return {"conclusion": conclusion, "app": {"slug": app}, "workflowRun": run}
+
+
 def ready_github(
     monkeypatch,
     threads: list[bool],
@@ -386,27 +399,37 @@ def ready_github(
     main: str,
     reviews: list | None = None,
     comments: list | None = None,
+    suites: list | None = None,
+    past: dict | None = None,
+    tip: str = "abc123",
 ) -> list:
-    """Serve READY_QUERY the way GitHub does, two of each list (threads, reviews, comments) a
-    page, each paged by its own cursor. By default one bot has reviewed the head."""
+    """Serve READY_QUERY the way GitHub does, two of each list (threads, reviews, comments, check
+    suites) a page, each paged by its own cursor, and the suites of an older commit from `past`
+    ({oid: suites}; a commit not in it reads as null). By default one bot has reviewed the head."""
     calls = []
     if reviews is None:
         reviews = [{"author": BOT, "commit": {"oid": "abc123"}}]
+
+    def older(variables: dict, cwd, repo) -> dict:
+        calls.append(variables)
+        if variables["oid"] not in (past or {}):
+            return {"data": {"repository": {"object": None}}}
+        got = paged(past[variables["oid"]], variables.get("suites"))
+        return {"data": {"repository": {"object": {"checkSuites": got}}}}
+
+    monkeypatch.setattr(board, "suites_page", older)
 
     def fake(variables: dict, cwd, repo) -> dict:
         calls.append(variables)
 
         def page(items: list, cursor: str) -> dict:
-            at = int(variables.get(cursor) or 0)
-            more = at + 2 < len(items)
-            return {"nodes": items[at : at + 2], "pageInfo": {"hasNextPage": more, "endCursor": str(at + 2)}}  # fmt: skip
+            return paged(items, variables.get(cursor))
 
+        commit = {"oid": tip, "statusCheckRollup": {"state": checks}, "checkSuites": page(suites or [], "suites")}  # fmt: skip
         pr = {
             "state": "OPEN",
             "headRefOid": "abc123",
-            "commits": {
-                "nodes": [{"commit": {"statusCheckRollup": {"state": checks}}}]
-            },
+            "commits": {"nodes": [{"commit": commit}]},
             "reviews": page(reviews, "reviews"),
             "comments": page(comments or [], "comments"),
             "reviewThreads": page([{"isResolved": r} for r in threads], "threads"),
@@ -470,6 +493,66 @@ def test_ready_takes_a_bots_completed_summary_at_the_head_with_no_review(
     ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", [], [done, LINK])
     assert b(run, "ready", "7") == 0
     assert "every review bot finished" in capsys.readouterr().out
+
+
+EARLIER = [{"author": BOT, "commit": {"oid": "old"}}]  # the bot's only review is on an older commit
+NOT_REVIEWED = "review-bot has not reviewed the head"
+
+
+@pytest.mark.parametrize(
+    ("head", "then"),
+    [
+        ([suite(1), suite(2)], [suite(1), suite(2)]),
+        ([suite(1), suite(2), suite(3, "SKIPPED"), suite(4, "SKIPPED")], [suite(1), suite(2)]),
+        ([suite(1), suite(2)], [suite(1), suite(2), suite(3, "SKIPPED")]),  # skipped there: not owed
+        ([suite(1), suite(2), suite(3)], [suite(1), suite(2)]),  # a new workflow that passes is fine
+        ([suite(None)], [suite(None)]),  # an app with no workflows has one suite of its own
+        ([suite(1), suite(7, "FAILURE", app="other-bot")], [suite(1)]),  # another app's run is not its
+    ],
+)
+def test_ready_takes_a_bots_clean_pass_at_the_head(run, monkeypatch, capsys, head, then):
+    ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", EARLIER, suites=head, past={"old": then})
+    assert b(run, "ready", "7") == 0
+    assert "every review bot finished" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("head", "past", "why"),
+    [
+        ([suite(1), suite(2, None)], {"old": [suite(1), suite(2)]}, "unfinished or failed"),  # still going
+        ([suite(1), suite(2, "FAILURE")], {"old": [suite(1), suite(2)]}, "unfinished or failed"),
+        ([suite(1), suite(2, "NEUTRAL")], {"old": [suite(1), suite(2)]}, "unfinished or failed"),
+        # the failed run sits on the second page of the head's suites
+        ([suite(1), suite(2), suite(3, "FAILURE")], {"old": [suite(1), suite(2)]}, "unfinished or failed"),
+        # two workflows passed on the commit it reviewed, one of them is missing at the head
+        ([suite(1)], {"old": [suite(1), suite(2)]}, "did not pass at the head"),
+        ([suite(1), suite(2, "SKIPPED")], {"old": [suite(1), suite(2)]}, "did not pass at the head"),
+        # the workflow missing at the head sits on the second page of the older commit's suites
+        ([suite(1)], {"old": [suite(1), suite(9, "SKIPPED"), suite(2)]}, "did not pass at the head"),
+        ([suite(1, app="other-bot")], {"old": [suite(1)]}, "no run of it at the head"),
+        ([], {"old": [suite(1)]}, "no run of it at the head"),
+        ([suite(1)], {}, "no run of it passed on old"),  # the older commit cannot be read
+        ([suite(1)], {"old": [suite(1, "FAILURE")]}, "no run of it passed on old"),
+    ],
+)
+def test_ready_refuses_a_bot_whose_runs_do_not_make_a_clean_pass(
+    run, monkeypatch, capsys, head, past, why
+):
+    ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", EARLIER, suites=head, past=past)
+    assert b(run, "ready", "7") == 1
+    assert f"{NOT_REVIEWED}: " in (err := capsys.readouterr().err) and why in err
+
+
+def test_ready_takes_no_suites_of_another_commit_for_the_head(run, monkeypatch, capsys):
+    ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", EARLIER, suites=[suite(1)], past={"old": [suite(1)]}, tip="other")  # fmt: skip
+    assert b(run, "ready", "7") == 1
+    assert "no run of it at the head" in capsys.readouterr().err
+
+
+def test_ready_reads_no_older_commit_for_a_bot_that_reviewed_the_head(run, monkeypatch, capsys):
+    calls = ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", suites=[suite(1)], past={"old": [suite(1)]})  # fmt: skip
+    assert b(run, "ready", "7") == 0
+    assert not [c for c in calls if "oid" in c]
 
 
 def test_ready_refuses_a_pr_whose_ticket_is_stopped(run, monkeypatch, capsys):
