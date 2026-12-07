@@ -9,8 +9,8 @@ carries each seat's CPU share and the disk floor.
 
 ## CPU
 
-- Heavy jobs (renders, builds, test suites, trials) use at most your CPU share: by default a quarter
-  of the cores, unless the brief says otherwise. Pass it as the job's worker or thread count.
+- Heavy jobs (renders, builds, test suites, trials) use at most the CPU share the orchestrator gave
+  you, set from the load it measured. Pass it as the job's worker or thread count.
 - Trials and long runs the orchestrator wants go to a LOW seat, never to the orchestrator.
 
 ## Disk

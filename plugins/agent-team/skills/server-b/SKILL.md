@@ -33,7 +33,7 @@ class goes to which rung, and how a seat moves rung.
 4. Stop 2: the seat's diff; approve, then it opens the PR.
 5. Review: a board ticket for another seat (`P6` below). Never a subagent.
 6. Approve it yourself (validate against the spec, check CI and threads, test it for real), then
-   merge without asking the user (`merge-and-wrapup.md`).
+   merge it without asking the user when `merge_by` is `orchestrator` (`merge-and-wrapup.md`).
 7. Grade per `grading.md`: the counted outcome (`B outcome`) and the judged conduct.
 
 ## No subagents

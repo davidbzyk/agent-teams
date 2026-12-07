@@ -15,17 +15,21 @@ before it merges. Approving means all of these, in order:
 4. Record it: `T log orchestrator "approved" "<PR>: <what you ran and what it showed>"`. All seats
    share one GitHub account, which cannot approve its own PR, so this logbook row is the approval.
 
-Then merge it without asking. Tell the user only what landed and what you ran to approve it.
+Then, with `merge_by = "orchestrator"`, merge it without asking (below). Tell the user only what
+landed and what you ran to approve it.
 
 ## Merging
 
-`team.toml` keeps `merge_by = "orchestrator"`. The orchestrator merges; the user is not handed PRs
-to merge.
+`team.toml`'s `merge_by` decides who merges. With the template's default, `merge_by = "orchestrator"`,
+the orchestrator merges each approved PR without asking. When a run sets `merge_by = "user"`, the
+orchestrator approves exactly the same way and then hands the approved PR to the user to merge.
 
 - Only an approved PR merges (above).
 - Squash-merge only, at the head commit every review finished on.
 - Zero open review threads. A nit gets a one-line reply and is closed.
-- Every valid finding is fixed in the same PR, however many rounds that takes. No follow-up PRs.
+- Review rounds follow the target repo's own rule (its `AGENTS.md` or `CLAUDE.md`). Where it has
+  none, every valid finding is fixed in the same PR, however many rounds that takes, with no
+  follow-up PRs.
 - Never merge while the PR's checks are failing or still running.
 - One release at a time.
 
