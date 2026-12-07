@@ -21,13 +21,13 @@ them by absolute path.
 | LOW | Haiku, Luna at xhigh | clerk and runner work: PR watching, publish loops, trials, board upkeep |
 | Reviewer | any seat but the builder, another model family where possible | read-only review; answers the conduct questions |
 
-A seat's rung lives in the lineup's `rungs` key, not here. `tiering.md` has the ladder, which step
+A seat's rung lives in the lineup's `rungs` key, not here. `../../docs/tiering.md` has the ladder, which step
 class goes to which rung, and how a seat moves rung.
 
 ## The round loop
 
 1. Read the lineup's `rungs` and work out the combined grades (`grading.md`, "Allocation").
-2. Assign each ticket by rung (`tiering.md`), then by grade within the rung, and `T log` why.
+2. Assign each ticket by rung (`../../docs/tiering.md`), then by grade within the rung, and `T log` why.
    `explore_per_round` in `team.toml` tries that many seats on a class they have no grade on.
 3. Stop 1: the seat's plan; approve or correct it.
 4. Stop 2: the seat's diff; approve, then it opens the PR.
@@ -78,7 +78,7 @@ grades, and are proposed as edits to this skill.
 
 ## References
 
-- `tiering.md`: the ladder and rung moves
+- `../../docs/tiering.md`: the ladder and rung moves, shared by every team
 - `grading.md`: outcome, conduct, letter, allocation
 - `no-subagents.md`: the ban, per CLI
 - `lane-handbook.md`: commands, shell and report format for every seat

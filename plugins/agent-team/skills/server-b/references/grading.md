@@ -69,7 +69,7 @@ shows on its own.
 - Within a rung, the seat with the better grade in that step class gets the ticket.
 - After 3 graded tickets in one class, a seat averaging B or better is proposed one rung up.
 - Two D or F grades in a row in one class propose one rung down.
-- Proposals go to the user with the cards behind them (`tiering.md`, "Moving a seat").
+- Proposals go to the user with the cards behind them (`../../../docs/tiering.md`, "Trying and moving a seat").
 
 ## Until the board stores conduct
 

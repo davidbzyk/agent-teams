@@ -6,6 +6,12 @@
   "sessions": "triage-",
   "board_port": 8798,
   "templates": "../templates/alert-triage",
+  "rungs": {
+    "MAX": ["opus"],
+    "HIGH": ["sol"],
+    "MEDIUM": ["sonnet", "terra", "deepseek", "grok"],
+    "LOW": ["haiku", "luna"]
+  },
   "agents": {
     "orchestrator": {
       "cli": "claude",
@@ -63,11 +69,11 @@
       "model_window": "deepseek",
       "command": "pi --model deepseek/{model} --thinking {reasoning}"
     },
-    "cursor": {
+    "grok": {
       "cli": "cursor-agent",
       "model": "grok-4.7-{reasoning}",
       "reasoning": "high",
-      "model_window": "cursor",
+      "model_window": "grok",
       "command": "cursor-agent --yolo --trust --approve-mcps --model {model}"
     }
   }

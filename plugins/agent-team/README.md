@@ -142,7 +142,7 @@ launch/alert-triage --dry-run --dir ~/Projects/my-repo
 launch/alert-triage --dir ~/Projects/my-repo
 ```
 
-It opens the `Alert Triage` workspace: `orchestrator`, `opus`, `sonnet`, `haiku`, `sol`, `terra`, `luna`, `deepseek`, `cursor` and `board`. Its sessions are named `triage-<seat>`, so it can run beside the issue lanes on the same Mac, and its board uses port 8798. Its seats and models are listed in `lineups/alert-triage.json` itself, so the rosters do not affect it.
+It opens the `Alert Triage` workspace: `orchestrator`, `opus`, `sonnet`, `haiku`, `sol`, `terra`, `luna`, `deepseek`, `grok` and `board`. Its sessions are named `triage-<seat>`, so it can run beside the issue lanes on the same Mac, and its board uses port 8798. Its seats and models are listed in `lineups/alert-triage.json` itself, so the rosters do not affect it.
 
 In its orchestrator tab, name the lineup when you start the work: `/issue-lanes:start-team lineup <this folder>/lineups/alert-triage.json, <what to triage>`. Without it, `start-team` reads the issue lanes' lineup and coordinates their seats instead of the `triage-*` ones.
 
@@ -199,7 +199,7 @@ On a Mac, a launcher run over a changed seat stops with `agent4 runs 'gpt-6.2-so
 Add `without` to the lineup, naming seats by `model_window`:
 
 ```json
-{"lineup": "mac", "roster": "mac-roster.json", "without": ["cursor", "deepseek"], ...}
+{"lineup": "mac", "roster": "mac-roster.json", "without": ["grok", "deepseek"], ...}
 ```
 
 Or delete the seat from the roster. Either way the later seats move up a number, so do it before the first start, or restart the whole team afterwards.
@@ -214,13 +214,13 @@ Other lineup keys: `workspace` (the cmux title), `store` (a Postgres DSN; withou
 
 A group is one team with its own operating manual: `skills/<group>/SKILL.md` and its `references/`, where `<group>` is the lineup's name (the run's `store.json` `team`). `/agent-team:start-backlog` loads that skill first when it exists; a group without one, such as `server`, starts as it always has. `server-b` is the first group with a skill.
 
-A group with a skill lists its seats by rung in the lineup's `rungs` key, from `MAX` down to `LOW`:
+Every lineup lists its seats by rung in its `rungs` key, from `MAX` down to `LOW`, each seat on exactly one rung, so the lanes a team starts are fixed:
 
 ```json
-{"lineup": "server-b", "rungs": {"MAX": ["opus", "neon"], "HIGH": ["opus", "neon", "sol"], "MEDIUM": ["sonnet", "terra", "deepseek", "cursor"], "LOW": ["haiku", "luna"]}, ...}
+{"lineup": "server-b", "rungs": {"MAX": ["opus", "neon"], "HIGH": ["sol"], "MEDIUM": ["sonnet", "terra", "deepseek", "grok", "hydrogen"], "LOW": ["haiku", "luna"]}, ...}
 ```
 
-Seats are named by `model_window`. The orchestrator assigns each ticket by rung, then by grade within the rung, and proposes moving a seat up or down a rung from its grades; you make the change by editing `rungs`. In the run's `team.toml`, each step class names a `rung` instead of a model. The group's `references/tiering.md` and `references/grading.md` explain both.
+Seats are named by `model_window`. The orchestrator assigns each ticket to a seat on its step class's rung, then by grade within the rung; when that rung is busy a higher-rung seat may take it, never a lower one. It proposes moving a seat up or down a rung from its grades between runs; you make the change by editing `rungs`. The seat `grok` runs Grok 4.7 through `cursor-agent`. In the run's `team.toml`, each step class names a `rung` instead of a model. `docs/tiering.md` explains the rungs for every team, and the group's `references/grading.md` the grades.
 
 The server roster starts its seats without a tool that starts other agents: Claude seats run with `--disallowedTools Agent,Workflow` and Codex seats with `-c agents.enabled=false`. Antigravity (`agy`) has no such switch, so for its seats the no-subagents rule in the brief is the only guard.
 

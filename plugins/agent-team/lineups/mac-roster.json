@@ -61,7 +61,7 @@
       "cli": "cursor-agent",
       "model": "grok-4.7-{reasoning}",
       "reasoning": "high",
-      "model_window": "cursor",
+      "model_window": "grok",
       "command": "cursor-agent --yolo --trust --approve-mcps --model {model}"
     },
     {

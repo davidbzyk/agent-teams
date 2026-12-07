@@ -76,7 +76,7 @@ branches and status updates go.
    `references/lane-handbook.md` and `references/no-subagents.md`.
 4. Start round 1. With a group skill, before each round's assignments read the lineup's `rungs` and
    the grades its `references/grading.md` says to use, and assign by rung, then by grade
-   (`references/tiering.md`). Record every assignment with `T ledger`, record every merged PR with
+   (`docs/tiering.md`). Record every assignment with `T ledger`, record every merged PR with
    `B outcome <id>` (it grades the ticket; the `run-team` skill's "Report cards" has the scoring),
    and keep your own decisions in the `notes` table so the next run can read them.
 
