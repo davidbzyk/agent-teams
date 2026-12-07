@@ -51,7 +51,7 @@ If any one of these can't be worked out from their message and the files, ask th
 
 1. `python3 <plugin>/scripts/team.py team --roster <roster> --runs-root <runs root>` (not when `TEAM_RUN` is set: orchestra already made the run). It creates the run from the templates, or keeps an existing run's board and logbook and only refreshes its roster.
 2. `T send <seat> "ping: reply pong"` to every seat. Each send must report `delivered`, and every seat must answer. A seat that doesn't gets fixed before it gets work; the run-team skill says how.
-3. Fill `team.toml`'s tabs from the roster by model (haiku: mechanical, sonnet: build, opus: hard), and set `merge_by` to what the user said (default: you merge once CI and reviews are clean).
+3. Fill `team.toml`'s tabs by each step's `rung`: from the lineup's `rungs` when it has them (the group's `references/tiering.md`), otherwise by model (haiku: LOW, sonnet: MEDIUM, opus: MAX). Set `merge_by` to what the user said (default: you merge once CI and reviews are clean).
 4. Measure the machine (cores, load, memory) and `T log orchestrator "measured" "<numbers>"`.
 5. Put the work on the board: `board.py import-epic <spec folder>`, or `board.py add` per item, in priority order (a Linear issue: `board.py add --id <ID> -` with the title on stdin, as `docs/trackers.md` shows). Keep the remaining work in the tracker as well: one master-list GitHub issue, or, with Linear, the project itself. Questions only the user can answer are tickets blocked with `--human`, each with your recommendation.
 6. Clear and brief the first seats (skill: "One task, start to finish").

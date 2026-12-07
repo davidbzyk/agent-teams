@@ -1,5 +1,5 @@
 ---
-description: "[Linux server] Kick off the server's team as its orchestrator, from a Linear project or issue, a GitHub handoff issue, or the run's backlog brief (after launch/server)"
+description: "[Linux server] Kick off a server group's team (server, server-b) as its orchestrator, launched on the server or from the Mac, from a Linear project or issue, a GitHub handoff issue, or the run's backlog brief (after launch/server)"
 argument-hint: "[Linear project/issue URL or id, or GitHub handoff issue: URL, owner/repo#N, or N]"
 ---
 
@@ -10,6 +10,10 @@ the database the run's `store.json` names and rolls from run to run, so work lef
 earlier run is still there.
 
 ## 1. Find the run
+
+First, the group's skill: the group is the lineup's name, `jq -r .team "$TEAM_RUN/store.json"`. If
+`${CLAUDE_PLUGIN_ROOT}/skills/<group>/SKILL.md` exists (server-b has `skills/server-b/`), load it
+before anything else. It holds the group's rungs, grading, rules and references.
 
 Run `echo "$TEAM_RUN"; cat "$TEAM_RUN/store.json"`. If `TEAM_RUN` is empty or has no `store.json`,
 stop and tell the user this session was not started by the launcher (start the team with its launcher,
@@ -65,8 +69,21 @@ branches and status updates go.
 
 1. `T log orchestrator started "<one line: the issue or the brief, and the round>"`.
 2. Put the first round's tickets on the board (`B add`), carried-over tickets first.
-3. Send each seat you will use a short opening message: its role, how to reply
+3. Send each seat you will use a short opening message: its role and rung, the absolute paths of
+   its group's `references/lane-handbook.md` and `references/no-subagents.md`, how to reply
    (`python3 <plugin>/scripts/team.py send orchestrator "<text>"`), and to wait for its assignment.
-4. Start round 1. Record every assignment with `T ledger`, record every merged PR with
+4. Start round 1. Before each round's assignments, read `B cards` and the lineup's `rungs`, and
+   assign by rung, then by grade (the group's `references/tiering.md` and `references/grading.md`).
+   Record every assignment with `T ledger`, record every merged PR with
    `B outcome <id>` (it grades the ticket; the `run-team` skill's "Report cards" has the scoring),
    and keep your own decisions in the `notes` table so the next run can read them.
+
+## Never
+
+- Start a subagent, agent team, workflow or background agent, in any seat. A second look is a review
+  ticket for another seat.
+- Be the runner: trials, prunes, watches and CPU pinning go to a LOW seat.
+- Relay a lane's number or claim to the user before opening its artifact, unless it is marked
+  "lane-reported, unchecked".
+- Merge outside the group's merge rules (`references/merge-and-wrapup.md`).
+- Stop with anything assigned unfinished and not handed off, or anything left broken.

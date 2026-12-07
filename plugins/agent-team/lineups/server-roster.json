@@ -5,7 +5,7 @@
     "model": "claude-opus-5-5",
     "reasoning": "high",
     "model_window": "opus",
-    "command": "claude --dangerously-skip-permissions --teammate-mode in-process --model {model} --effort {reasoning}"
+    "command": "claude --dangerously-skip-permissions --disallowedTools Agent --model {model} --effort {reasoning}"
   },
   "seats": [
     {
@@ -13,21 +13,21 @@
       "model": "claude-opus-5-5",
       "reasoning": "xhigh",
       "model_window": "opus",
-      "command": "claude --dangerously-skip-permissions --teammate-mode in-process --model {model} --effort {reasoning}"
+      "command": "claude --dangerously-skip-permissions --disallowedTools Agent --model {model} --effort {reasoning}"
     },
     {
       "cli": "claude",
       "model": "claude-sonnet-5-5",
       "reasoning": "xhigh",
       "model_window": "sonnet",
-      "command": "claude --dangerously-skip-permissions --teammate-mode in-process --model {model} --effort {reasoning}"
+      "command": "claude --dangerously-skip-permissions --disallowedTools Agent --model {model} --effort {reasoning}"
     },
     {
       "cli": "claude",
       "model": "claude-haiku-5-5",
       "reasoning": "xhigh",
       "model_window": "haiku",
-      "command": "claude --dangerously-skip-permissions --teammate-mode in-process --model {model} --effort {reasoning}"
+      "command": "claude --dangerously-skip-permissions --disallowedTools Agent --model {model} --effort {reasoning}"
     },
     {
       "cli": "codex",

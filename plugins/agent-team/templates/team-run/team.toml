@@ -1,27 +1,31 @@
-# Team for run {{run}}. Seats are assigned by complexity. Tabs are the roster's tab_title
-# (`team.py roster`); the orchestrator fills them in at the start. `team.py init` warns about tab
-# names the roster lacks.
+# Team for run {{run}}. Seats come from the lineup and its roster (the JSON files under lineups/);
+# this file names no models. Each step class names a rung. A lineup with a `rungs` key lists which
+# seats sit on each rung; the orchestrator fills `tabs` from it at the start (the group's
+# references/tiering.md). A lineup without `rungs` fills them by model: haiku LOW, sonnet MEDIUM,
+# opus MAX. `team.py init` warns about tab names the roster lacks.
+# Settings read from here: merge_by, explore_per_round, handoff_repo.
 
 merge_by = "orchestrator"  # "orchestrator": merge a PR once CI and its reviews are clean; "user": the user merges
 explore_per_round = 1      # each round, try this many seats on a step class they have no grade on
 
 [steps.mechanical]
-does = "renames, one-file fixes, boilerplate, babysitting CI and PR review threads, board and logbook upkeep"
-model = "haiku"
+does = "renames, one-file fixes, boilerplate, babysitting CI and PR review threads, board and logbook upkeep, trials and watches"
+rung = "LOW"
 tabs = []
 
 [steps.build]
 does = "build to a settled spec, fix review findings"
-model = "sonnet"
+rung = "MEDIUM"  # HIGH for a larger spec
 tabs = []
 
 [steps.hard]
-does = "specs whose approach is still open, migrations, concurrency, anything a build seat bounced"
-model = "opus"
+does = "specs whose approach is still open, security, migrations, concurrency, anything a build seat bounced"
+rung = "MAX"
 tabs = []
 
 [steps.review]
 does = "independent review of a seat's diff before its PR"
+rung = "MAX"
 tabs = []
 rule = "never the builder's own seat; a different model family when the team has one"
 

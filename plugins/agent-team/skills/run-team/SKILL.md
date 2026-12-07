@@ -19,7 +19,8 @@ You are the orchestrator. Seats are other agent sessions in cmux surfaces of one
 - The board: seats take and put tickets with `board.py`, and nobody edits the record or its views. The `orchestra` skill has the commands, and how the user's comments reach you.
 - The logbook: one row per step, appended by every seat with `T log` and read with `T logbook`.
 - `plans/`: each seat's plan (`<seat>-<spec>.md`) and diff summary (`<seat>-<spec>-diff.md`). Your ruling goes as the last line of the file.
-- `team.toml`: step classes and who fills them, and `merge_by`.
+- `team.toml`: step classes, the rung each one needs, who fills them, and `merge_by`.
+- A group with its own skill folder (`skills/<group>/`, such as `skills/server-b/`) has its rungs, grading and rules there: load it first, and it wins where it is stricter than this skill.
 - Report cards: `board.py outcome` on every ticket whose PR merged, and `board.py cards` (also on the board); "Report cards" below has the scoring. The ledger (`T ledger`, `T tally`) stays for pipeline rounds that are not tickets.
 
 ## Messaging over cmux
