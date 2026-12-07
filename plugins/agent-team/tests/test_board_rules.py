@@ -387,26 +387,29 @@ def ready_github(
     reviews: list | None = None,
     comments: list | None = None,
 ) -> list:
-    """Serve READY_QUERY the way GitHub does, two review threads a page. By default one bot has
-    reviewed the head."""
+    """Serve READY_QUERY the way GitHub does, two of each list (threads, reviews, comments) a
+    page, each paged by its own cursor. By default one bot has reviewed the head."""
     calls = []
     if reviews is None:
         reviews = [{"author": BOT, "commit": {"oid": "abc123"}}]
 
     def fake(variables: dict, cwd, repo) -> dict:
         calls.append(variables)
-        at = int(variables.get("threads") or 0)
-        nodes = [{"isResolved": r} for r in threads[at : at + 2]]
-        info = {"hasNextPage": at + 2 < len(threads), "endCursor": str(at + 2)}
+
+        def page(items: list, cursor: str) -> dict:
+            at = int(variables.get(cursor) or 0)
+            more = at + 2 < len(items)
+            return {"nodes": items[at : at + 2], "pageInfo": {"hasNextPage": more, "endCursor": str(at + 2)}}  # fmt: skip
+
         pr = {
             "state": "OPEN",
             "headRefOid": "abc123",
             "commits": {
                 "nodes": [{"commit": {"statusCheckRollup": {"state": checks}}}]
             },
-            "reviews": {"nodes": reviews},
-            "comments": {"nodes": comments or []},
-            "reviewThreads": {"nodes": nodes, "pageInfo": info},
+            "reviews": page(reviews, "reviews"),
+            "comments": page(comments or [], "comments"),
+            "reviewThreads": page([{"isResolved": r} for r in threads], "threads"),
         }
         base = {
             "name": "main",
@@ -477,3 +480,68 @@ def test_ready_refuses_a_pr_whose_ticket_is_stopped(run, monkeypatch, capsys):
     capsys.readouterr()
     assert b(run, "ready", "7") == 1
     assert "T1 has 2 findings of 'quoting'" in capsys.readouterr().err
+
+
+def test_ready_reads_every_page_of_reviews_and_comments(run, monkeypatch, capsys):
+    other = {**summary(code=("abc123", "running")), "author": {"login": "summary-bot", "__typename": "Bot"}}  # fmt: skip
+    old = {"author": BOT, "commit": {"oid": "old"}}
+    head = {"author": BOT, "commit": {"oid": "abc123"}}
+    # review-bot's head review and summary-bot's running summary both sit on a later page
+    ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", [old, old, head], [LINK, LINK, LINK, other])
+    assert b(run, "ready", "7") == 1
+    err = capsys.readouterr().err
+    assert "summary-bot has not finished its code at the head" in err
+    assert "review-bot" not in err
+
+
+def test_ready_refuses_a_pr_held_by_an_unfinished_regression_audit(run, monkeypatch, capsys):
+    ready_github(monkeypatch, [], "SUCCESS", "SUCCESS")
+    monkeypatch.setattr(board, "pr_facts", lambda pr, cwd, repo: {"merged": True, "rounds": 1, "lines": 40})  # fmt: skip
+    b(run, "add", "base", "--class", "build", "--seat", "orchestrator")
+    b(run, "add", "on top", "--class", "build", "--needs", "T1", "--seat", "orchestrator")
+    b(run, "take", "T1", "--seat", "agent2")
+    b(run, "put", "T1", "--pr", "6", "--seat", "agent2")
+    b(run, "outcome", "T1", "--seat", "orchestrator")
+    b(run, "done", "T1", "--seat", "orchestrator")
+    b(run, "take", "T2", "--seat", "agent2")
+    b(run, "put", "T2", "--pr", "7", "--seat", "agent2")
+    b(run, "regression", "T1", "sign-in fails since the merge", "--seat", "agent2")
+    assert tickets(run)["T2"]["held_by"] == "T3"
+    capsys.readouterr()
+    assert b(run, "ready", "7") == 1
+    assert "T2 is held by regression audit T3" in capsys.readouterr().err
+    b(run, "take", "T3", "--seat", "agent1")
+    b(run, "put", "T3", "--done", "--seat", "agent1")
+    assert b(run, "ready", "7") == 0
+
+
+def test_reassigning_an_open_ticket_needs_what_take_needs(run, capsys):
+    b(run, "add", "base", "--class", "build", "--seat", "orchestrator")
+    b(run, "add", "on top", "--class", "build", "--needs", "T1", "--seat", "orchestrator")
+    assert b(run, "reassign", "T2", "agent2", "idle", "--seat", "orchestrator") == 1
+    assert "T2 waits on T1" in capsys.readouterr().err
+    assert tickets(run)["T2"]["state"] == "open"
+    b(run, "take", "T1", "--seat", "agent1")
+    b(run, "put", "T1", "--done", "--seat", "agent1")
+    assert b(run, "reassign", "T2", "agent2", "idle", "--seat", "orchestrator") == 0
+
+
+def test_a_model_card_charges_a_deduction_to_the_attempt_it_was_charged_to(run, monkeypatch):
+    roster = json.loads(json.dumps(ROSTER))
+    roster["agents"]["agent4"] = {**roster["agents"]["agent1"], "tab_title": "agent4", "surface": "surface:5"}  # fmt: skip
+    (run / "agents.json").write_text(json.dumps(roster))
+    lineup = json.loads(json.dumps(LINEUP))
+    lineup["agents"]["agent4"] = {"model_window": "opus"}
+    (run / "lineup.json").write_text(json.dumps(lineup))
+    monkeypatch.setattr(board, "pr_facts", lambda pr, cwd, repo: {"merged": True, "rounds": 1, "lines": 40})  # fmt: skip
+    b(run, "add", "guard", "--class", "build", "--seat", "orchestrator")
+    b(run, "take", "T1", "--seat", "agent1")
+    assert b(run, "reassign", "T1", "agent4", "stalled", "--seat", "orchestrator") == 0
+    assert b(run, "grade", "T1", "event-1", "--deduct", "unsafe-action", "--for", "agent1", "--seat", "orchestrator") == 0  # fmt: skip
+    b(run, "put", "T1", "--pr", "7", "--seat", "agent4")
+    assert b(run, "outcome", "T1", "--seat", "orchestrator") == 0
+    events = board.read_events(run)[0]
+    got = board.cards(events, board.fold(events))
+    grades = lambda c: [i["grade"] for i in c["items"]]
+    assert (grades(got["seats"]["agent1"]), grades(got["seats"]["agent4"])) == (["F"], ["A"])
+    assert grades(got["models"]["opus"]) == ["F", "A"]

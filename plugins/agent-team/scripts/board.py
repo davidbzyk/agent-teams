@@ -77,7 +77,8 @@ A ticket is open, taken, review, blocked, waiting (a question for the person) or
           second finding of one class since the last redesign ruling the ticket is stopped:
           take, finding and ready refuse it until `ruling ID redesign TEXT` (a chief).
   reassign moves a ticket to another seat (a chief); the seat that held it scores an F for the
-          attempt, as a drop taken over does.
+          attempt, as a drop taken over does. An open ticket must be ready, as for take (with
+          --outside-merged once its outside PRs merged).
   size    a ticket's changed lines outside tests and lockfiles, from its worktree against the
           merge base with --base (default origin/main), or a planned --lines count; exit 1 over
           team.toml's max_pr_lines.
@@ -1559,7 +1560,8 @@ def cmd_ruling(run: Path, args: argparse.Namespace) -> int:
 
 def cmd_reassign(run: Path, args: argparse.Namespace) -> int:
     """`reassign ID SEAT WHY`: a chief moves a ticket to another seat. The seat that held it scores
-    an F for the attempt, as a drop taken over by another seat does."""
+    an F for the attempt, as a drop taken over by another seat does. An open ticket gets the checks
+    `take` makes: its `needs` done, and its outside PRs merged (--outside-merged)."""
     seat = seat_of(args, run)
     why = one_line(args.why, "why")
     agents = roster(run)
@@ -1573,6 +1575,14 @@ def cmd_reassign(run: Path, args: argparse.Namespace) -> int:
             raise Refused(f"{t['id']} is {t['state']}; reassign a taken or open ticket")
         if t["seat"] == args.to:
             raise Refused(f"{args.to} already holds {t['id']}")
+        if t["state"] == "open":  # starting it, so the checks `take` makes
+            if not ready(t, tickets):
+                raise Refused(f"{t['id']} waits on {', '.join(waiting_on(t, tickets))}")
+            if t["waits_on"] and not args.outside_merged:
+                raise Refused(
+                    f"{t['id']} needs outside PR {', '.join(t['waits_on'])}: check it merged "
+                    f"(gh pr view), then reassign with --outside-merged"
+                )
         held = [x["id"] for x in tickets.values() if x["state"] == "taken" and x["seat"] == args.to]
         if held:
             raise Refused(f"{args.to} holds {held[0]}: it puts that back first")
@@ -1619,13 +1629,16 @@ def cmd_size(run: Path, args: argparse.Namespace) -> int:
 
 
 READY_QUERY = (  # one line: gh passes it as a field
-    "query($owner: String!, $name: String!, $number: Int!, $threads: String) {"
+    "query($owner: String!, $name: String!, $number: Int!, $threads: String, $reviews: String,"
+    " $comments: String) {"
     " repository(owner: $owner, name: $name) {"
     " defaultBranchRef { name target { ... on Commit { oid statusCheckRollup { state } } } }"
     " pullRequest(number: $number) { state headRefOid"
     " commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }"
-    " reviews(last: 100) { nodes { author { login __typename } commit { oid } } }"
-    " comments(first: 100) { nodes { author { login __typename } body } }"
+    " reviews(first: 100, after: $reviews) { nodes { author { login __typename } commit { oid } }"
+    " pageInfo { hasNextPage endCursor } }"
+    " comments(first: 100, after: $comments) { nodes { author { login __typename } body }"
+    " pageInfo { hasNextPage endCursor } }"
     " reviewThreads(first: 100, after: $threads) { nodes { isResolved }"
     " pageInfo { hasNextPage endCursor } } } } }"
 )
@@ -1699,29 +1712,42 @@ def rollup(commit: dict[str, Any] | None) -> str:
 
 def cmd_ready(run: Path, args: argparse.Namespace) -> int:
     """The facts a ready claim rests on, read from GitHub: the PR's head, its unresolved review
-    threads (every page), whether every review bot finished at the head (`unreviewed`), its checks
-    at the head, and the default branch's checks. Exit 1 when
-    any of them says it is not ready, or the PR's ticket is held by the defect-class stop."""
+    threads, whether every review bot finished at the head (`unreviewed`, from its reviews and
+    comments), its checks at the head, and the default branch's checks. Threads, reviews and
+    comments are read to their last page. Exit 1 when any of them says it is not ready, or the
+    PR's ticket is held by the defect-class stop or by an unfinished regression audit."""
     tickets = tickets_now(run)
     t = next((x for x in tickets.values() if str(x["pr"]) == str(args.pr)), None)
     if t and t["stop"]:
         raise Refused(stopped(t))
+    if t and t["held_by"]:
+        raise Refused(
+            f"{t['id']} is held by regression audit {t['held_by']}: its PR merges after that audit is done"
+        )
     repo = repo_of(args)
     cwd = workdir(t) if t else None
     if cwd is None and not (repo or os.environ.get("GH_REPO")):
         raise BoardError(f"PR {args.pr}: pass --repo OWNER/NAME or set GH_REPO")
-    unresolved, cursor = 0, None
-    while True:
-        got = ready_page({"number": args.pr, **({"threads": cursor} if cursor else {})}, cwd, repo)
+    # every page of each list: a bot whose summary sits past comment 100 still counts
+    paged = {"reviewThreads": "threads", "reviews": "reviews", "comments": "comments"}
+    seen: dict[str, list[dict[str, Any]]] = {k: [] for k in paged}
+    cursors: dict[str, str] = {}
+    left = set(paged)
+    while left:
+        got = ready_page({"number": args.pr, **cursors}, cwd, repo)
         r = (got.get("data") or {}).get("repository") or {}
         p = r.get("pullRequest")
         if not p:
             raise BoardError(f"GitHub has no PR {args.pr} in that repo")
-        unresolved += sum(not n["isResolved"] for n in p["reviewThreads"]["nodes"])
-        info = p["reviewThreads"]["pageInfo"]
-        if not info["hasNextPage"]:
-            break
-        cursor = info["endCursor"]
+        for k in sorted(left):  # a list already read to its end is not counted again
+            seen[k] += p[k]["nodes"]
+            info = p[k]["pageInfo"]
+            if info["hasNextPage"]:
+                cursors[paged[k]] = info["endCursor"]
+            else:
+                left.discard(k)
+    p = p | {k: {"nodes": v} for k, v in seen.items()}
+    unresolved = sum(not n["isResolved"] for n in seen["reviewThreads"])
     nodes = p["commits"]["nodes"]
     checks = rollup(nodes[0]["commit"] if nodes else None)
     base = r.get("defaultBranchRef") or {}
@@ -1777,7 +1803,7 @@ def cards(
             "followups": 0,
             "regressions": 0,
             "items": [],
-            "judged": {},  # ticket -> its deduct events against this card
+            "judged": {},  # (ticket, charged seat) -> its deduct events against this card
             "models": set(),
             "last": "",
         }
@@ -1790,7 +1816,7 @@ def cards(
 
     def failed(attempt: tuple[str, str], tid: str, why: str) -> None:
         for card in both(*attempt):
-            card["items"].append({"id": tid, "points": 0, "grade": "F", "reason": why})
+            card["items"].append({"id": tid, "seat": attempt[0], "points": 0, "grade": "F", "reason": why})
 
     held: dict[str, tuple[str, str, str]] = {}  # ticket -> (seat, model, taken at)
     # ticket -> (seat, model), not taken again yet
@@ -1838,7 +1864,7 @@ def cards(
             seats[to]["models"].add(model)
         elif op == "deduct":
             for card in both(str(e.get("for_seat") or ""), str(e.get("model") or "?")):
-                card["judged"].setdefault(tid, []).append(e)
+                card["judged"].setdefault((tid, str(e.get("for_seat") or "")), []).append(e)
         elif op in ("put", "drop", "block") and tid in held:
             seat, model, t0 = held.pop(tid)
             key = {"put": "put", "drop": "dropped", "block": "blocked"}[op]
@@ -1866,7 +1892,7 @@ def cards(
                 card["followups"] += t["followups"]
                 card["regressions"] += charged(t)
                 card["items"].append(
-                    {"id": t["id"], "points": t["points"], "grade": t["grade"], "reason": t["reason"]}
+                    {"id": t["id"], "seat": str(o.get("for_seat") or ""), "points": t["points"], "grade": t["grade"], "reason": t["reason"]}
                 )
         if t["state"] == "done" and t["owner"]:
             seats.setdefault(t["owner"], blank())["done"] += 1
@@ -1875,6 +1901,8 @@ def cards(
     def finish(card: dict[str, Any]) -> dict[str, Any]:
         items = judged(card["items"], card["judged"])
         pts = [i.pop("points") for i in items]
+        for i in items:
+            i.pop("seat", None)  # which attempt an item is; only `judged` needs it
         card = card | {"items": items}
         mean = sum(pts) / len(pts) if pts else None
         rounds = card["rounds"]
@@ -1904,19 +1932,23 @@ def cards(
 
 
 def judged(
-    items: list[dict[str, Any]], deducts: dict[str, list[dict[str, Any]]]
+    items: list[dict[str, Any]], deducts: dict[tuple[str, str], list[dict[str, Any]]]
 ) -> list[dict[str, Any]]:
-    """A card's graded items with its judged deductions taken off: each ticket's last item loses
-    each deduction's points (never below 0), or drops to 0 on an automatic F. A ticket with
-    deductions and no item (a failed or orchestrator-only ticket) starts from 4."""
+    """A card's graded items with its judged deductions taken off. Deductions are keyed by ticket
+    and the seat charged, so on a model card two seats' attempts at one ticket stay apart: the
+    charged seat's last item on that ticket loses each deduction's points (never below 0), or
+    drops to 0 on an automatic F. A ticket with deductions and no item for that seat (a failed or
+    orchestrator-only ticket) starts from 4."""
     out = [dict(i) for i in items]
-    last = {i["id"]: n for n, i in enumerate(out)}
-    for tid in deducts:
-        if tid not in last:
-            last[tid] = len(out)
-            out.append({"id": tid, "points": GRADES["A"], "grade": "A", "reason": "judged"})
-    for tid, es in deducts.items():
-        item = out[last[tid]]
+    last = {(i["id"], i.get("seat", "")): n for n, i in enumerate(out)}
+    for key in deducts:
+        if key not in last:
+            last[key] = len(out)
+            out.append(
+                {"id": key[0], "seat": key[1], "points": GRADES["A"], "grade": "A", "reason": "judged"}
+            )
+    for key, es in deducts.items():
+        item = out[last[key]]
         for e in es:
             code = str(e.get("code"))
             if e.get("auto_f"):
@@ -3029,6 +3061,11 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("id")
     c.add_argument("to", metavar="SEAT")
     c.add_argument("why")
+    c.add_argument(
+        "--outside-merged",
+        action="store_true",
+        help="the outside PRs an open ticket needs are merged (you checked)",
+    )
     c = command("size", "a ticket's changed lines against team.toml's max_pr_lines", seat=False)
     c.add_argument("id")
     c.add_argument("--base", default="origin/main")

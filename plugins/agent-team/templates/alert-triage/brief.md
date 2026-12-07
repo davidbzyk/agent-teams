@@ -42,15 +42,22 @@ Send one line saying the plan is ready, then wait for "approved". Write no code 
 
 - Build what the spec says and nothing else: no fallback, timer, cap or component the spec does not name.
 - If the code disagrees with the spec, measure it, stop and report. Do not design around it.
-- Start no subagents, teams or workflows unless the repo's own rules name them.
+- Start no subagents, agent teams, workflows or background agents; the plugin's hook refuses them in a team run. A second look is a review ticket for another seat.
 - Never merge. Never deploy. Never delete a worktree, branch, database or bucket object you did not create in this task. Never read or print `.env`.
 - A server you start takes its own ports, runs detached, and is stopped by you before you report done. When you finish, nothing you started is still running.
 
 ## Tests and the push
 
-- Run only the tests for the files you changed. A test your change broke is fixed before the push.
+- Run only the tests for the files you changed, and run them again after your last edit before you say they pass. A test your change broke is fixed before the push.
+- Before the first push, one local review: `python3 {{plugin}}/scripts/review.py <id>` (Sonnet, with no tool that starts agents). A rebase does not call for another; `--again "<why>"` only when the code changed. After that, CI and the review bots review each push.
 - Start the push as a background process. If the pre-push hook waits on its lock or runs past 15 minutes, tell the orchestrator; it decides whether you push with `--no-verify`.
 - Whatever did not run, or was red and not yours, goes in the PR body and the logbook. A PR pushed that way does not merge until every skipped check has passed on its head.
+
+## Review rounds
+
+- Wait until every bot has finished on your head. Then validate each finding against the code, and fix every valid one in one push (`{{plugin}}/skills/review-findings/SKILL.md`).
+- For each valid finding, `B finding <id> "<defect class>"`. At the second finding of one class, stop patching: the board and the plugin's hook refuse more until the orchestrator rules a redesign, which lands in the same PR. There is no round limit and no follow-up PR for leftover findings.
+- Say the PR is ready only with `B ready <pr>`'s output pasted into the message.
 
 ## Talking
 

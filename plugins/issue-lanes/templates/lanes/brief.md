@@ -48,7 +48,7 @@ Before the first push, one local review: `python3 {{plugin}}/scripts/review.py <
 - Check every finding against the code before you agree or disagree. Record each valid one's defect class, `B finding <id> "<class>"`, and fix them all in one push. A nit gets a one-line reply and is closed, with no commit.
 - At the second finding of one class, stop patching: the board refuses more until the orchestrator rules a redesign, which lands in this PR. There is no round limit and no follow-up PR for leftover findings.
 - Answer every thread and resolve it (`PR apply <n> <plan.json>`). A reply carries no attribution line.
-- Ready means `B ready <n>` says ready: checks green on the head and on `main`, no unresolved threads. Paste its output into your ready message.
+- Ready means `B ready <n>` says ready: checks green on the head and on `main`, every review bot finished on the head, no unresolved threads. Paste its output into your ready message.
 
 Start no subagents, agent teams, workflows or headless agents; the plugin's hook refuses them. Read the toolkit skills by path: `{{plugin}}/skills/seat-basics/SKILL.md` once, and `database-work`, `research-brief` or `review-findings` there when your issue needs them.
 

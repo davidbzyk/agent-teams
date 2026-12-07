@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import shlex
 import subprocess
 import sys
@@ -41,7 +40,7 @@ HEADLESS = {
     "pi": PRINT_FLAGS,
     "codex": {"exec", "e"},
 }
-SEGMENT = re.compile(r"&&|\|\||[;|\n&]|\$\(|`")
+OPERATORS = ("&&", "||", ";", "|", "&", "\n", "(", ")")
 
 
 def deny(reason: str) -> int:
@@ -66,10 +65,74 @@ def words(segment: str) -> list[str]:
         return segment.split()
 
 
+def segments(text: str) -> list[str]:
+    """`text` cut where the shell starts a new command: at `&&`, `||`, `;`, `|`, `&`, a newline or
+    a bracket outside quotes, and at each `$(` or backtick substitution, which starts a command
+    even inside double quotes. Inside single quotes everything is text."""
+    out: list[str] = []
+    cur: list[str] = []
+    quote: str | None = None
+    subs: list[tuple[str, str | None]] = []  # open substitutions: (closer, quote around it)
+
+    def cut() -> None:
+        out.append("".join(cur))
+        cur.clear()
+
+    i = 0
+    while i < len(text):
+        c = text[i]
+        if c == "\\" and quote != "'":
+            cur.append(text[i : i + 2])
+            i += 2
+            continue
+        if quote == "'":
+            quote = None if c == "'" else quote
+            cur.append(c)
+            i += 1
+            continue
+        if text.startswith("$(", i):
+            cut()
+            subs.append((")", quote))
+            quote, i = None, i + 2
+            continue
+        if c == "`":
+            cut()
+            if quote is None and subs and subs[-1][0] == "`":
+                quote = subs.pop()[1]
+            else:
+                subs.append(("`", quote))
+                quote = None
+            i += 1
+            continue
+        if quote == '"':
+            quote = None if c == '"' else quote
+            cur.append(c)
+            i += 1
+            continue
+        if c in "'\"":
+            quote = c
+            cur.append(c)
+            i += 1
+            continue
+        if c == ")" and subs and subs[-1][0] == ")":
+            cut()
+            quote, i = subs.pop()[1], i + 1
+            continue
+        op = next((o for o in OPERATORS if text.startswith(o, i)), None)
+        if op:
+            cut()
+            i += len(op)
+            continue
+        cur.append(c)
+        i += 1
+    cut()
+    return out
+
+
 def commands(text: str) -> list[list[str]]:
     """Each simple command in `text`, with leading VAR=value assignments and wrappers dropped."""
     out = []
-    for seg in SEGMENT.split(text):
+    for seg in segments(text):
         w = words(seg)
         while w and (
             "=" in w[0]

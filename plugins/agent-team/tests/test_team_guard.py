@@ -62,6 +62,9 @@ def test_a_team_run_refuses_the_subagent_tools(run, tool):
     "git diff | /usr/local/bin/cursor-agent -p review",
     "out=$(gemini -p hi)",
     "nohup pi --print x &",
+    'echo "$(cd wt && claude -p x)"',
+    "x=`claude -p hi`",
+    "(claude -p x)",
 ])  # fmt: skip
 def test_a_team_run_refuses_headless_agent_clis(run, command):
     got = guard(bash(command), run)
@@ -77,6 +80,9 @@ def test_a_team_run_refuses_headless_agent_clis(run, command):
     "python3 plugin/scripts/review.py T3",
     "rg -n 'claude -p' docs",
     "git log -p",
+    "printf '%s' 'example && claude -p review'",
+    "echo 'a; codex exec x' > notes.md",
+    'echo "fix || gemini -p it" | wc -l',
 ])  # fmt: skip
 def test_other_commands_pass(run, command):
     assert guard(bash(command), run) is None
@@ -103,6 +109,8 @@ def test_a_push_from_a_stopped_tickets_branch_is_refused_until_a_redesign(
         got = guard(bash(moved, str(elsewhere)), run)
         assert got and got["permissionDecision"] == "deny", moved
     assert guard(bash("git push", str(elsewhere)), run) is None
+    quoted = "git commit -m 'wip && git push later'"  # a push in quoted text is not a push
+    assert guard(bash(quoted, str(repo)), run) is None
     b("ruling", "T1", "redesign", "track quoted values", "--seat", "orchestrator")
     assert guard(bash("git push", str(repo)), run) is None
 
@@ -191,3 +199,22 @@ def test_every_toolkit_path_in_a_new_runs_brief_is_a_real_file(tmp_path, extra):
     named = set(re.findall(r"(/\S+?/(?:skills|scripts)/[\w./-]+?\.(?:md|py))", brief))
     assert len(named) >= 4
     assert [p for p in named if not Path(p).is_file()] == []
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        None,
+        PLUGIN.parent / "issue-lanes" / "templates" / "lanes",
+        PLUGIN / "templates" / "alert-triage",
+    ],
+)
+def test_every_lineups_brief_carries_the_review_protocol(tmp_path, extra):
+    import team
+
+    plan = team.template_plan(tmp_path / "run", extra, {"pr_round": "pr_round.py"})
+    brief = next(body.decode() for dest, body in plan if dest.name == "brief.md")
+    review = PLUGIN / "scripts" / "review.py"
+    assert f"python3 {review} <id>" in brief
+    assert "B finding <id>" in brief and "B ready <" in brief
+    assert (PLUGIN / "skills" / "review-findings" / "SKILL.md").as_posix() in brief
