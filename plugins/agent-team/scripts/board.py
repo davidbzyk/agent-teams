@@ -288,6 +288,8 @@ def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
                 "pr": e.get("pr"),
                 "class": e.get("class"),
                 "followup_of": e.get("followup_of"),
+                "followup_pr": outcome_pr(tickets.get(str(e.get("followup_of")))),
+                "first_pr": None,
                 "state": "open",
                 "seat": None,
                 "owner": None,
@@ -326,12 +328,14 @@ def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
         elif op == "done":
             t.update(state="done", seat=None)
         elif op == "outcome":
+            t["first_pr"] = t["first_pr"] or str(e.get("pr"))
             t["outcome"] = e
-            t["followup_of"] = e.get("followup_of") or t["followup_of"]
+            if e.get("followup_of") and e["followup_of"] != t["followup_of"]:
+                t["followup_of"] = e["followup_of"]
+                t["followup_pr"] = outcome_pr(tickets.get(str(e["followup_of"])))
         elif op == "regression" and e.get("audit"):
             # charged to the merged PR it was recorded against, not to a later replacement
-            against = t["outcome"].get("pr") if t["outcome"] else None
-            t["regressions"].append({"audit": str(e["audit"]), "pr": str(against)})
+            t["regressions"].append({"audit": str(e["audit"]), "pr": outcome_pr(t)})
         t["last"] = {"ts": ts, "by": by, "text": e.get("text") or OP_TEXT[op]}
     scored(tickets)
     return tickets
@@ -341,8 +345,12 @@ def scored(tickets: dict[str, dict[str, Any]]) -> None:
     """Fill in each ticket's follow-ups, its grade from its merged PR, and which open PRs wait on an
     unfinished regression audit."""
     for t in tickets.values():
-        if t["followup_of"] in tickets:
-            tickets[t["followup_of"]]["followups"] += 1
+        parent = tickets.get(str(t["followup_of"]))
+        # a follow-up counts against the merged PR it was filed on; one filed before the parent's
+        # first outcome concerns that first PR, never a later replacement
+        if parent and parent["outcome"]:
+            if (t["followup_pr"] or parent["first_pr"]) == outcome_pr(parent):
+                parent["followups"] += 1
     for t in tickets.values():
         if t["outcome"]:
             rounds, n = int(t["outcome"].get("rounds") or 0), charged(t)
@@ -364,10 +372,14 @@ def merged_pr(t: dict[str, Any]) -> bool:
     return bool(t["outcome"]) and str(t["outcome"].get("pr")) == str(t["pr"])
 
 
+def outcome_pr(t: dict[str, Any] | None) -> str | None:
+    """The merged PR `t`'s latest outcome names, as text; None before any outcome."""
+    return str(t["outcome"].get("pr")) if t and t["outcome"] else None
+
+
 def charged(t: dict[str, Any]) -> int:
     """The regressions recorded against the merged PR `t`'s outcome now names."""
-    pr = str(t["outcome"].get("pr")) if t["outcome"] else None
-    return sum(r["pr"] == pr for r in t["regressions"])
+    return sum(r["pr"] == outcome_pr(t) for r in t["regressions"])
 
 
 def score(rounds: int, followups: int, regressions: int) -> int:
@@ -1157,6 +1169,13 @@ def sized(path: str) -> bool:
 def pr_facts(pr: int, cwd: str | None, repo: str | None) -> dict[str, Any]:
     """Whether PR `pr` merged, its review rounds (the distinct commits its reviews landed on) and its
     changed lines outside tests and lockfiles, read page by page until both lists end."""
+    if cwd is None and not (repo or os.environ.get("GH_REPO")):
+        # gh would read the repo of whatever directory this runs in: a PR of the same number
+        # there would be scored against this ticket
+        raise BoardError(
+            f"PR {pr}: the ticket's worktree is not on this machine; pass --repo OWNER/NAME "
+            "or set GH_REPO"
+        )
     heads: set[str] = set()
     files: dict[str, int] = {}
     cursors: dict[str, str] = {}

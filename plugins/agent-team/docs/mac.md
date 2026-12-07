@@ -105,9 +105,9 @@ from events where team = 'mac' order by body->>'by', n desc;
 
 -- merged PRs per model across every run, from each ticket's last recorded outcome
 select model, count(*) merged, round(avg(rounds), 1) mean_rounds
-from (select distinct on (run_id, body->>'id') body->>'model' model, (body->>'rounds')::int rounds
+from (select distinct on (body->>'id') body->>'model' model, (body->>'rounds')::int rounds
       from events where team = 'mac' and body->>'op' = 'outcome'
-      order by run_id, body->>'id', n desc) o
+      order by body->>'id', n desc) o
 group by 1 order by 1;
 
 -- the runs, newest first

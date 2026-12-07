@@ -32,6 +32,7 @@ ROSTER = {
 def run(tmp_path, monkeypatch):
     monkeypatch.delenv("TEAM_SEAT", raising=False)
     monkeypatch.delenv("TEAM_RUN", raising=False)
+    monkeypatch.setenv("GH_REPO", "owner/repo")  # tickets here have no worktree to read it from
     monkeypatch.setenv(
         "BOARD_LIVE", "0"
     )  # the live-tab tests switch it on with a fake cmux
@@ -304,6 +305,35 @@ def test_outcome_records_nothing_for_a_ticket_changed_while_it_was_read(run, mon
     assert "changed while PR 10 was read" in capsys.readouterr().err
     got = tickets(run)["T1"]
     assert (got["outcome"], got["pr"]) == (None, 11)
+
+
+def test_outcome_needs_a_repo_when_the_ticket_has_no_worktree_here(run, monkeypatch, capsys):
+    github(monkeypatch, {10: (True, ["a"], [])})
+    monkeypatch.delenv("GH_REPO")
+    b(run, "add", "first", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    b(run, "note", "T1", "working", "--worktree", "/gone/wt", "--seat", "agent1")
+    b(run, "put", "T1", "--pr", "10", "--seat", "agent1")
+    assert b(run, "outcome", "T1", "--seat", "orchestrator") == 2
+    assert "pass --repo OWNER/NAME" in capsys.readouterr().err
+    assert tickets(run)["T1"]["outcome"] is None
+    assert b(run, "outcome", "T1", "--repo", "owner/repo", "--seat", "orchestrator") == 0
+
+
+def test_a_follow_up_of_the_old_pr_is_not_charged_to_its_replacement(run, monkeypatch, capsys):
+    github(monkeypatch, {10: (True, ["a"], []), 11: (True, ["b"], [])})
+    b(run, "add", "first", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    b(run, "put", "T1", "--pr", "10", "--seat", "agent1")
+    b(run, "outcome", "T1", "--seat", "orchestrator")
+    b(run, "add", "PR 10's leftovers", "--followup-of", "T1", "--seat", "user")
+    assert tickets(run)["T1"]["reason"] == "1 round, 1 follow-up"
+    b(run, "reopen", "T1", "redo it", "--seat", "orchestrator")
+    b(run, "take", "T1", "--seat", "agent4")
+    b(run, "put", "T1", "--pr", "11", "--seat", "agent4")
+    b(run, "outcome", "T1", "--seat", "orchestrator")
+    t1 = tickets(run)["T1"]
+    assert (t1["grade"], t1["reason"]) == ("A", "1 round")
 
 
 def test_a_replacement_pr_is_backfilled_and_not_charged_the_old_prs_regression(run, monkeypatch, capsys):
