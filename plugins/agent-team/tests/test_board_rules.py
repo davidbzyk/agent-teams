@@ -385,11 +385,17 @@ def paged(items: list, at: str | None) -> dict:
     return {"nodes": items[start : start + 2], "pageInfo": {"hasNextPage": start + 2 < len(items), "endCursor": str(start + 2)}}  # fmt: skip
 
 
-def suite(workflow: int | None, conclusion: str | None = "SUCCESS", app: str = "review-bot") -> dict:
+def suite(
+    workflow: int | None,
+    conclusion: str | None = "SUCCESS",
+    app: str = "review-bot",
+    prs: tuple[int, ...] = (7,),
+) -> dict:
     """A check suite as READY_QUERY reads it: one workflow run of an app, or the app's own single
-    suite when `workflow` is None. A run still going has no conclusion."""
+    suite when `workflow` is None, matched to the PRs `prs`. A run still going has no conclusion."""
     run = {"workflow": {"databaseId": workflow}} if workflow else None
-    return {"conclusion": conclusion, "app": {"slug": app}, "workflowRun": run}
+    matched = {"nodes": [{"number": n} for n in prs]}
+    return {"conclusion": conclusion, "app": {"slug": app}, "matchingPullRequests": matched, "workflowRun": run}  # fmt: skip
 
 
 def ready_github(
@@ -402,10 +408,12 @@ def ready_github(
     suites: list | None = None,
     past: dict | None = None,
     tip: str = "abc123",
+    then_head: str | None = None,
 ) -> list:
     """Serve READY_QUERY the way GitHub does, two of each list (threads, reviews, comments, check
     suites) a page, each paged by its own cursor, and the suites of an older commit from `past`
-    ({oid: suites}; a commit not in it reads as null). By default one bot has reviewed the head."""
+    ({oid: suites}; a commit not in it reads as null). By default one bot has reviewed the head.
+    With `then_head`, a push lands after the first read and every later one sees that head."""
     calls = []
     if reviews is None:
         reviews = [{"author": BOT, "commit": {"oid": "abc123"}}]
@@ -425,10 +433,12 @@ def ready_github(
         def page(items: list, cursor: str) -> dict:
             return paged(items, variables.get(cursor))
 
-        commit = {"oid": tip, "statusCheckRollup": {"state": checks}, "checkSuites": page(suites or [], "suites")}  # fmt: skip
+        head = then_head if then_head and len(calls) > 1 else "abc123"
+        commit = {"oid": head if then_head else tip, "statusCheckRollup": {"state": checks}, "checkSuites": page(suites or [], "suites")}  # fmt: skip
         pr = {
+            "number": 7,
             "state": "OPEN",
-            "headRefOid": "abc123",
+            "headRefOid": head,
             "commits": {"nodes": [{"commit": commit}]},
             "reviews": page(reviews, "reviews"),
             "comments": page(comments or [], "comments"),
@@ -508,6 +518,7 @@ NOT_REVIEWED = "review-bot has not reviewed the head"
         ([suite(1), suite(2), suite(3)], [suite(1), suite(2)]),  # a new workflow that passes is fine
         ([suite(None)], [suite(None)]),  # an app with no workflows has one suite of its own
         ([suite(1), suite(7, "FAILURE", app="other-bot")], [suite(1)]),  # another app's run is not its
+        ([suite(1, prs=(7, 8)), suite(2)], [suite(1), suite(2)]),  # a suite its PR shares with another
     ],
 )
 def test_ready_takes_a_bots_clean_pass_at_the_head(run, monkeypatch, capsys, head, then):
@@ -530,6 +541,10 @@ def test_ready_takes_a_bots_clean_pass_at_the_head(run, monkeypatch, capsys, hea
         # the workflow missing at the head sits on the second page of the older commit's suites
         ([suite(1)], {"old": [suite(1), suite(9, "SKIPPED"), suite(2)]}, "did not pass at the head"),
         ([suite(1, app="other-bot")], {"old": [suite(1)]}, "no run of it at the head"),
+        # a run for another PR that shares the head commit is no evidence about this PR
+        ([suite(1, prs=(8,))], {"old": [suite(1)]}, "no run of it at the head"),
+        ([suite(1), suite(2, prs=(8,))], {"old": [suite(1), suite(2)]}, "did not pass at the head"),
+        ([suite(1)], {"old": [suite(1, prs=(8,))]}, "no run of it passed on old"),
         ([], {"old": [suite(1)]}, "no run of it at the head"),
         ([suite(1)], {}, "no run of it passed on old"),  # the older commit cannot be read
         ([suite(1)], {"old": [suite(1, "FAILURE")]}, "no run of it passed on old"),
@@ -547,6 +562,13 @@ def test_ready_takes_no_suites_of_another_commit_for_the_head(run, monkeypatch, 
     ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", EARLIER, suites=[suite(1)], past={"old": [suite(1)]}, tip="other")  # fmt: skip
     assert b(run, "ready", "7") == 1
     assert "no run of it at the head" in capsys.readouterr().err
+
+
+def test_ready_refuses_when_the_head_moves_between_pages(run, monkeypatch, capsys):
+    three = [suite(1), suite(2), suite(3)]  # two pages of suites
+    ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", EARLIER, suites=three, past={"old": three}, then_head="def456")  # fmt: skip
+    assert b(run, "ready", "7") == 1
+    assert "head moved while the board read it" in capsys.readouterr().err
 
 
 def test_ready_reads_no_older_commit_for_a_bot_that_reviewed_the_head(run, monkeypatch, capsys):

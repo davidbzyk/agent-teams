@@ -1654,6 +1654,7 @@ def cmd_size(run: Path, args: argparse.Namespace) -> int:
 # a commit's check suites: one per workflow run of an app, one in all for an app with no workflows
 SUITES = (
     " checkSuites(first: 100, after: $suites) { nodes { conclusion app { slug }"
+    " matchingPullRequests(first: 100) { nodes { number } }"
     " workflowRun { workflow { databaseId } } } pageInfo { hasNextPage endCursor } }"
 )
 SUITES_QUERY = (  # one line: gh passes it as a field
@@ -1667,7 +1668,7 @@ READY_QUERY = (  # one line: gh passes it as a field
     " $comments: String, $suites: String) {"
     " repository(owner: $owner, name: $name) {"
     " defaultBranchRef { name target { ... on Commit { oid statusCheckRollup { state } } } }"
-    " pullRequest(number: $number) { state headRefOid"
+    " pullRequest(number: $number) { number state headRefOid"
     " commits(last: 1) { nodes { commit { oid statusCheckRollup { state }"
     + SUITES
     + " } } }"
@@ -1718,6 +1719,16 @@ def review_state(body: str) -> dict[str, Any] | None:
     except ValueError:
         return None
     return got if isinstance(got, dict) else None
+
+
+def of_pr(suites: list[dict[str, Any]], number: int) -> list[dict[str, Any]]:
+    """The check suites GitHub matches to PR `number`: a commit's suites are shared by every PR
+    whose branch ends there, and a run for another PR is no evidence about this one."""
+
+    def matched(s: dict[str, Any]) -> list[Any]:
+        return [m.get("number") for m in (s.get("matchingPullRequests") or {}).get("nodes") or []]
+
+    return [s for s in suites if number in matched(s)]
 
 
 def app_suites(suites: list[dict[str, Any]], bot: str) -> list[dict[str, Any]]:
@@ -1771,7 +1782,12 @@ def unreviewed(
     suites of the commit it last reviewed through `suites_at`). No reviewer at all is a reason
     too: an empty thread list is not a finished review."""
     head = pr["headRefOid"]
-    suites = (pr.get("checkSuites") or {}).get("nodes") or []  # the head's own
+    number = pr["number"]
+    suites = of_pr((pr.get("checkSuites") or {}).get("nodes") or [], number)  # the head's own
+
+    def earlier(oid: str) -> list[dict[str, Any]]:
+        return of_pr(suites_at(oid), number)
+
     bots: set[str] = set()
     at_head: set[str] = set()
     last: dict[str, str | None] = {}  # bot -> the commit of its last review
@@ -1804,7 +1820,7 @@ def unreviewed(
             if open_:
                 why.append(f"{bot} has not finished its {', '.join(open_)} at the head")
         elif bot not in at_head:
-            gap = clean_pass(bot, last.get(bot), suites, suites_at)
+            gap = clean_pass(bot, last.get(bot), suites, earlier)
             if gap:
                 why.append(f"{bot} has not reviewed the head: {gap}")
     return why
@@ -1844,12 +1860,16 @@ def cmd_ready(run: Path, args: argparse.Namespace) -> int:
     seen: dict[str, list[dict[str, Any]]] = {k: [] for k in paged}
     cursors: dict[str, str] = {}
     left = set(paged)
+    seen_head = None
     while left:
         got = ready_page({"number": args.pr, **cursors}, cwd, repo)
         r = (got.get("data") or {}).get("repository") or {}
         p = r.get("pullRequest")
         if not p:
             raise BoardError(f"GitHub has no PR {args.pr} in that repo")
+        if seen_head not in (None, p["headRefOid"]):  # the pages must all describe one head
+            raise Refused(f"PR {args.pr}: its head moved while the board read it; ask again")
+        seen_head = p["headRefOid"]
         nodes = p["commits"]["nodes"]
         tip = nodes[0]["commit"] if nodes else {}  # the suites hang off the PR's last commit
         no_suites = {"nodes": [], "pageInfo": {"hasNextPage": False}}
