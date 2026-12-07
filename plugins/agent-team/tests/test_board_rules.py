@@ -545,3 +545,37 @@ def test_a_model_card_charges_a_deduction_to_the_attempt_it_was_charged_to(run, 
     grades = lambda c: [i["grade"] for i in c["items"]]
     assert (grades(got["seats"]["agent1"]), grades(got["seats"]["agent4"])) == (["F"], ["A"])
     assert grades(got["models"]["opus"]) == ["F", "A"]
+
+
+def test_a_redesign_hands_a_ticket_in_review_to_another_seat_with_its_pr(run, monkeypatch, capsys):
+    monkeypatch.setattr(board, "pr_facts", lambda pr, cwd, repo: {"merged": True, "rounds": 1, "lines": 40})  # fmt: skip
+    b(run, "add", "guard", "--class", "build", "--seat", "orchestrator")
+    b(run, "take", "T1", "--seat", "agent2")
+    b(run, "put", "T1", "--pr", "7", "--seat", "agent2")
+    b(run, "finding", "T1", "quoting", "--seat", "agent2")
+    b(run, "finding", "T1", "quoting", "--seat", "agent2")
+    b(run, "ruling", "T1", "redesign", "one pass", "--seat", "orchestrator")
+    assert b(run, "reassign", "T1", "agent2", "again", "--seat", "orchestrator") == 1
+    assert "T1 is agent2's, in review" in capsys.readouterr().err
+    assert b(run, "reassign", "T1", "agent1", "redesign", "--seat", "orchestrator") == 0
+    t = tickets(run)["T1"]
+    assert (t["state"], t["seat"], t["owner"], str(t["pr"])) == ("taken", "agent1", "agent1", "7")
+    assert b(run, "put", "T1", "--pr", "7", "--seat", "agent1") == 0
+    assert b(run, "outcome", "T1", "--seat", "orchestrator") == 0
+    grades = lambda seat: [(i["grade"], i["reason"]) for i in card(run, seat)["items"]]
+    assert grades("agent2") == [("F", "reassigned to agent1")]
+    assert [g for g, _ in grades("agent1")] == ["A"]
+    assert b(run, "reassign", "T1", "agent2", "late", "--seat", "orchestrator") == 1
+    assert "T1 is merged" in capsys.readouterr().err
+    b(run, "reopen", "T1", "--seat", "orchestrator")  # still names its merged PR
+    assert b(run, "reassign", "T1", "agent2", "regressed", "--seat", "orchestrator") == 0
+
+
+@pytest.mark.parametrize("end", [("block", "stuck"), ("block", "which?", "--human"), ("put", "--done")])
+def test_a_blocked_waiting_or_done_ticket_is_reopened_before_a_reassign(run, end):
+    b(run, "add", "guard", "--class", "build", "--seat", "orchestrator")
+    b(run, "take", "T1", "--seat", "agent2")
+    assert b(run, end[0], "T1", *end[1:], "--seat", "agent2") == 0
+    assert b(run, "reassign", "T1", "agent1", "move", "--seat", "orchestrator") == 1
+    assert b(run, "reopen", "T1", "--seat", "orchestrator") == 0
+    assert b(run, "reassign", "T1", "agent1", "move", "--seat", "orchestrator") == 0

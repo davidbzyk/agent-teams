@@ -76,8 +76,9 @@ A ticket is open, taken, review, blocked, waiting (a question for the person) or
   finding records a valid review finding with the defect class the model named for it. At the
           second finding of one class since the last redesign ruling the ticket is stopped:
           take, finding and ready refuse it until `ruling ID redesign TEXT` (a chief).
-  reassign moves a ticket to another seat (a chief); the seat that held it scores an F for the
-          attempt, as a drop taken over does. An open ticket must be ready, as for take (with
+  reassign moves a ticket to another seat (a chief), one in review with its PR; the seat that held
+          it or put it in review scores an F for the attempt, as a drop taken over does. An open
+          ticket must be ready, as for take (with
           --outside-merged once its outside PRs merged).
   size    a ticket's changed lines outside tests and lockfiles, from its worktree against the
           merge base with --base (default origin/main), or a planned --lines count; exit 1 over
@@ -1559,8 +1560,9 @@ def cmd_ruling(run: Path, args: argparse.Namespace) -> int:
 
 
 def cmd_reassign(run: Path, args: argparse.Namespace) -> int:
-    """`reassign ID SEAT WHY`: a chief moves a ticket to another seat. The seat that held it scores
-    an F for the attempt, as a drop taken over by another seat does. An open ticket gets the checks
+    """`reassign ID SEAT WHY`: a chief moves an open, taken or in-review ticket to another seat, with
+    its branch and PR. The seat that held it, or put it in review, scores an F for the attempt, as a
+    drop taken over by another seat does. An open ticket gets the checks
     `take` makes: its `needs` done, and its outside PRs merged (--outside-merged)."""
     seat = seat_of(args, run)
     why = one_line(args.why, "why")
@@ -1571,8 +1573,11 @@ def cmd_reassign(run: Path, args: argparse.Namespace) -> int:
     def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
         chief(seat, "reassigns tickets")
         t = ticket(tickets, args.id)
-        if t["state"] not in ("taken", "open"):
-            raise Refused(f"{t['id']} is {t['state']}; reassign a taken or open ticket")
+        what = "merged" if t["state"] == "review" and merged_pr(t) else t["state"]
+        if what not in ("open", "taken", "review"):
+            raise Refused(f"{t['id']} is {what}; reassign an open, taken or in-review ticket")
+        if t["state"] == "review" and t["owner"] == args.to:
+            raise Refused(f"{t['id']} is {args.to}'s, in review: it fixes findings without a reassign")
         if t["seat"] == args.to:
             raise Refused(f"{args.to} already holds {t['id']}")
         if t["state"] == "open":  # starting it, so the checks `take` makes
@@ -1853,6 +1858,8 @@ def cards(
                 for card in both(seat, was):
                     card["dropped"] += 1
                 failed((seat, was), tid, f"reassigned to {to}")
+            elif tid in put and put[tid][0] != to:
+                failed(put[tid], tid, f"reassigned to {to}")
             elif tid in dropped and dropped[tid][0] != to:
                 failed(dropped[tid], tid, f"dropped, reassigned to {to}")
             dropped.pop(tid, None)
