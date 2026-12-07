@@ -4,6 +4,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- The board shows a seat's ticket in review instead of "free". A seat with no taken ticket that owns a ticket in review, whose PR is not recorded as merged, shows that ticket in the Now column with "in review" and the age of its last note, in both `board.md` and the page (the newest note wins when it owns several). A taken ticket still wins, and the row is never marked quiet. Display only: take, put, reassign and the grades are unchanged, and the seat may still take a ticket. A running board server needs a restart to pick this up.
 - `team.py clear` finishes the menu a harness's clear command opens. Codex 0.174.0's `/new` asks where the new conversation runs, and Antigravity's `/clear` opens its command list, where cmux refuses the Enter into the dialog: `clear` printed "cleared" with the Codex seat stuck at the menu, and exited 2 with `/clear` left in the prompt for agy. After its Enter, `clear` now reads the screen once. When the menu ends the screen with the row Enter picks highlighted (Codex `1. Use current Git worktree`, agy `/clear` alone in the prompt and first), it presses Enter once more (`send-key --force` over cmux) and reads again. Another row highlighted, the menu above other output, or the menu still up after that Enter presses nothing more and exits 1 with "did not finish". A harness with no row in `CLEAR_MENU` is typed to as before, and tmux and cmux-tui get the same step.
 
 ## agent-team 0.9.2 and issue-lanes 0.4.1
