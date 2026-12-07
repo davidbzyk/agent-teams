@@ -37,7 +37,23 @@ Read a skill by its path, whatever your CLI: these are plain files, and a Codex,
 
 Your step class sets your rung (`{{plugin}}/docs/tiering.md`). If your ticket touches migrations, triggers, locking or a query plan and you are not on MAX, or it needs judgment your rung does not cover, ask the orchestrator to hand it up before Stop 1.
 
-**Team mode overrides general skills.** Where another skill you have loaded says otherwise, this run does it this way:
+## Your rung
+
+Your rung is the one the run's `lineup.json` lists your model under (`rungs`); the orchestrator names it in your first task.
+
+- **MAX** (Opus, Gemini Neon): `hard` and `database` tickets are yours alone, and you may take a HIGH ticket when HIGH is busy. Open `database-work` before writing SQL or a migration, measure read-only first, and name the reference you used in Stop 1. At a second finding of one defect class, send a redesign plan, not a patch.
+- **HIGH** (Codex Sol): larger `build` specs and fixes; the same redesign rule.
+- **MEDIUM** (Sonnet, Codex Terra, DeepSeek, Grok 4.7, Gemini Hydrogen): `build` tickets. If yours touches migrations, triggers, locking or a query plan, ask to hand it up before Stop 1.
+- **LOW** (Haiku, Codex Luna): research, data work, PR watching, mutation plants at Stop 2 and quick mechanical tasks. If a ticket needs judgment or more than a small change, hand it up at once. When you plant mutants on a PR, send the orchestrator the ones its tests did not catch.
+
+## Your CLI
+
+- **Codex:** never call `spawn_agent`; your seat starts with agents off. Read skills by the paths in the toolkit table.
+- **Antigravity, Grok (`cursor-agent`) and pi:** you cannot load Claude skills or the tracker, so read the toolkit by path and report on the board. A missing tool or credential means ask the orchestrator; never search for one.
+
+## Team mode overrides general skills
+
+Where another skill you have loaded says otherwise, this run does it this way:
 
 - Rebase onto `origin/main` and push with `--force-with-lease`; never merge `main` into a branch.
 - The orchestrator rules; a step that says "ask the user" means ask the orchestrator.

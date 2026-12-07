@@ -160,3 +160,24 @@ def test_review_runs_sonnet_once_per_ticket_and_again_only_with_a_reason(
         "local review by sonnet",
         "local review by sonnet, again: rewrote the parser",
     ]
+
+
+@pytest.mark.parametrize(
+    "extra", [None, PLUGIN.parent / "issue-lanes" / "templates" / "lanes"]
+)
+def test_every_toolkit_path_in_a_new_runs_brief_is_a_real_file(tmp_path, extra):
+    import re
+
+    import team
+
+    files = {
+        dest.name: body.decode()
+        for dest, body in team.template_plan(
+            tmp_path / "run", extra, {"pr_round": "pr_round.py"}
+        )
+    }
+    brief = files["brief.md"]
+    assert "{{" not in brief
+    named = set(re.findall(r"(/\S+?/(?:skills|scripts)/[\w./-]+?\.(?:md|py))", brief))
+    assert len(named) >= 4
+    assert [p for p in named if not Path(p).is_file()] == []

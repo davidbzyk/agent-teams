@@ -222,7 +222,15 @@ Every lineup lists its seats by rung in its `rungs` key, from `MAX` down to `LOW
 
 Seats are named by `model_window`. The orchestrator assigns each ticket to a seat on its step class's rung, then by grade within the rung; when that rung is busy a higher-rung seat may take it, never a lower one. It proposes moving a seat up or down a rung from its grades between runs; you make the change by editing `rungs`. The seat `grok` runs Grok 4.7 through `cursor-agent`. In the run's `team.toml`, each step class names a `rung` instead of a model. `docs/tiering.md` explains the rungs for every team, and the group's `references/grading.md` the grades.
 
-The server roster starts its seats without a tool that starts other agents: Claude seats run with `--disallowedTools Agent,Workflow` and Codex seats with `-c agents.enabled=false`. Antigravity (`agy`) has no such switch, so for its seats the no-subagents rule in the brief is the only guard.
+Every roster starts its seats without a tool that starts other agents: Claude seats run with `--disallowedTools Agent,Workflow` and Codex seats with `-c agents.enabled=false`. Antigravity (`agy`) has no such switch, so for its seats the no-subagents rule in the brief is the only guard.
+
+The plugin's hook (`hooks/hooks.json`) acts only in a session with `TEAM_RUN` set, which the launchers export in every seat. There it refuses the Agent, Task and Workflow tools, a Bash command that starts a headless agent CLI (`claude -p`, `codex exec` and the like), and a `git push` from a branch whose ticket is held by the defect-class stop. Outside a team run it does nothing. The one local review per ticket is `scripts/review.py <id>`.
+
+### Grades, the defect-class stop and the toolkit
+
+A ticket's grade is measured from its merged PR (`board.py outcome`), then judged deductions come off it, each with its event (`board.py grade <id> "<event>" --deduct <code>`); the codes are in the run's `report-cards.md`, and the orchestrator has a card of its own. For each valid review finding the seat records its defect class (`board.py finding <id> "<class>"`); at the second finding of one class the ticket stops until the orchestrator records `board.py ruling <id> redesign "<what changes>"`, and the redesign lands in the same PR. There is no review-round limit. `board.py ready <pr>` and `board.py size <id>` check a PR before merge and a spec before it is built.
+
+Seats read the toolkit skills by path, whatever their CLI: `skills/database-work`, `skills/review-findings`, `skills/seat-basics`, `skills/research-brief` and `skills/wind-down`. The brief's toolkit table says which one a ticket's class calls for.
 
 ## The board and comments
 
@@ -267,7 +275,9 @@ To stop a team: close the `Mac Orchestra` workspace. For the lanes, closing a ta
 | `launch/mac`, `launch/server`, `launch/server-from-mac`, `launch/lanes`, `launch/alert-triage` | the launchers; each takes `--dry-run` (server-from-mac takes `--check`) |
 | `lineups/` | the lineups and rosters above |
 | `scripts/orchestra.py` | starts a lineup as cmux tabs (`up`); rereads tab ids (`roster`) |
-| `scripts/board.py` | the board: add, take, note, put, block, done, outcome, regression, backfill, grade, comment, show, cards, recover |
+| `scripts/board.py` | the board: add, take, note, put, block, done, outcome, regression, backfill, grade, finding, ruling, reassign, size, ready, comment, show, cards, recover |
+| `scripts/review.py` | the one local review of a ticket's diff before its first push |
+| `hooks/` | the team-run hook: no subagents, no headless agents, no push past a defect-class stop |
 | `scripts/team.py` | the seats: roster, status, send, clear, peek, inbox, log, ledger |
 | `scripts/epic.py` | an epic's specs: list, check, questions, status |
 | `scripts/board_server.py` | the live board and its comment box |

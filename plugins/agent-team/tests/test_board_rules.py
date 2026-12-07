@@ -308,6 +308,34 @@ def test_size_checks_a_planned_count_and_a_worktree_against_max_pr_lines(
     assert b(run, "size", "T1", "--lines", "90") == 0
 
 
+SPEC = "---\npr: {pr}\ntier: 0\n{extra}needs: []\nunblocks: []\nbranch: eq/{pr}\nstatus: spec\n---\n# PR {pr}: spec\n"
+
+
+def test_import_epic_records_each_specs_class_and_warns_on_size(run, capsys):
+    epic_dir = run.parent / "epic"
+    epic_dir.mkdir()
+    for pr, extra in (
+        ("01", "class: database\nsize: 80\n"),
+        ("02", "class: build\nsize: 400\n"),
+        ("03", ""),
+    ):
+        (epic_dir / f"{pr}-x.md").write_text(SPEC.format(pr=pr, extra=extra))
+    assert b(run, "import-epic", str(epic_dir), "--seat", "orchestrator") == 0
+    out = capsys.readouterr().out
+    assert "02-x.md estimates 400 lines, over max_pr_lines 100: split it" in out
+    assert "03-x.md names no class" in out and "01-x.md" not in out
+    t = tickets(run)
+    assert (t["01"]["class"], t["02"]["class"], t["03"]["class"]) == (
+        "database",
+        "build",
+        None,
+    )
+    assert b(run, "take", "01", "--seat", "agent2") == 1  # database work stays on MAX
+    (epic_dir / "04-x.md").write_text(SPEC.format(pr="04", extra="class: astrology\n"))
+    assert b(run, "import-epic", str(epic_dir), "--seat", "orchestrator") == 2
+    assert "04-x.md: 'astrology' is not a step class" in capsys.readouterr().err
+
+
 def ready_github(monkeypatch, threads: list[bool], checks: str, main: str) -> list:
     """Serve READY_QUERY the way GitHub does, two review threads a page."""
     calls = []

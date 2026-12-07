@@ -50,7 +50,7 @@ Runs live under `$TEAM_RUNS_ROOT`, else `~/.local/state/agent-team/lanes/runs`. 
 | `lineups/lanes.json`, `lineups/lanes-roster.json` | the lanes' lineup and models |
 | `scripts/lanes_up.py` | starts the seats (also used by agent-team's `launch/alert-triage`) |
 | `scripts/pr_round.py` | compact PR review rounds |
-| `skills/run-lanes` | how the orchestrator runs the lanes: queue, model by difficulty, memory limits on a 16 GB Mac, grading |
+| `skills/run-lanes` | how the orchestrator runs the lanes: queue, seats by rung, the defect-class stop, memory limits on a 16 GB Mac, grading |
 | `templates/lanes/brief.md` | what each lane reads before every issue |
 
 ## pr_round.py

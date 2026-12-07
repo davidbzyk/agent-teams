@@ -1,6 +1,6 @@
 ---
 name: run-team
-description: "[Mac] Use when orchestrating a team of coding agents in cmux surfaces on one Mac (or tmux panes) that builds an epic's specs into merged PRs, one seat per spec — seats by complexity, the two-stop lane protocol, cmux agent messages, the board and logbook, merges behind CI, and the mistakes that cost the last run."
+description: "[Mac] Use when orchestrating a team of coding agents in cmux surfaces on one Mac (or tmux panes) that builds an epic's specs into merged PRs, one seat per spec — seats by rung, the defect-class stop, the two-stop lane protocol, cmux agent messages, the board and logbook, merges behind CI, and the mistakes that cost the last run."
 ---
 
 # Run a team from specs to merged PRs
@@ -103,7 +103,7 @@ Grades are measured first, then judged deductions are recorded, each against an 
 - `board.py grade <id> "<note>"` adds a note; it takes no letter. `board.py grade <id> --deduct <code> "<event>"` records a judged deduction from the rubric's list, with the event that shows it.
 - You have a card too: the rubric's orchestrator deductions are recorded with `--seat orchestrator` the same way.
 
-A regression gets the same response every time: `board.py regression <id> "<what broke and where it shows>"`. It adds a hard-class audit ticket at prio 0 covering that ticket and every ticket built on it (those that need it or follow it up), and their open PRs show as held by the audit. A held PR does not merge until the audit is done.
+A regression gets the same response every time: `board.py regression <id> "<what broke and where it shows>"`. It adds a hard-class audit ticket at prio 0 covering that ticket and every ticket built on it (those that need it or follow it up), and their open PRs show as held by the audit. A held PR does not merge until the audit is done. Write the regression's root cause in the same turn, in the first person: what happened, why, and the fix that stops it, marked as in place, in a PR or not built (the `wind-down` skill). An RCA written only when the user asks is a deduction on your own card (`late-rca`).
 
 ## Keeping the user oriented
 

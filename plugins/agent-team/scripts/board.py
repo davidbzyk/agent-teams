@@ -938,6 +938,10 @@ def cmd_import_epic(run: Path, args: argparse.Namespace) -> int:
                     outside.append(ref)
                 needs += [g for g in got if g != s.pr and g not in needs]
             title = re.sub(r"^PR\s+\S+?:\s*", "", s.title) or s.path.stem
+            try:
+                cls = step_class(run, s.cls)
+            except BoardError as e:
+                raise BoardError(f"{s.path.name}: {e}")
             out.append(
                 event(
                     seat,
@@ -949,6 +953,7 @@ def cmd_import_epic(run: Path, args: argparse.Namespace) -> int:
                     prio=int(s.tier) if s.tier.isdigit() else 99,
                     spec=str(s.path.resolve()),
                     branch=s.branch or None,
+                    **{"class": cls},
                 )
             )
         return out
@@ -958,6 +963,13 @@ def cmd_import_epic(run: Path, args: argparse.Namespace) -> int:
     print(
         f"added {len(new)} tickets from {len(specs)} specs ({skipped} already on the board or held)"
     )
+    limit = team_settings(run).get("max_pr_lines")
+    added = {e["id"] for e in new}
+    for s in (s for s in specs if s.pr in added):
+        if s.cls is None:
+            print(f"warning: {s.path.name} names no class, so take checks no rung for it")
+        if isinstance(limit, int) and s.size is not None and s.size > limit:
+            print(f"warning: {s.path.name} estimates {s.size} lines, over max_pr_lines {limit}: split it")
     stopped = {s.pr: s.status for s in specs if s.status in epic.STOPPED}
     for e in new:
         for n in e.get("needs") or []:

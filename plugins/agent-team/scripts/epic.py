@@ -8,7 +8,9 @@
 
 A spec is `EPIC_DIR/<pr>-<slug>.md` with YAML-style frontmatter between `---` lines: `pr`, `tier`
 (a number, or `none` for work outside the lane order), `needs` and `unblocks`, `branch`, `status`
-(`spec`, `held`, `closed` or `dropped`), and usually `worktree` and `test_db`. Its first `# `
+(`spec`, `held`, `closed` or `dropped`), and usually `worktree` and `test_db`, `class` (the step
+class in the run's team.toml, which sets the rung of the seat that builds it) and `size` (the
+estimated changed lines outside tests and lockfiles). Its first `# `
 heading is its title. `00-README.md` and files that do not start with a digit are not specs.
 
 A reference in `needs` or `unblocks` is a pr id (`04a`), a family (`24` when only `24a` and `24b`
@@ -77,6 +79,9 @@ class Spec:
         ]
         self.pr = str(meta.get("pr", ""))
         self.tier = str(meta.get("tier", "none"))
+        self.cls = str(meta.get("class") or "") or None
+        size = str(meta.get("size") or "")
+        self.size = int(size) if size.isdigit() else None
         self.needs = [str(n) for n in as_list(meta.get("needs"))]
         self.unblocks = [str(n) for n in as_list(meta.get("unblocks"))]
         self.branch = str(meta.get("branch", ""))

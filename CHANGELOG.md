@@ -2,7 +2,16 @@
 
 All notable changes to the plugins in this repository. Versions are per plugin.
 
-## Unreleased
+## agent-team 0.9.0 and issue-lanes 0.4.0
+
+- One rung per seat in every lineup. Each lineup's `rungs` names each seat once (MAX Opus and Neon, HIGH Sol, MEDIUM Sonnet, Terra, DeepSeek, Grok and Hydrogen, LOW Haiku and Luna), and `team.toml`'s step classes (research, mechanical, build, hard, database, review, ruling) each need a rung. The ladder moved to `docs/tiering.md`, shared by every team. `board.py take` refuses a class above the seat's rung and the first-ready pick skips one; a higher rung may take a lower class. Seats are tried only at or below their rung, and move rungs only between runs, by the user. `add`, `note` and `import-epic` record a ticket's `--class`; specs carry `class` and an estimated `size`, and `import-epic` warns on a spec over `max_pr_lines` (1,500 in the template).
+- The seat that runs Grok 4.7 through `cursor-agent` is named `grok` in every lineup and roster (was `cursor`).
+- The defect-class stop. `board.py finding <id> "<class>"` records a valid review finding's defect class, named by the model; at the second finding of one class the ticket is stopped, and `take`, `finding`, `ready` and a push to its branch are refused until `board.py ruling <id> redesign "<what changes>"`. No round limit and no follow-up PR for leftover findings (AGENTS.md rule 5 too).
+- `board.py ready <pr>` reads the PR's head, every page of its review threads, its checks and the default branch's checks, and says what is not ready. `board.py size <id>` counts changed lines outside tests and lockfiles against `max_pr_lines`. `board.py reassign <id> <seat> "<why>"` moves a ticket; the seat that held it scores an F for the attempt.
+- Grades are measured, then judged: `report-cards.md` is a strict rubric with deduction codes, `board.py grade <id> "<event>" --deduct <code>` takes points off a ticket's grade (an automatic-F code makes it 0), and the orchestrator has its own card (`--for orchestrator`).
+- A PreToolUse hook (`hooks/hooks.json`) acts only in a team run (`TEAM_RUN` set): it refuses the Agent, Task and Workflow tools, Bash commands that start a headless agent CLI, and a push from a stopped ticket's branch. `scripts/review.py <id>` is the one local Sonnet review per ticket, before the first push. Every roster starts Claude seats with `--disallowedTools Agent,Workflow` and Codex seats with `-c agents.enabled=false`.
+- A toolkit of skills seats read by path, whatever their CLI: `database-work` (migrations, triggers, quoting, testing without a database, and digests on indexing and query plans), `review-findings` (with code-quality notes), `seat-basics`, `research-brief` (with David Ondrej's MIT-licensed research-prompt, licence included) and `wind-down` (handoffs with a what-went-wrong section, the RCA in the same turn, agreed rules as plugin PRs). The brief has a toolkit table, rung and CLI notes, team-mode overrides of general skills, and send fallbacks.
+- `run-team` and `run-lanes` say the same: seats by rung, the hand-up rule, the pre-merge checklist (`board.py ready`, `--match-head-commit`), the idle sweep, every ticket graded, and no subagents for the orchestrator either.
 
 - CI no longer runs the test suite (the `tests` workflow is gone), to save Actions minutes. Run it locally before opening or updating a PR; CONTRIBUTING.md has the command.
 

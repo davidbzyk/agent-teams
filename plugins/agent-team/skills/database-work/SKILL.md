@@ -36,8 +36,9 @@ answering from memory.
 `indexing.md` and `query-plans.md` are short digests in our own words. The full skills are
 `use-the-index-luke` (from Markus Winand's *Use The Index, Luke!*) and `efficient-queries` (from a
 PostgreSQL query-tuning book), each made with book-to-skill from a copy of the book you own; they
-are not shipped here because the books' terms do not allow it. A seat that has them installed may
-use them the same way.
+are syntheses of copyrighted books with no licence that clears redistribution, so they are not
+shipped here. Make them with book-to-skill from your own copy of each book; a seat that has them
+installed may use them the same way.
 
 ## Growing this skill
 
