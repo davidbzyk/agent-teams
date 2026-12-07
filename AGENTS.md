@@ -44,7 +44,7 @@ Rules for any coding agent working in this repository. One sentence per rule; re
 3. Update a branch by rebasing onto `origin/main` and pushing with `--force-with-lease`; PRs are squash-merged.
 4. Validate every review finding against the code: a valid one is fixed in the PR with a test, and an invalid one is answered with the evidence and a short note at the flagged code, then resolved.
 5. A PR's fifth review round is its last: its remaining valid findings go to a follow-up PR, unless two or fewer remain, which the same PR fixes.
-6. Merge only the head commit every review has finished on: each review bot's summary names that commit as completed, CI is green, and no thread is open; a quiet thread list before a review reports is a review still running.
+6. Merge only the head commit every review has finished on: each review bot's summary names that commit as completed, the test suite passed on it locally (CI does not run it), and no thread is open; a quiet thread list before a review reports is a review still running.
 
 ## Agents
 

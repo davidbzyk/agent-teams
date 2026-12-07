@@ -19,6 +19,8 @@ or, with your own environment, `python3 -m pytest -q plugins/agent-team/tests pl
 
 The Postgres tests make a throwaway cluster with `initdb` in a temp folder, listening on a unix socket only. Without Postgres server binaries on your machine, those tests skip. The tests use fakes for the agent CLIs, cmux, tmux and Tailscale, so they run anywhere.
 
+CI does not run the tests, to save its minutes: run the suite yourself before you open or update a PR.
+
 ## Making a change
 
 - Work on a branch and open a pull request against `main`.
