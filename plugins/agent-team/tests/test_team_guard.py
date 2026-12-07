@@ -1,0 +1,162 @@
+"""hooks/team_guard.py, the plugin's PreToolUse hook, and scripts/review.py, the one local review
+per ticket it lets through."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+PLUGIN = Path(__file__).resolve().parents[1]
+GUARD = PLUGIN / "hooks" / "team_guard.py"
+sys.path.insert(0, str(PLUGIN / "scripts"))
+import board
+import review
+
+
+def guard(call: dict, run: Path | None) -> dict | None:
+    env = {k: v for k, v in os.environ.items() if k not in ("TEAM_RUN", "TEAM_SEAT")}
+    if run:
+        env["TEAM_RUN"] = str(run)
+    r = subprocess.run([sys.executable, str(GUARD)], input=json.dumps(call), capture_output=True,
+                       text=True, env=env, check=True)  # fmt: skip
+    return json.loads(r.stdout)["hookSpecificOutput"] if r.stdout.strip() else None
+
+
+def bash(command: str, cwd: str = ".") -> dict:
+    return {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": cwd}
+
+
+@pytest.fixture
+def run(tmp_path, monkeypatch):
+    for name in ("TEAM_SEAT", "TEAM_RUN"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("BOARD_LIVE", "0")
+    r = tmp_path / "run"
+    r.mkdir()
+    return r
+
+
+def test_outside_a_team_run_nothing_is_refused(run):
+    assert guard({"tool_name": "Agent", "tool_input": {}}, None) is None
+    assert guard(bash("claude -p hi"), None) is None
+
+
+@pytest.mark.parametrize("tool", ["Agent", "Task", "Workflow"])
+def test_a_team_run_refuses_the_subagent_tools(run, tool):
+    got = guard({"tool_name": tool, "tool_input": {}}, run)
+    assert (
+        got["permissionDecision"] == "deny"
+        and "the team is the network" in got["permissionDecisionReason"]
+    )
+
+
+@pytest.mark.parametrize("command", [
+    "claude -p 'review this'",
+    "cd wt && claude --model haiku --print x",
+    "FOO=1 codex exec 'fix it'",
+    "git diff | /usr/local/bin/cursor-agent -p review",
+    "out=$(gemini -p hi)",
+    "nohup pi --print x &",
+])  # fmt: skip
+def test_a_team_run_refuses_headless_agent_clis(run, command):
+    got = guard(bash(command), run)
+    assert (
+        got["permissionDecision"] == "deny"
+        and "review.py" in got["permissionDecisionReason"]
+    )
+
+
+@pytest.mark.parametrize("command", [
+    "claude --version",
+    "codex --help",
+    "python3 plugin/scripts/review.py T3",
+    "rg -n 'claude -p' docs",
+    "git log -p",
+])  # fmt: skip
+def test_other_commands_pass(run, command):
+    assert guard(bash(command), run) is None
+
+
+def test_a_push_from_a_stopped_tickets_branch_is_refused_until_a_redesign(
+    run, tmp_path
+):
+    repo = tmp_path / "repo"
+    subprocess.run(["git", "init", "-q", "-b", "fix/guard", str(repo)], check=True)
+    b = lambda *a: board.main(["--run", str(run), *a])
+    b("add", "guard", "--branch", "fix/guard", "--seat", "orchestrator")
+    assert guard(bash("git push -u origin HEAD", str(repo)), run) is None
+    b("finding", "T1", "quoting", "--seat", "agent1")
+    b("finding", "T1", "quoting", "--seat", "agent1")
+    got = guard(bash("git add -A && git push --force-with-lease", str(repo)), run)
+    assert (
+        got["permissionDecision"] == "deny"
+        and "2 findings of 'quoting'" in got["permissionDecisionReason"]
+    )
+    b("ruling", "T1", "redesign", "track quoted values", "--seat", "orchestrator")
+    assert guard(bash("git push", str(repo)), run) is None
+
+
+def test_review_runs_sonnet_once_per_ticket_and_again_only_with_a_reason(
+    run, tmp_path, monkeypatch, capsys
+):
+    repo = tmp_path / "repo"
+    git = lambda *a: subprocess.run(
+        ["git", "-C", str(repo), *a], check=True, capture_output=True
+    )
+    repo.mkdir()
+    git("init", "-q", "-b", "main")
+    git(
+        "-c",
+        "user.email=a@b",
+        "-c",
+        "user.name=a",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "base",
+    )
+    (repo / "app.py").write_text("x = 1\n")
+    board.main(
+        [
+            "--run",
+            str(run),
+            "add",
+            "page",
+            "--worktree",
+            str(repo),
+            "--seat",
+            "orchestrator",
+        ]
+    )
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    seen = tmp_path / "argv"
+    (bin_ / "claude").write_text(
+        f'#!/bin/sh\necho "$@" > {seen}\ncat > /dev/null\necho no defects\n'
+    )
+    (bin_ / "claude").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_}{os.pathsep}{os.environ['PATH']}")
+    git("add", "-A")
+    argv = ["--run", str(run), "--seat", "agent1", "T1", "--base", "main"]
+    assert review.main(argv) == 0
+    assert seen.read_text().split() == [
+        "-p",
+        "--model",
+        "sonnet",
+        "--disallowedTools",
+        "Agent,Task,Workflow",
+    ]
+    assert review.main(argv) == 1
+    assert "had its local review" in capsys.readouterr().err
+    assert review.main([*argv, "--again", "rewrote the parser"]) == 0
+    notes = [e["text"] for e in board.read_events(run)[0] if e.get("review")]
+    assert notes == [
+        "local review by sonnet",
+        "local review by sonnet, again: rewrote the parser",
+    ]

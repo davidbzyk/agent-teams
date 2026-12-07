@@ -1131,6 +1131,7 @@ def template_plan(
         "{{run_dir}}": str(run.resolve()),
         "{{team}}": str(Path(__file__).resolve()),
         "{{board}}": str(Path(__file__).resolve().parent / "board.py"),
+        "{{plugin}}": str(Path(__file__).resolve().parents[1]),
         "{{date}}": datetime.now(UTC).strftime("%Y-%m-%d"),
         **{f"{{{{{k}}}}}": v for k, v in (paths or {}).items()},
     }

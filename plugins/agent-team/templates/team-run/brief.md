@@ -21,13 +21,35 @@ The user comments on tickets from the live board. `B take` shows a ticket's late
 
 1. The repo's `CLAUDE.md` (or `AGENTS.md`).
 2. The spec the orchestrator names, all of it, and every file under its "Read first".
+3. `{{plugin}}/skills/seat-basics/SKILL.md` once per run, and the toolkit skill for your ticket's class (below).
+
+## The toolkit
+
+Read a skill by its path, whatever your CLI: these are plain files, and a Codex, Antigravity, Cursor or pi seat reads them the same way a Claude seat does. Each skill names the reference to open for each question; open only those.
+
+| Your ticket | Read |
+| --- | --- |
+| `database`, or any SQL, migration, trigger, lock, index or query plan | `{{plugin}}/skills/database-work/SKILL.md` before Stop 1; name the reference you used in your plan |
+| `research`, or a claim that needs sources | `{{plugin}}/skills/research-brief/SKILL.md` |
+| any review round | `{{plugin}}/skills/review-findings/SKILL.md` |
+| the end of the run | `{{plugin}}/skills/wind-down/SKILL.md` |
+| everything else | `{{plugin}}/skills/seat-basics/SKILL.md` |
+
+Your step class sets your rung (`{{plugin}}/docs/tiering.md`). If your ticket touches migrations, triggers, locking or a query plan and you are not on MAX, or it needs judgment your rung does not cover, ask the orchestrator to hand it up before Stop 1.
+
+**Team mode overrides general skills.** Where another skill you have loaded says otherwise, this run does it this way:
+
+- Rebase onto `origin/main` and push with `--force-with-lease`; never merge `main` into a branch.
+- The orchestrator rules; a step that says "ask the user" means ask the orchestrator.
+- A step that dispatches a subagent, a parallel agent or a workflow is done in your own session, one step after another.
+- A nit gets a one-line reply and the thread is closed, with no commit.
 
 ## The two stops
 
 **Stop 1, before any code.** If your ticket names a worktree, work in that one: it holds the unfinished changes, and git won't check its branch out twice. Otherwise make your worktree and branch as the spec names them, from a fresh `origin/main`. Write your plan to `{{run_dir}}/plans/<seat>-<spec>.md`, 12 lines at most:
 
-- your model id
-- the files you will change
+- your model id, and your ticket's step class
+- the files you will change, and the planned size in changed lines outside tests (`B size <id> --lines <n>` checks it against `max_pr_lines`; a bigger spec is split first)
 - the first failing test you will write
 - anything in the spec the code now contradicts (the spec was written from an older read of the code), and what you propose
 - anything you need
@@ -47,9 +69,16 @@ Send one line saying the plan is ready, then wait for "approved". Write no code 
 
 ## Tests and the push
 
-- Run only the tests for the files you changed. A test your change broke is fixed before the push.
+- Run only the tests for the files you changed, and run them again after your last edit before you say they pass. A test your change broke is fixed before the push.
+- Before the first push, one local review: `python3 {{plugin}}/scripts/review.py <id>` (Sonnet, with no tool that starts agents). A rebase does not call for another; `--again "<why>"` only when the code changed. After that, CI and the review bots review each push.
 - Start the push as a background process. If the pre-push hook waits on its lock or runs past 15 minutes, tell the orchestrator; it decides whether you push with `--no-verify`.
 - Whatever did not run, or was red and not yours, goes in the PR body and the logbook. A PR pushed that way does not merge until every skipped check has passed on its head.
+
+## Review rounds
+
+- Wait until every bot has finished on your head; the LOW seat watching your PR tells you. Then validate each finding against the code, and fix every valid one in one push (`{{plugin}}/skills/review-findings/SKILL.md`).
+- For each valid finding, `B finding <id> "<defect class>"`. At the second finding of one class, stop patching: the board and the plugin's hook refuse more until the orchestrator rules a redesign, which lands in the same PR. There is no round limit and no follow-up PR for leftover findings.
+- Say the PR is ready only with `B ready <pr>`'s output pasted into the message.
 
 ## Talking
 
@@ -58,7 +87,9 @@ Messages travel as cmux agent messages (github.com/manaflow-ai/cmux/blob/main/do
 - Reply with `T send orchestrator "<one line>" --from <seat>`; it picks the way for this run's transport and checks the result. In a cmux run it runs `cmux agent message <orchestrator surface> --from <seat> --json -- "<line>"`, and without `T` you can run that yourself (the surface is the orchestrator's `target` in `T roster`). In a tmux run, use `T send` only.
 - Pass the text as a plain argument after `--`. Never use the stdin form `-`: it delivered empty messages in the Mac run.
 - `--reply-to <id>` takes no target (`cmux agent message --reply-to <id> -- "<text>"`) and fails once the sender's surface has closed, so address the orchestrator's surface instead.
-- Anything longer than one line goes in a file under `plans/`, and the line names the file.
+- Anything longer than one line goes in a file under `plans/`, and the line names the file. A decision or a ruling goes in the message itself: never "see the file" for a yes or no.
+- If a send does not say `delivered`, try the direct `cmux agent message` command, then `B note <id> "<the message>"`. Never go idle on a failed send.
+- Write a shell helper as a function, never as a `$VAR` holding a command: zsh does not split a variable into words.
 - Message at four moments: plan ready, blocked (say what you need), PR open (give the URL), done (with your tokens in and out, spend and minutes; send them whenever you put a ticket back).
 - Log every step with `T log <seat> "<event>" "<one sentence>" --pr <n>`. Events: `started`, `plan sent`, `approved`, `test red`, `test green`, `pushed`, `no-verify`, `PR open`, `blocked`, `done`. A step that failed gets a line too, with what failed. Never write a secret value.
 
