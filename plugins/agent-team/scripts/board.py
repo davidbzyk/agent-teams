@@ -1791,8 +1791,8 @@ def clean_pass(
 
 
 def runs_of(suites: list[dict[str, Any]]) -> tuple[list[tuple[str, dict[str, Any]]], set[str]]:
-    """Every check run of `suites` with its app's slug, and the apps with more runs in one suite
-    than one read returns."""
+    """Every check run of `suites` with its app's slug, and the apps whose run list is incomplete
+    (more runs in one suite than one read returns)."""
     runs: list[tuple[str, dict[str, Any]]] = []
     cut: set[str] = set()
     for s in suites:
@@ -1816,6 +1816,9 @@ def newest_line(pr: dict[str, Any], bot: str) -> str:
     return "no comment"
 
 
+NO_REVIEWER = "no review bot has reported on it"
+
+
 def unreviewed(
     pr: dict[str, Any], suites_at: Callable[[str], list[dict[str, Any]]]
 ) -> tuple[list[str], dict[str, str]]:
@@ -1824,10 +1827,13 @@ def unreviewed(
     a summary comment with a review state. A bot's summary state decides for it: every review it
     lists must be completed at the head. A bot with no summary state needs a review on the head
     commit, or a clean pass of its runs there (`clean_pass`, which reads the suites of the commit
-    it last reviewed through `suites_at`); if its check runs there all ended skipped or neutral
-    it did not review, which waiting cannot change, and its runs' own titles say why. A check run
-    still queued or going at the head is a reason whoever owns it, a reviewer that has posted
-    or not. No reviewer at all is a reason too: an empty thread list is not a finished review."""
+    it last reviewed through `suites_at`). If its check runs there all ended skipped or neutral
+    it did not review, which waiting cannot change, and its runs' own titles say why: that holds
+    nothing up while another bot did review the head, and when none did each such bot is a reason,
+    so a head nobody reviewed is never ready on its own. A run list cut off by the read's page
+    size cannot show that every run ended, so it is never taken as a decline. A check run still
+    queued or going at the head is a reason whoever owns it, a reviewer that has posted or not.
+    No reviewer at all is a reason too: an empty thread list is not a finished review."""
     head = pr["headRefOid"]
     number = pr["number"]
     suites = of_pr((pr.get("checkSuites") or {}).get("nodes") or [], number)  # the head's own
@@ -1859,7 +1865,8 @@ def unreviewed(
         if state is not None:
             bots.add(a["login"])
             states[a["login"]] = state
-    why = [] if bots else ["no review bot has reported on it"]
+    why = [] if bots else [NO_REVIEWER]
+    reviewed: set[str] = set()  # the bots that did review the head
     for bot in sorted(bots):
         mine = [r for app, r in runs if app == bot]
         if bot in states:
@@ -1872,10 +1879,18 @@ def unreviewed(
             ]
             if open_:
                 why.append(f"{bot} has not finished its {', '.join(open_)} at the head")
-        elif bot not in at_head:
-            ended = mine and all(
-                r.get("status") == "COMPLETED" and r.get("conclusion") in ("NEUTRAL", "SKIPPED")
-                for r in mine
+            else:
+                reviewed.add(bot)
+        elif bot in at_head:
+            reviewed.add(bot)
+        else:
+            ended = (
+                bool(mine)
+                and bot not in cut
+                and all(
+                    r.get("status") == "COMPLETED" and r.get("conclusion") in ("NEUTRAL", "SKIPPED")
+                    for r in mine
+                )
             )
             if ended:
                 declined[bot] = ", ".join(sorted({str(r.get("title") or r["name"]) for r in mine}))
@@ -1883,11 +1898,12 @@ def unreviewed(
                 gap = clean_pass(bot, last.get(bot), suites, earlier)
                 if gap:
                     why.append(f"{bot} has not reviewed the head: {gap}")
+                else:
+                    reviewed.add(bot)
+    if not reviewed:
+        why += [f"{bot} did not review: {title}" for bot, title in declined.items()]
+        declined = {}
     why += dict.fromkeys(line for _, line in going)  # one line for runs that share a name
-    # an app that is no reviewer decides nothing here, and the checks rollup holds a running run
-    why += [
-        f"{app} has more check runs in one suite than one read returns" for app in sorted(cut & bots)
-    ]
     return why, declined
 
 
@@ -1901,8 +1917,10 @@ def cmd_ready(run: Path, args: argparse.Namespace) -> int:
     threads, whether every review bot finished at the head (`unreviewed`, from its reviews,
     comments and check runs), whether it conflicts with its base, its checks at the head, and the
     default branch's checks. Threads, reviews, comments and suites are read to their last page.
-    `--without BOT`, repeatable, stops waiting for a bot you judge cannot review: the output
-    names it with its newest comment's first line, and its open threads still count. Exit 1 when
+    `--without BOT`, repeatable, is the explicit override for a bot you judge cannot review: it
+    clears the reason of each bot it names (and "no review bot has reported on it" when it names
+    a bot that only commented), the output names it with its newest comment's first line, and
+    its open threads still count. Exit 1 when
     any of them says it is not ready, or the PR's ticket is held by the defect-class stop or by an
     unfinished regression audit."""
     tickets = tickets_now(run)
@@ -1970,6 +1988,8 @@ def cmd_ready(run: Path, args: argparse.Namespace) -> int:
     print(f"PR {args.pr} ({p['state'].lower()}), head {p['headRefOid']}")
     pending, declined = unreviewed(p, lambda oid: commit_suites(oid, cwd, repo))
     pending = [w for w in pending if w.split(" ")[0] not in args.without]
+    if args.without:  # that reason means every bot on the PR only commented, and one is named
+        pending = [w for w in pending if w != NO_REVIEWER]
     declined = {k: v for k, v in declined.items() if k not in args.without}
     base_ref = p.get("baseRefName") or "its base"
     merges = str(p.get("mergeable") or "UNKNOWN")

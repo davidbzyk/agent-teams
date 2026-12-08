@@ -676,10 +676,79 @@ def test_ready_says_when_the_pr_conflicts_with_its_base(
 def test_ready_does_not_wait_for_a_bot_whose_runs_all_ended_skipped_or_neutral(
     run, monkeypatch, capsys, runs, says
 ):
+    reviews = EARLIER + [{"author": SECOND, "commit": {"oid": "abc123"}}]  # another bot reviewed the head
     head = [suite(None, "NEUTRAL", runs=runs)]
-    ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", EARLIER, suites=head, past={"old": [suite(None)]})  # fmt: skip
+    ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", reviews, suites=head, past={"old": [suite(None)]})  # fmt: skip
     assert b(run, "ready", "7") == 0
     assert f"did not review: {says}" in capsys.readouterr().out
+
+
+SECOND = {"login": "second-bot", "__typename": "Bot"}
+SECOND_DONE = {"author": SECOND, "body": summary(code=("abc123", "completed"))["body"]}
+RATE_LIMITED = (check_run(conclusion="NEUTRAL", title="Rate limited"),)
+NO_CREDITS = (check_run(conclusion="SKIPPED", title="No credits"),)
+BESIDE = {  # how a second bot reviewed the head: (its reviews, its comments, its suites at the head, then)
+    "a review on the head": ([{"author": SECOND, "commit": {"oid": "abc123"}}], [], [], []),
+    "a completed summary": ([], [SECOND_DONE], [], []),
+    "a clean pass": ([{"author": SECOND, "commit": {"oid": "old"}}], [], [suite(1, app="second-bot")], [suite(1, app="second-bot")]),  # fmt: skip
+}
+
+
+@pytest.mark.parametrize("how", list(BESIDE))
+def test_ready_lets_a_decline_pass_beside_a_bot_that_reviewed_the_head_however_it_did(
+    run, monkeypatch, capsys, how
+):
+    reviews, comments, at_head, then = BESIDE[how]
+    head = [suite(None, "NEUTRAL", runs=RATE_LIMITED)] + at_head
+    ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", EARLIER + reviews, comments, suites=head, past={"old": [suite(None)] + then})  # fmt: skip
+    assert b(run, "ready", "7") == 0
+    assert "did not review: review-bot: Rate limited" in capsys.readouterr().out
+
+
+def declined_both(monkeypatch) -> None:
+    """Two bots, each with every run skipped or neutral at the head and no review on it."""
+    reviews = EARLIER + [{"author": SECOND, "commit": {"oid": "old"}}]
+    head = [suite(None, "NEUTRAL", runs=RATE_LIMITED), suite(None, "SKIPPED", app="second-bot", runs=NO_CREDITS)]  # fmt: skip
+    ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", reviews, suites=head)
+
+
+def test_ready_refuses_a_head_no_bot_reviewed_and_names_each_bot_that_declined(run, monkeypatch, capsys):
+    declined_both(monkeypatch)
+    assert b(run, "ready", "7") == 1
+    out, err = capsys.readouterr()
+    assert "review-bot did not review: Rate limited" in err
+    assert "second-bot did not review: No credits" in err
+    assert "  did not review:" not in out
+
+
+def test_ready_without_clears_the_decline_of_each_bot_it_names(run, monkeypatch, capsys):
+    declined_both(monkeypatch)
+    assert b(run, "ready", "7", "--without", "review-bot") == 1  # only one of the two is named
+    err = capsys.readouterr().err
+    assert "second-bot did not review: No credits" in err and "review-bot did not review" not in err
+    declined_both(monkeypatch)
+    assert b(run, "ready", "7", "--without", "review-bot", "--without", "second-bot") == 0
+    out = capsys.readouterr().out
+    assert "not waited on: review-bot" in out and "not waited on: second-bot" in out
+
+
+def test_ready_without_clears_no_review_bot_for_a_bot_that_only_commented(run, monkeypatch, capsys):
+    comment = {"author": BOT, "body": "Out of credits"}
+    ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", [], [comment])
+    assert b(run, "ready", "7") == 1  # not named: a head nobody reviewed is not ready
+    assert "no review bot has reported on it" in capsys.readouterr().err
+    ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", [], [comment])
+    assert b(run, "ready", "7", "--without", "review-bot") == 0
+    assert "not waited on: review-bot, Out of credits" in capsys.readouterr().out
+
+
+def test_ready_never_takes_a_cut_off_run_list_as_a_decline(run, monkeypatch, capsys):
+    reviews = EARLIER + [{"author": SECOND, "commit": {"oid": "abc123"}}]
+    head = [suite(None, "NEUTRAL", runs=RATE_LIMITED, more_runs=True)]  # more runs than one read returns
+    ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", reviews, suites=head, past={"old": [suite(None)]})  # fmt: skip
+    assert b(run, "ready", "7") == 1
+    err = capsys.readouterr().err
+    assert "review-bot has not reviewed the head" in err and "did not review" not in err
 
 
 def test_ready_still_counts_a_bot_with_a_run_that_passed_as_a_clean_pass(run, monkeypatch, capsys):
@@ -713,14 +782,8 @@ def test_ready_names_a_reviewer_that_is_still_running_once(run, monkeypatch, cap
     assert "unfinished or failed" not in err
 
 
-def test_ready_refuses_when_one_suite_has_more_check_runs_than_a_read_returns(run, monkeypatch, capsys):
-    ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", suites=[suite(1, runs=(check_run(),), more_runs=True)])  # fmt: skip
-    assert b(run, "ready", "7") == 1
-    assert "review-bot has more check runs in one suite than one read returns" in capsys.readouterr().err
-
-
-def test_ready_does_not_refuse_for_a_cut_off_run_list_of_an_app_that_reviews_nothing(run, monkeypatch, capsys):
-    long_suite = suite(2, app="ci-app", runs=(check_run(),), more_runs=True)
+def test_ready_puts_no_cap_on_the_runs_of_a_suite(run, monkeypatch, capsys):
+    long_suite = suite(2, runs=(check_run(),), more_runs=True)  # the bot that reviewed the head, over 100 runs
     ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", suites=[suite(1), long_suite])
     assert b(run, "ready", "7") == 0
     assert "more check runs" not in capsys.readouterr().err
