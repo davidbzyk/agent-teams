@@ -8,9 +8,15 @@ Shorthand: `T` is `python3 {{team}} --run {{run_dir}}`, `B` is `python3 {{board}
 
 - `B take <id>` claims the ticket the orchestrator names (a GitHub issue's title is `#<issue> <title>`; a Linear issue's ticket id is its Linear id, such as `ENG-42`). It prints the branch, worktree and earlier notes. If a worktree is named, someone started this: read its `git status` and `git log origin/main..` first.
 - `B note <id> "<one line>"` at every step and at least every 15 minutes. Add `--branch`, `--worktree` and `--pr` as soon as they exist.
-- `B put <id> --pr <n>` once the PR is ready to merge (below); `B put <id> --done` when there is no PR.
+- `B put <id> --pr <n>` once the PR is ready to merge (below); `B put <id> --done` when there is no PR; a QA ticket closes only on pass.
 - `B block <id> "<question; the options; your recommendation>" --human` for a decision that is the user's. `B drop <id> "<why>"` if you must stop. `B add "<title>"` for new work you find; don't start it. On a Linear run (ticket ids like `ENG-42`), tell the orchestrator instead (`T send orchestrator "new work: <what and why>"`): it makes the Linear issue first, and the ticket takes that id.
 - Never edit `tickets.jsonl`, `board.md` or `board.html`.
+
+## QA tickets
+
+A `qa` assignment checks the released change on the running app, rather than building a PR.
+Follow `{{plugin}}/skills/run-team/SKILL.md` QA after release procedure, confirm prerequisites and obtain
+the UI token if needed, then report evidence and unverified checks to the orchestrator.
 
 ## Stop 0: does it still happen?
 
@@ -38,7 +44,7 @@ Work in the ticket's worktree when it names one. Otherwise make `.worktrees/<iss
 
 ## Stop 2: the diff, before the PR
 
-Write `git diff --stat origin/main` and three lines on what changed to `{{run_dir}}/plans/<seat>-<issue>-diff.md`, send one line, and after "approved" open a non-draft PR with `Fixes #<n>` (a Linear issue: `Fixes <ID>`, such as `Fixes ENG-42`) that names every check you skipped.
+Write `git diff --stat origin/main` and three lines on what changed to `{{run_dir}}/plans/<seat>-<issue>-diff.md`, send one line, and after "approved" open a non-draft PR with `Refs #<n>` (a Linear issue: reference `<ID>`, such as `ENG-42`, without a closing keyword) that names every check you skipped.
 
 ## Ready to merge
 

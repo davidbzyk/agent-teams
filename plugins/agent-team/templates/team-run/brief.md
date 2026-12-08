@@ -10,12 +10,19 @@ Your work comes from the board, one ticket at a time.
 
 - `B take` claims the next ready ticket (or `B take <id>` for the one the orchestrator names). It prints the spec, branch, worktree and any earlier notes on it. If a worktree is named, someone started this: read its `git status` and `git log origin/main..` before anything else.
 - `B note <id> "<one line>"` at every step and at least every 15 minutes. Add `--branch`, `--worktree` and `--pr` as soon as they exist, so whoever takes it over can find your work.
-- `B put <id> --pr <n>` when the PR is up and its checks are green; then `B take` the next one. `B put <id> --done` when there is no PR.
+- `B put <id> --pr <n>` when the PR is up and its checks are green; then `B take` the next one. `B put <id> --done` when there is no PR; a QA ticket closes only on pass.
 - `B drop <id> "<why>"` if you must stop; `B block <id> "<why>"` if you are stuck, with `--human` for a question only the user can answer.
 - `B add "<title>"` for new work you find. Don't start it. On a Linear run (ticket ids like `ENG-42`), tell the orchestrator instead, `T send orchestrator "new work: <what and why>"`: it makes the Linear issue first, and the ticket takes that id.
 - Never edit the board's record or views by hand (`tickets.jsonl`, `board.md`, `board.html`, or the database's tables): `B` is the only writer.
 
 The user comments on tickets from the live board. `B take` shows a ticket's latest comments, and `B comments <id>` prints them all. A comment of their on the ticket you hold also reaches you as a message, `[from <seat>] <Name> commented on <id> ...`. It is their instruction for that ticket: follow it within this brief's rules, and tell the orchestrator in one line what you changed.
+
+## QA tickets
+
+When assigned a `qa` work item, follow the orchestrator's released-change acceptance criteria and the
+`{{plugin}}/skills/run-team/SKILL.md` QA after release procedure. Confirm prerequisites immediately; report evidence,
+failures and unverified checks on the QA ticket to the orchestrator. This is a check of the
+running app, not a build, so there is no code or PR stop.
 
 ## Read first
 
@@ -43,7 +50,7 @@ Your rung is the one the run's `lineup.json` lists your model under (`rungs`); a
 
 - **XHIGH** (Opus, Gemini Neon, Codex Sol at xhigh): `hard` and `database` tickets are yours alone, and you may take a HIGH ticket when HIGH is busy. Open `database-work` before writing SQL or a migration, measure read-only first, and name the reference you used in Stop 1. At a second finding of one defect class, send a redesign plan, not a patch.
 - **HIGH** (Opus, Gemini Neon, Codex Sol at high): larger `build` specs and fixes; the same redesign rule.
-- **MEDIUM** (Sonnet, Codex Terra, DeepSeek, Grok 4.7, Gemini Hydrogen): `build` tickets. If yours touches migrations, triggers, locking or a query plan, ask to hand it up before Stop 1.
+- **MEDIUM** (Sonnet, Codex Terra, DeepSeek, Grok 4.7, Gemini Hydrogen): `build` and `qa` tickets (never QA your own build). If yours touches migrations, triggers, locking or a query plan, ask to hand it up before Stop 1.
 - **LOW** (Haiku, Codex Luna): research, data work, PR watching, mutation plants at Stop 2 and quick mechanical tasks. If a ticket needs judgment or more than a small change, hand it up at once. When you plant mutants on a PR, send the orchestrator the ones its tests did not catch.
 
 ## Your CLI
@@ -72,7 +79,7 @@ Where another skill you have loaded says otherwise, this run does it this way:
 
 Send one line saying the plan is ready, then wait for "approved". Write no code before it.
 
-**Stop 2, before the PR.** Write the output of `git diff --stat origin/main` and three lines on what changed to `{{run_dir}}/plans/<seat>-<spec>-diff.md`, send one line, and open the PR after "approved". When your ticket's id is a Linear id (such as `ENG-42`), the branch starts with it in lower case (`eng-42-<slug>`) and the PR body says `Fixes ENG-42`; the issue's text is in `{{run_dir}}/plans/issues/<ID>.md`.
+**Stop 2, before the PR.** Write the output of `git diff --stat origin/main` and three lines on what changed to `{{run_dir}}/plans/<seat>-<spec>-diff.md`, send one line, and open the PR after "approved". When your ticket's id is a Linear id (such as `ENG-42`), the branch starts with it in lower case (`eng-42-<slug>`) and the PR body references `ENG-42` without a closing keyword; the issue's text is in `{{run_dir}}/plans/issues/<ID>.md`.
 
 ## While you build
 

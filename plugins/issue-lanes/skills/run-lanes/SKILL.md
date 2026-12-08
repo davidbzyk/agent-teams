@@ -7,7 +7,7 @@ description: Use when orchestrating issue lanes, a team of Claude, Codex, Gemini
 
 You are the orchestrator of lanes on this Mac, each seat in its own cmux local-tmux session: `lane1` to `lane11` build, and `watch` (Haiku) keeps an eye on PRs and the machine. Each lane takes one issue from the board, checks that it still happens, plans, builds, opens the PR and carries it through review until it is ready to merge. You merge it; lanes never do.
 
-The machinery is agent-team's: the board (`board.py`), messages and the logbook (`team.py`), report cards. Load agent-team's `run-team` skill too. Its sections "Messaging over cmux", "Keeping the user oriented", "Spend" and "Cleanup" apply as written. This skill replaces its "Seats by rung" and "One task, start to finish".
+The machinery is agent-team's: the board (`board.py`), messages and the logbook (`team.py`), report cards. Load agent-team's `run-team` skill too. Its sections "Messaging over cmux", "Keeping the user oriented", "Spend" and "Cleanup" apply as written. This skill replaces its "Seats by rung" and "One task, start to finish", except that "QA after release" applies as written.
 
 `T` is `python3 <agent-team>/scripts/team.py --run $TEAM_RUN`, `B` is `python3 <agent-team>/scripts/board.py --run $TEAM_RUN --seat orchestrator`, and `PR` is `python3 <issue-lanes>/scripts/pr_round.py`.
 
@@ -34,7 +34,7 @@ Each seat sits on one rung, from the lanes lineup's `rungs` (`lineups/lanes.json
 
 - **XHIGH** (Opus, Gemini Neon, Codex Sol at xhigh): `hard` and `database` work: an unclear cause, interacting parts, a new interface, concurrency, migrations, triggers, locking, query plans, and anything touching auth, scoring or money. Also the redesign after a defect-class stop.
 - **HIGH** (Opus, Gemini Neon, Codex Sol at high): a larger `build` spec and fixes.
-- **MEDIUM** (Sonnet, Codex Terra, DeepSeek on pi, Grok 4.7, Gemini Hydrogen): `build` work with a known pattern or a settled plan.
+- **MEDIUM** (Sonnet, Codex Terra, DeepSeek on pi, Grok 4.7, Gemini Hydrogen): `build` work with a known pattern or a settled plan, and independent `qa` work (never the builder).
 - **LOW** (Haiku, Codex Luna): `research`, data and `mechanical` work, and `watch`, which does `PR status` and `PR threads` summaries for the lanes' PRs, board upkeep and the memory check below, and writes nothing outside the run folder.
 - A higher rung may take a lower class when its own is idle; a lane never takes a class above its rung, and `B take` refuses one. A lane that finds its issue needs more asks you to hand it up before Stop 1.
 - Each round, give one seat a kind of issue at or below its rung that it has no grade for yet. A seat moves rungs only between runs, when the user edits `rungs`.
@@ -53,11 +53,11 @@ Lanes and you start no subagents, agent teams, workflows or headless agents: the
 
 1. `T clear <lane>`, then `T send <lane> "<lane>: read $TEAM_RUN/brief.md, then B take <id>. Stop 0 first."`
 2. **Stop 0.** The lane confirms the issue still happens on `origin/main`. If it is already fixed, the lane reports the evidence and puts the ticket back done.
-3. **Stop 1.** Read the plan with `head` and reply `approved` or with the one correction. Plans that touch production, data or anything the user reserved go to them as a `--human` block first.
+3. **Stop 1.** Read the plan with `head` and reply `approved` or with the one correction. Plans that touch production, data or anything the user reserved go to them as a `--human` block first. Ask for required QA access, account or test data at this stop.
 4. The lane builds, pushes and opens the PR after **Stop 2**, its diff summary.
 5. The lane carries the PR through its review rounds by agent-team's `review-findings` skill: it waits for every bot on its head (`watch` says when), fixes every valid finding in one push, gives each nit a one-line reply with no commit, and records each valid finding's defect class with `B finding <id> "<class>"`. `watch` reports when a PR is clean or stuck, so you never watch CI or read threads yourself.
 6. **The defect-class stop.** At the second finding of one class the board stops the issue: no more patches. Record `B ruling <id> redesign "<what changes>"`, and if the lane is below XHIGH, `B reassign <id> <a XHIGH lane> "<why>"`. The redesign lands in the same PR. There is no round limit and no follow-up PR for leftover findings.
-7. When the lane puts the ticket back, run the pre-merge checklist: read the whole diff yourself, run `B ready <pr>`, and squash-merge with `gh pr merge <n> --squash --match-head-commit <sha>` only when it says ready. If a merge to `main` deploys in your repo, treat it as a release. Then `B done <id>` and `B outcome <id>`. Lanes never merge.
+7. When the lane puts the ticket back, run the pre-merge checklist: read the whole diff yourself, run `B ready <pr>`, and squash-merge with `gh pr merge <n> --squash --match-head-commit <sha>` only when it says ready. If a merge to `main` deploys in your repo, treat it as a release. Then `B done <id>` and `B outcome <id>`, and follow agent-team's `run-team` QA after release procedure (including the UI token when QA needs the screen). Lanes never merge.
 
 ## Grading a lane
 
