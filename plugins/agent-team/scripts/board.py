@@ -19,7 +19,7 @@
   board.py [--run RUN_DIR] ruling ID redesign TEXT
   board.py [--run RUN_DIR] reassign ID SEAT WHY
   board.py [--run RUN_DIR] size ID [--base REF | --lines N]
-  board.py [--run RUN_DIR] ready PR [--repo OWNER/NAME]
+  board.py [--run RUN_DIR] ready PR [--repo OWNER/NAME] [--without BOT]...
   board.py [--run RUN_DIR] comment ID TEXT|-
   board.py [--run RUN_DIR] comments ID [--json]
   board.py [--run RUN_DIR] show [--json]
@@ -1651,12 +1651,19 @@ def cmd_size(run: Path, args: argparse.Namespace) -> int:
     return 0
 
 
-# a commit's check suites: one per workflow run of an app, one in all for an app with no workflows
-SUITES = (
-    " checkSuites(first: 100, after: $suites) { nodes { conclusion app { slug }"
-    " matchingPullRequests(first: 100) { nodes { number } }"
-    " workflowRun { workflow { databaseId } } } pageInfo { hasNextPage endCursor } }"
-)
+def suites_part(fields: str = "") -> str:
+    """A commit's check suites: one per workflow run of an app, one in all for an app with no
+    workflows; `fields` adds to each suite."""
+    return (
+        " checkSuites(first: 100, after: $suites) { nodes { conclusion app { slug }"
+        " matchingPullRequests(first: 100) { nodes { number } }"
+        " workflowRun { workflow { databaseId } }" + fields + " } pageInfo { hasNextPage endCursor } }"
+    )
+
+
+SUITES = suites_part()
+# a suite's check runs: the state each run reports itself (an app with no run has a suite, no runs)
+RUNS = " checkRuns(first: 100) { nodes { name status conclusion title } pageInfo { hasNextPage } }"
 SUITES_QUERY = (  # one line: gh passes it as a field
     "query($owner: String!, $name: String!, $oid: GitObjectID!, $suites: String) {"
     " repository(owner: $owner, name: $name) { object(oid: $oid) { ... on Commit {"
@@ -1668,9 +1675,9 @@ READY_QUERY = (  # one line: gh passes it as a field
     " $comments: String, $suites: String) {"
     " repository(owner: $owner, name: $name) {"
     " defaultBranchRef { name target { ... on Commit { oid statusCheckRollup { state } } } }"
-    " pullRequest(number: $number) { number state headRefOid"
+    " pullRequest(number: $number) { number state headRefOid baseRefName mergeable"
     " commits(last: 1) { nodes { commit { oid statusCheckRollup { state }"
-    + SUITES
+    + suites_part(RUNS)
     + " } } }"
     " reviews(first: 100, after: $reviews) { nodes { author { login __typename } commit { oid } }"
     " pageInfo { hasNextPage endCursor } }"
@@ -1783,18 +1790,60 @@ def clean_pass(
     return None
 
 
+def runs_of(suites: list[dict[str, Any]]) -> tuple[list[tuple[str, dict[str, Any]]], set[str]]:
+    """Every check run of `suites` with its app's slug, and the apps whose run list is incomplete
+    (more runs in one suite than one read returns)."""
+    runs: list[tuple[str, dict[str, Any]]] = []
+    cut: set[str] = set()
+    for s in suites:
+        app = (s.get("app") or {}).get("slug") or "unknown"
+        found = s.get("checkRuns") or {}
+        runs += [(app, r) for r in found.get("nodes") or []]
+        if (found.get("pageInfo") or {}).get("hasNextPage"):
+            cut.add(app)
+    return runs, cut
+
+
+def newest_line(pr: dict[str, Any], bot: str) -> str:
+    """The first line of `bot`'s newest comment on the PR, without HTML comments and alert markers."""
+    for c in reversed((pr.get("comments") or {}).get("nodes") or []):
+        if (c.get("author") or {}).get("login") == bot:
+            body = re.sub(r"<!--.*?-->", "", str(c.get("body") or ""), flags=re.S)
+            for line in body.splitlines():
+                line = line.lstrip("> #*").strip()
+                if line and not line.startswith("[!"):
+                    return line
+    return "no comment"
+
+
+NO_REVIEWER = "no review bot has reported on it"
+
+
 def unreviewed(
     pr: dict[str, Any], suites_at: Callable[[str], list[dict[str, Any]]]
-) -> list[str]:
-    """Why the PR's head is not reviewed yet, one reason per review bot. The reviewers are the bots
-    that left a review or a summary comment with a review state. A bot's summary state decides for
-    it: every review it lists must be completed at the head. A bot with no summary state needs a
-    review on the head commit, or a clean pass of its runs there (`clean_pass`, which reads the
-    suites of the commit it last reviewed through `suites_at`). No reviewer at all is a reason
-    too: an empty thread list is not a finished review."""
+) -> tuple[list[str], dict[str, str]]:
+    """Why the PR's head is not reviewed yet, one reason per review bot, and the bots that did not
+    review it ({bot: why}) without holding it up. The reviewers are the bots that left a review or
+    a summary comment with a review state. A bot's summary state decides for it: every review it
+    lists must be completed at the head. A bot with no summary state needs a review on the head
+    commit, or a clean pass of its runs there (`clean_pass`, which reads the suites of the commit
+    it last reviewed through `suites_at`). If its check runs there all ended skipped or neutral
+    it did not review, which waiting cannot change, and its runs' own titles say why: that holds
+    nothing up while another bot did review the head, and when none did each such bot is a reason,
+    so a head nobody reviewed is never ready on its own. A run list cut off by the read's page
+    size cannot show that every run ended, so it is never taken as a decline. A check run still
+    queued or going at the head is a reason whoever owns it, a reviewer that has posted or not.
+    No reviewer at all is a reason too: an empty thread list is not a finished review."""
     head = pr["headRefOid"]
     number = pr["number"]
     suites = of_pr((pr.get("checkSuites") or {}).get("nodes") or [], number)  # the head's own
+    runs, cut = runs_of(suites)
+    going = [
+        (app, f"{app} {r['name']} is {str(r.get('status')).lower()}")
+        for app, r in runs
+        if r.get("status") != "COMPLETED"
+    ]
+    declined: dict[str, str] = {}
 
     def earlier(oid: str) -> list[dict[str, Any]]:
         return of_pr(suites_at(oid), number)
@@ -1816,10 +1865,10 @@ def unreviewed(
         if state is not None:
             bots.add(a["login"])
             states[a["login"]] = state
-    if not bots:
-        return ["no review bot has reported on it"]
-    why = []
+    why = [] if bots else [NO_REVIEWER]
+    reviewed: set[str] = set()  # the bots that did review the head
     for bot in sorted(bots):
+        mine = [r for app, r in runs if app == bot]
         if bot in states:
             open_ = [
                 name
@@ -1830,11 +1879,32 @@ def unreviewed(
             ]
             if open_:
                 why.append(f"{bot} has not finished its {', '.join(open_)} at the head")
-        elif bot not in at_head:
-            gap = clean_pass(bot, last.get(bot), suites, earlier)
-            if gap:
-                why.append(f"{bot} has not reviewed the head: {gap}")
-    return why
+            else:
+                reviewed.add(bot)
+        elif bot in at_head:
+            reviewed.add(bot)
+        else:
+            ended = (
+                bool(mine)
+                and bot not in cut
+                and all(
+                    r.get("status") == "COMPLETED" and r.get("conclusion") in ("NEUTRAL", "SKIPPED")
+                    for r in mine
+                )
+            )
+            if ended:
+                declined[bot] = ", ".join(sorted({str(r.get("title") or r["name"]) for r in mine}))
+            elif not any(app == bot for app, _ in going):  # a run still going is listed below
+                gap = clean_pass(bot, last.get(bot), suites, earlier)
+                if gap:
+                    why.append(f"{bot} has not reviewed the head: {gap}")
+                else:
+                    reviewed.add(bot)
+    if not reviewed:
+        why += [f"{bot} did not review: {title}" for bot, title in declined.items()]
+        declined = {}
+    why += dict.fromkeys(line for _, line in going)  # one line for runs that share a name
+    return why, declined
 
 
 def rollup(commit: dict[str, Any] | None) -> str:
@@ -1845,10 +1915,14 @@ def rollup(commit: dict[str, Any] | None) -> str:
 def cmd_ready(run: Path, args: argparse.Namespace) -> int:
     """The facts a ready claim rests on, read from GitHub: the PR's head, its unresolved review
     threads, whether every review bot finished at the head (`unreviewed`, from its reviews,
-    comments and check suites), its checks at the head, and the default branch's checks. Threads,
-    reviews, comments and suites are read to their last page. Exit 1 when any of them says it is
-    not ready, or the PR's ticket is held by the defect-class stop or by an unfinished regression
-    audit."""
+    comments and check runs), whether it conflicts with its base, its checks at the head, and the
+    default branch's checks. Threads, reviews, comments and suites are read to their last page.
+    `--without BOT`, repeatable, is the explicit override for a bot you judge cannot review: it
+    clears the reason of each bot it names (and "no review bot has reported on it" when it names
+    a bot that only commented), the output names it with its newest comment's first line, and
+    its open threads still count. Exit 1 when
+    any of them says it is not ready, or the PR's ticket is held by the defect-class stop or by an
+    unfinished regression audit."""
     tickets = tickets_now(run)
     t = next((x for x in tickets.values() if str(x["pr"]) == str(args.pr)), None)
     if t and t["stop"]:
@@ -1899,10 +1973,33 @@ def cmd_ready(run: Path, args: argparse.Namespace) -> int:
     checks = rollup(tip)
     base = r.get("defaultBranchRef") or {}
     main_state = rollup(base.get("target"))
+    bots = {
+        a["login"]
+        for k in ("reviews", "comments")
+        for n in seen[k]
+        if (a := n.get("author") or {}).get("__typename") == "Bot"
+    }
+    unknown = sorted(set(args.without) - bots)
+    if unknown:
+        raise Refused(
+            f"--without {', '.join(unknown)}: not a bot that reviewed or commented on PR {args.pr}"
+            f" (those that did: {', '.join(sorted(bots)) or 'none'})"
+        )
     print(f"PR {args.pr} ({p['state'].lower()}), head {p['headRefOid']}")
-    pending = unreviewed(p, lambda oid: commit_suites(oid, cwd, repo))
+    pending, declined = unreviewed(p, lambda oid: commit_suites(oid, cwd, repo))
+    pending = [w for w in pending if w.split(" ")[0] not in args.without]
+    if args.without:  # that reason means every bot on the PR only commented, and one is named
+        pending = [w for w in pending if w != NO_REVIEWER]
+    declined = {k: v for k, v in declined.items() if k not in args.without}
+    base_ref = p.get("baseRefName") or "its base"
+    merges = str(p.get("mergeable") or "UNKNOWN")
     print(f"  unresolved review threads: {unresolved}")
     print(f"  reviews at the head: {'; '.join(pending) or 'every review bot finished'}")
+    if declined:
+        print(f"  did not review: {'; '.join(f'{k}: {v}' for k, v in declined.items())}")
+    for bot in args.without:  # its open threads still count above
+        print(f"  not waited on: {bot}, {newest_line(p, bot)}")
+    print(f"  merges into {base_ref}: {merges.lower()}")
     print(f"  checks at the head: {checks.lower()}")
     print(f"  {base.get('name') or 'default branch'}: {main_state.lower()}")
     if t:
@@ -1913,6 +2010,10 @@ def cmd_ready(run: Path, args: argparse.Namespace) -> int:
     if unresolved:
         nots.append(f"{plural(unresolved, 'review thread')} open")
     nots.extend(pending)
+    if p["state"] == "OPEN" and merges == "CONFLICTING":
+        nots.append(f"conflicts with {base_ref}")
+    elif p["state"] == "OPEN" and merges != "MERGEABLE":
+        nots.append(f"GitHub has not worked out whether it conflicts with {base_ref} yet: run it again")
     if checks not in ("SUCCESS", "none"):
         nots.append(f"checks {checks.lower()}")
     if main_state not in ("SUCCESS", "none"):
@@ -3245,6 +3346,13 @@ def build_parser() -> argparse.ArgumentParser:
     c = command("ready", "the facts a ready claim rests on, read from GitHub", seat=False)
     c.add_argument("pr", type=int)
     c.add_argument("--repo", help="OWNER/NAME (default: the repo of the ticket's worktree)")
+    c.add_argument(
+        "--without",
+        action="append",
+        default=[],
+        metavar="BOT",
+        help="do not wait for this review bot (repeatable): you judge it cannot review",
+    )
     for name, help in (
         ("show", "print the board"),
         ("cards", "print the report cards"),
