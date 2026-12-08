@@ -90,6 +90,7 @@ Keep as many seats busy as the machine allows. Measure cores, load and memory at
 ### QA after release
 
 - If nothing runs to check (docs, rules, tests or skill text alone), record why QA does not apply and close the tracker issue at merge; do not add a QA ticket.
+- If the run started before this class existed, first copy the template’s `[steps.qa]` block into its `team.toml`.
 - At merge, close the build ticket as usual and add `board.py add "QA: <id>" --class qa --needs <id>` (reuse the existing QA ticket for a QA fix). Keep the tracker issue open; this is an internal QA ticket for the same issue, not a new tracker issue.
 - After release succeeds, assign QA to a MEDIUM-or-higher seat that did not build it. State the acceptance criteria, environment and prerequisites; ask the user for anything missing immediately.
 - Check the changed behavior on the running app and record the release, actions, actual results, evidence and checks not run on the QA ticket and tracker issue. Merged, green tests and clean reviews are not QA. Close the QA ticket and tracker issue only on pass; block QA on any missing prerequisite or unverified check.
