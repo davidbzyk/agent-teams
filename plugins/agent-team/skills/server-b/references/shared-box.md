@@ -4,7 +4,7 @@ Every seat in this group shares one server. One seat's heavy job slows every oth
 
 ## At the start of a run
 
-The orchestrator measures cores, load, memory and free disk, and logs them with `T log`. The brief
+The orchestrator measures cores, load, memory and free disk, and logs them with `team log`. The brief
 carries each seat's CPU share and the disk floor.
 
 ## CPU
@@ -19,8 +19,8 @@ carries each seat's CPU share and the disk floor.
 - A hold pauses every build on the box. The board has no hold flag yet, so a hold is a message from
   the orchestrator, `hold builds: <why>`, and it lasts until the orchestrator sends
   `builds resume`. While one is in force, don't start a build; no hold message means no hold.
-  The orchestrator logs both (`T log orchestrator "hold" "<why>"`) so a seat that joins late can
-  check `T logbook`.
+  The orchestrator logs both (`team log orchestrator "hold" "<why>"`) so a seat that joins late can
+  check `team logbook`.
 - Prune or delete only what the user approved, exactly that scope. Never images, caches or
   folders beyond it, and never another seat's.
 

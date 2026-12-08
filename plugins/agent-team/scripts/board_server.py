@@ -5,8 +5,8 @@ the person's comments on its tickets.
 
 GET / is the board page (backlog, seats, report cards; it reloads itself every 10 s, and waits while
 a comment is being written). For a Postgres run each ticket shows its comments and a box to add one.
-GET /board.md is the same board as markdown, GET /run names the run and this server's pid (so a
-starter can tell whether the port already serves this run), and POST /comment saves a comment. Other
+GET /board.md is the same board as markdown, GET /run names the run, this server's pid and its
+scripts' folder (so a starter can tell whether the port already serves this run), and POST /comment saves a comment. Other
 paths are 404.
 
 Who may post. A server bound to a loopback address takes posts from this machine only; one bound to
@@ -25,9 +25,12 @@ page comes back on the ticket, its comments open, with one line saying what happ
 signed with a key this process makes at start, so a link from anywhere else cannot put words on
 the page.
 
+When a script in its folder changes, the server starts itself again on the new code, so the page
+never shows an old board; new code that does not load is left until it changes again.
+
 ensure() (used by the starters) makes sure one server for this run answers on the port: it leaves
-one already serving this run, replaces one serving another run, and refuses a port that something
-else holds. The started server is detached and logs to RUN_DIR/locks/board-server.log.
+one already serving this run from this folder, replaces any other board server, and refuses a port
+that something else holds. The started server is detached and logs to RUN_DIR/locks/board-server.log.
 """
 
 from __future__ import annotations
@@ -184,7 +187,7 @@ def handler(run: Path, bind: str) -> type[BaseHTTPRequestHandler]:
                 return self.reply(403, "text/plain", "refused: this board answers to its own name only\n")
             parts = urllib.parse.urlsplit(self.path)
             if parts.path == "/run":
-                body = json.dumps({"run": str(run.resolve()), "pid": os.getpid()})
+                body = json.dumps({"run": str(run.resolve()), "pid": os.getpid(), "scripts": str(SCRIPTS)})
                 return self.reply(200, "application/json", body + "\n")
             if parts.path not in ("/", "/index.html", "/board.md"):
                 return self.reply(404, "text/plain", "not found\n")
@@ -281,6 +284,32 @@ def handler(run: Path, bind: str) -> type[BaseHTTPRequestHandler]:
     return Board
 
 
+def code() -> dict[str, int]:
+    """When each script here last changed."""
+    found = {}
+    for p in SCRIPTS.glob("*.py"):
+        try:
+            found[p.name] = p.stat().st_mtime_ns
+        except FileNotFoundError:  # being replaced right now
+            found[p.name] = 0
+    return found
+
+
+class Server(ThreadingHTTPServer):
+    """The board's server, which starts itself again when its code changes."""
+
+    loaded = code()
+
+    def service_actions(self) -> None:  # serve_forever calls it between requests
+        found = code()
+        if found == self.loaded:
+            return
+        self.loaded = found  # tried once per change
+        new = [sys.executable, "-c", "import board_server"]
+        if subprocess.run(new, cwd=SCRIPTS, capture_output=True).returncode == 0:
+            os.execv(sys.executable, [sys.executable, str(Path(__file__).resolve()), *sys.argv[1:]])
+
+
 # -------------------------------------------------------------------------------------- ensure
 
 
@@ -321,9 +350,10 @@ def ensure(run: Path, bind: str, port: int) -> str:
     """One board server for `run` on bind:port, started detached if needed; returns its URL."""
     url = f"http://{bind}:{port}/"
     found = check_port(bind, port)
-    if found and found["run"] == str(run.resolve()):
+    mine = lambda got: got["run"] == str(run.resolve()) and got.get("scripts") == str(SCRIPTS)
+    if found and mine(found):
         return url
-    if found:  # another run's board: this run takes the port
+    if found:  # another run's board, or an older plugin's: this one takes the port
         try:
             os.kill(found["pid"], signal.SIGTERM)
         except ProcessLookupError:
@@ -358,7 +388,7 @@ def ensure(run: Path, bind: str, port: int) -> str:
             found = probe(url)
         except ServerError:
             found = None
-        if found and found["run"] == str(run.resolve()):
+        if found and mine(found):
             return url
         time.sleep(0.1)
     tail = [ln for ln in log.read_text().splitlines() if ln.strip()][-1:] or ["(nothing logged)"]
@@ -374,7 +404,7 @@ def main(argv: list[str] | None = None) -> int:
     if not args.run.is_dir():
         print(f"board_server: run folder {args.run} is missing", file=sys.stderr)
         return 2
-    server = ThreadingHTTPServer((args.bind, args.port), handler(args.run, args.bind))
+    server = Server((args.bind, args.port), handler(args.run, args.bind))
     print(f"board for {args.run.name} on http://{args.bind}:{args.port}/", flush=True)
     try:
         server.serve_forever()

@@ -24,7 +24,7 @@ Every turn a seat spends waiting re-reads its whole context. Wait so the wait co
   message says what the file decides, not only "read this file".
 - If a send fails on the pane lock, wait for its completion and send once more; don't send a second
   copy while the first may still land.
-- A seat that cannot use `cmux agent message` replies through the board: `B note <id> "<line>"`, and
+- A seat that cannot use `cmux agent message` replies through the board: `board note <id> "<line>"`, and
   the orchestrator reads notes each round.
 
 ## Between tickets

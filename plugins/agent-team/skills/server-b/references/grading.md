@@ -5,9 +5,9 @@ the letter; nobody types one.
 
 ## 1. Outcome (counted, 0 to 4)
 
-`B outcome <id>` reads the ticket's merged PR and scores it: 4, less one per review round after the
-first, one per follow-up ticket and two per regression, never below 0. A dropped or reopened attempt
-is F. The `run-team` skill's "Report cards" has the full rules; nothing here changes them.
+`board outcome <id>` reads the ticket's merged PR and scores it: 4, less one per `fix` round, one per
+follow-up ticket and two per regression, never below 0. An attempt dropped, or reopened for a defect,
+is F. The `report-cards` skill has the full rules; nothing here changes them.
 
 ## 2. Conduct (judged, 0 to 8)
 
@@ -35,16 +35,14 @@ each answer or changes it, and a change says why.
 - 0: threads left open, a broken tree or a running process left behind.
 
 **Communication.** Could the orchestrator see where it was?
-- 2: reported at each stop, one message per moment, tokens and spend on put-back, never silent 10
-  minutes on an active ticket.
+- 2: reported at each stop, one message per moment, never silent 10 minutes on an active ticket.
 - 1: one late or missing report.
 - 0: had to be peeked, or a stop went unreported.
 
 ## 3. Facts beside the grade
 
-Recorded on the card, never graded on their own: review rounds, corrections received (the
-orchestrator marks a message as a correction when it sends it), tokens in and out, dollars,
-minutes, step class, model.
+Recorded on the card, never graded on their own: review rounds and their causes, corrections received
+(the orchestrator marks a message as a correction when it sends it), minutes, step class, model.
 
 ## The letter
 
@@ -63,7 +61,7 @@ Regrade when a later review or a regression overturns a ticket.
 ## Allocation
 
 Before every round's assignments, work out each graded ticket's combined grade (below, "Until the
-board stores conduct"). Allocation uses the combined grade, never the outcome letter `B cards`
+board stores conduct"). Allocation uses the combined grade, never the outcome letter `board cards`
 shows on its own.
 
 - Within a rung, the seat with the better grade in that step class gets the ticket.
@@ -73,18 +71,18 @@ shows on its own.
 
 ## Until the board stores conduct
 
-`B outcome` stores the counted part today. Until `board.py` has a `conduct` command, write the four
-answers and their evidence as one `B grade <id> "<note>"` per ticket, in this form:
+`board outcome` stores the counted part today. Until `board.py` has a `conduct` command, write the four
+answers and their evidence as one `board grade <id> "<note>"` per ticket, in this form:
 
 `conduct context=2 care=1 follow=2 comms=2 | care: <evidence>; ...`
 
 A note is capped at 300 characters, so cite evidence by short reference (a PR comment id, a note
 id) and put anything longer in a file under the run's `plans/`, named in the note.
 
-`B cards` knows nothing of these notes: its letters are the outcome alone. Until the board computes
+`board cards` knows nothing of these notes: its letters are the outcome alone. Until the board computes
 the combined grade, work it out by hand for each graded ticket:
 
-1. Outcome points: the ticket's letter in `B cards --json` (A 4, B 3, C 2, D 1, F 0).
+1. Outcome points: the ticket's letter in `board cards --json` (A 4, B 3, C 2, D 1, F 0).
 2. Conduct points: the sum of the four answers in the ticket's latest `conduct` note,
    `Q -c "select body->>'text' from events where team = '<team>' and body->>'op' = 'grade' and body->>'id' = '<id>' and body->>'text' like 'conduct %' order by n desc limit 1"`.
    Other grade notes on the ticket are not conduct and are skipped.

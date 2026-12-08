@@ -10,6 +10,10 @@ A group is one team of agents with its own lineup, rungs and references. This on
 below is under `skills/server-b/references/` in this plugin; seats that are not Claude Code read
 them by absolute path.
 
+Its orchestrator reads the shared skills first: `orchestrator-loop`, `report-cards` and `save-tokens`.
+Handoffs, the context check and QA are the shared skills' too (`wind-down`, `context-check`,
+`live-qa`). What is below is this group's own, and wins where it is stricter.
+
 ## Roles and rungs
 
 | Role | Who | Does |
@@ -27,15 +31,15 @@ class goes to which rung, and how a seat moves rung.
 ## The round loop
 
 1. Read the lineup's `rungs` and work out the combined grades (`grading.md`, "Allocation").
-2. Assign each ticket by rung (`../../docs/tiering.md`), then by grade within the rung, and `T log` why.
+2. Assign each ticket by rung (`../../docs/tiering.md`), then by grade within the rung, and `team log` why.
    `explore_per_round` in `team.toml` tries that many seats on a class they have no grade on.
-3. Stop 1: the seat's plan; approve or correct it.
+3. Stop 1: the seat's plan; approve or correct it on its "What I read" (`context-check`).
 4. Stop 2: the seat's diff; approve, then it opens the PR.
 5. Review: a board ticket for another seat (`P6` below). Never a subagent.
 6. Approve it yourself (validate against the spec, check CI and threads, test it for real), then
    merge it without asking the user when `merge_by` is `orchestrator` (`merge-and-wrapup.md`).
-7. Follow the shared `run-team` QA after release procedure after merge; pre-merge testing is not released QA.
-8. Grade per `grading.md`: the counted outcome (`B outcome`) and the judged conduct.
+7. QA after release (`live-qa`); pre-merge testing is not released QA.
+8. Grade per `grading.md`: the counted outcome (`board outcome`) and the judged conduct.
 
 ## No subagents
 
@@ -56,14 +60,14 @@ does not act. Seats re-read the rulings after every compaction.
 
 ## Liveness
 
-A seat silent 10 minutes on an active ticket is peeked (`T peek`). If it is stuck or gone, put its
+A seat silent 10 minutes on an active ticket is peeked (`team peek`). If it is stuck or gone, put its
 ticket back and say so in the logbook. Waits are cheap (`waiting-and-messaging.md`): never a sleep
 loop.
 
 ## Wrap-up
 
-Before any stop, every assigned item is finished or handed off with its state written, and nothing
-is left broken (`merge-and-wrapup.md`). Learnings come from the logbook's defect rows and the
+Before any stop, every assigned item is finished or handed off with `board handoff` (the `wind-down`
+skill), and nothing is left broken (`merge-and-wrapup.md`). Learnings come from the logbook's defect rows and the
 grades, and are proposed as edits to this skill.
 
 ## Seats
@@ -74,8 +78,7 @@ grades, and are proposed as edits to this skill.
 - `P5` LOW: clerk and runner work; never a security review or a design.
 - `P6` Reviewer: read-only; check the handoff's claims against artifacts; answer the four conduct
   questions in `grading.md` with evidence; a VERIFY that skipped checks is a fail.
-- `P7` Every seat: read `lane-handbook.md` and `no-subagents.md` before the first task; report tokens
-  and spend when putting a ticket back.
+- `P7` Every seat: read `lane-handbook.md` and `no-subagents.md` before the first task.
 
 ## References
 

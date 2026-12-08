@@ -132,7 +132,7 @@ def sends(prun: Path) -> list[list[str]]:
 
 def test_get_run_names_the_run_and_pid(served, prun):
     got = json.loads(urllib.request.urlopen(served + "/run", timeout=5).read())
-    assert got == {"run": str(prun.resolve()), "pid": os.getpid()}
+    assert got == {"run": str(prun.resolve()), "pid": os.getpid(), "scripts": str(SCRIPTS)}
 
 
 def test_the_page_has_the_comment_boxes_and_shows_the_notice_once(served):
@@ -393,6 +393,52 @@ def test_ensure_replaces_another_runs_server(prun, started, tmp_path, pg_dsn):
     time.sleep(0.2)
     with pytest.raises(ProcessLookupError):
         os.kill(old, 0)
+
+
+class Restarted(Exception):
+    pass
+
+
+@pytest.mark.parametrize("loads", [True, False])
+def test_the_server_starts_itself_again_when_its_scripts_change(tmp_path, monkeypatch, loads):
+    (tmp_path / "board_server.py").write_text("x = 1\n")
+    monkeypatch.setattr(board_server, "SCRIPTS", tmp_path)
+    runs = []
+
+    def execv(*args):
+        runs.append(args)
+        raise Restarted  # the real one never returns
+
+    monkeypatch.setattr(board_server.os, "execv", execv)
+    server = board_server.Server(("127.0.0.1", 0), SimpleHTTPRequestHandler)
+    try:
+        server.loaded = board_server.code()
+        server.service_actions()
+        assert runs == []
+        (tmp_path / "board_server.py").write_text("x = 22\n" if loads else "x = (\n")
+        os.utime(tmp_path / "board_server.py", ns=(1, 1))
+        if loads:
+            with pytest.raises(Restarted):
+                server.service_actions()
+        else:
+            server.service_actions()  # code that does not load is left
+        server.service_actions()  # and tried once
+        assert len(runs) == loads
+    finally:
+        server.server_close()
+
+
+def test_ensure_replaces_this_runs_server_from_another_copy_of_the_plugin(prun, started, monkeypatch):
+    port = free_port()
+    url = board_server.ensure(prun, "127.0.0.1", port)
+    old = run_on(url)
+    started.append(old["pid"])
+    probe = board_server.probe
+    elsewhere = lambda u: (lambda g: g and (g | {"scripts": "/old"} if g["pid"] == old["pid"] else g))(probe(u))
+    monkeypatch.setattr(board_server, "probe", elsewhere)
+    assert board_server.ensure(prun, "127.0.0.1", port) == url
+    started.append(run_on(url)["pid"])
+    assert run_on(url)["pid"] != old["pid"]
 
 
 @pytest.mark.parametrize("pid", [0, -1, 1, True])

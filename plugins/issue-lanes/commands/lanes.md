@@ -14,8 +14,8 @@ Start the issue lanes. The user's words: `$ARGUMENTS`. For each seat (`orchestra
 
 On the first start, before any lane gets work, the orchestrator checks:
 
-- `T send lane1 "ping: reply pong"`, and the pong comes back into its prompt.
-- One `T clear` lands in a lane: peek it afterwards.
+- `team send lane1 "ping: reply pong"`, and the pong comes back into its prompt.
+- One `team clear` lands in a lane: peek it afterwards.
 - The board tab shows the board.
 
 If a check fails, stop and tell the user what you saw.

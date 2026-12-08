@@ -14,9 +14,9 @@ roster.
 | Rung | Work | Seats |
 | --- | --- | --- |
 | XHIGH | judgment, design, security, architecture, database, second looks | Opus, Neon, Sol at xhigh |
-| HIGH | build to a settled spec, fix findings | Opus, Neon, Sol at high |
+| HIGH | build to a settled spec, fix findings, research that needs judgment | Opus, Neon, Sol at high |
 | MEDIUM | smaller settled specs and fixes, independent QA | Sonnet, Terra, DeepSeek, Grok 4.7, Hydrogen |
-| LOW | near-mechanical: research, data work, PR watching, clerk, publish loops, renames | Haiku, Luna |
+| LOW | near-mechanical: simple lookups, data work, PR watching, clerk, publish loops, renames | Haiku, Luna |
 
 The seat named `grok` runs Grok 4.7 through `cursor-agent`; Cursor and Grok Build are one CLI now.
 Reasoning levels are set in each roster and are not changed from here. With the Mac roster as it
@@ -26,8 +26,8 @@ ships, Opus runs at xhigh (XHIGH) and Neon and Sol at high (HIGH).
 
 | Step class (`team.toml`) | Rung |
 | --- | --- |
-| research | LOW |
-| mechanical | LOW |
+| research | HIGH: research that needs judgment |
+| mechanical | LOW: simple lookups too |
 | build | MEDIUM for a small settled spec, HIGH for a larger one |
 | hard | XHIGH |
 | database | XHIGH: SQL, migrations, triggers, locking, index and query-plan work |

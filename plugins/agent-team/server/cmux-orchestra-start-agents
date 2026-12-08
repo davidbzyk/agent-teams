@@ -222,6 +222,7 @@ with (runtime / f"cmux-orchestra-agents-{team}.lock").open("w") as lock:
             # the command as the lineup writes it, so ~ and $VAR expand as they do on the Macs
             start = f"exec {agent['command']}"
             if team_run:  # board.py and team.py read the seat and the run from these
+                start = f"exec {orchestra.named(agent['command'], team_run.name, name)}"
                 start = (f"export TEAM_SEAT={shlex.quote(name)} "
                          f"TEAM_RUN={shlex.quote(str(team_run))}; {start}")
             shell = ["/usr/bin/zsh", "-lic", start]

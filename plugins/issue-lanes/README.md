@@ -54,6 +54,7 @@ After a release, a MEDIUM-or-higher lane other than the builder checks the chang
 | `lineups/lanes.json`, `lineups/lanes-roster.json` | the lanes' lineup and models |
 | `scripts/lanes_up.py` | starts the seats (also used by agent-team's `launch/alert-triage`) |
 | `scripts/pr_round.py` | compact PR review rounds |
+| `../agent-team/bin/board`, `../agent-team/bin/team` | the board and messages, shared with agent-team; its README lists the commands |
 | `skills/run-lanes` | how the orchestrator runs the lanes: queue, seats by rung, the defect-class stop, memory limits on a 16 GB Mac, grading |
 | `templates/lanes/brief.md` | what each lane reads before every issue |
 

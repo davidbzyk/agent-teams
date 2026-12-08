@@ -6,6 +6,13 @@
   "author": {
     "name": "agent-teams contributors"
   },
+  "skills": [
+    "./skills/everyone/",
+    "./skills/orchestrator/",
+    "./skills/builder/",
+    "./skills/qa/",
+    "./skills/research/"
+  ],
   "keywords": [
     "team",
     "orchestration",

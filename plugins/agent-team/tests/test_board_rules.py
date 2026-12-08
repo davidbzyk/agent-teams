@@ -152,7 +152,8 @@ def test_the_second_finding_of_one_class_stops_the_ticket_until_a_redesign_rulin
     b(run, "add", "guard", "--class", "build", "--seat", "orchestrator")
     b(run, "take", "T1", "--seat", "agent2")
     assert b(run, "finding", "T1", "SQL text matched by regex", "--seat", "agent2") == 0
-    assert b(run, "finding", "T1", "missing index", "--seat", "agent2") == 0
+    new = ("--new", "a slow query, not a wrong match")
+    assert b(run, "finding", "T1", "missing index", *new, "--seat", "agent2") == 0
     assert tickets(run)["T1"]["stop"] is None  # two classes, one finding each
     assert b(run, "finding", "T1", "SQL text matched by regex", "--seat", "agent2") == 0
     assert (
@@ -890,7 +891,7 @@ def test_a_redesign_hands_a_ticket_in_review_to_another_seat_with_its_pr(run, mo
     assert [g for g, _ in grades("agent1")] == ["A"]
     assert b(run, "reassign", "T1", "agent2", "late", "--seat", "orchestrator") == 1
     assert "T1 is merged" in capsys.readouterr().err
-    b(run, "reopen", "T1", "--seat", "orchestrator")  # still names its merged PR
+    b(run, "reopen", "T1", "redo it", "--seat", "orchestrator")  # still names its merged PR
     assert b(run, "reassign", "T1", "agent2", "regressed", "--seat", "orchestrator") == 0
 
 
@@ -900,7 +901,7 @@ def test_a_blocked_waiting_or_done_ticket_is_reopened_before_a_reassign(run, end
     b(run, "take", "T1", "--seat", "agent2")
     assert b(run, end[0], "T1", *end[1:], "--seat", "agent2") == 0
     assert b(run, "reassign", "T1", "agent1", "move", "--seat", "orchestrator") == 1
-    assert b(run, "reopen", "T1", "--seat", "orchestrator") == 0
+    assert b(run, "reopen", "T1", "move it", "--seat", "orchestrator") == 0
     assert b(run, "reassign", "T1", "agent1", "move", "--seat", "orchestrator") == 0
 
 

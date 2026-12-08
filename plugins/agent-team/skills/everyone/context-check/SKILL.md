@@ -1,0 +1,23 @@
+---
+name: context-check
+description: "Use in a team run, in every seat, before planning a ticket (Stop 1): what to find out first about the ticket, the rulings, the code, what really happens now, what is undecided and what it waits on, with each answer in the plan."
+---
+
+# Before you plan, find out
+
+Put each answer in your plan under "What I read", with the file and line. A plan without it gets no
+approval, and planning blind is a deduction (`no-context`).
+
+1. **The ticket:** its text, every comment, its last handoff line, any branch already started.
+2. **The rulings:** this run's, and the repo rules that apply to the files you'll touch.
+3. **The code:** everything that reads or writes what you're changing.
+4. **What really happens now:** a log line or a read-only count. If you have no access, ask for the
+   number.
+5. **What's undecided:** anything the user would see or choose. Ask it now with
+   `board block <ticket> "<question; options; your recommendation>" --human`.
+6. **What this waits on:** research or a PR that isn't finished means don't plan yet.
+
+**While reading:** search first, then read the part you need. Write what you learn in the plan file.
+After a compaction, read the plan and the rulings before any code.
+
+**At Stop 2:** planned size and actual size, and the repo rules checked against the whole diff.

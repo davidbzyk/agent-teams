@@ -15,7 +15,7 @@ when a tab closes or cmux quits; running this again reopens the missing tabs. --
 seats' sessions and the lanes workspace first, which ends those seats, and starts the lineup in a
 new run folder (the old one is kept).
 
-The run's agents.json has transport `tmux` on that server's socket, so `T send` reaches a seat by
+The run's agents.json has transport `tmux` on that server's socket, so `team send` reaches a seat by
 its session name. --roster starts, types and closes nothing: it writes agents.json for seats that
 were started by hand (each a local-tmux session named after its seat), so the orchestrator knows
 its team. The board session also serves the run folder on this Mac's tailnet address, so

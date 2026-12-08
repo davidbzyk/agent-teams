@@ -21,6 +21,8 @@ ruling nobody gave. Research here is done this way.
 5. **Confidence and gaps.** End with what you are sure of, what is inference, where sources
    disagreed and which you believe and why, and what you could not find.
 6. **Doubt your first answer.** Before sending, look for the evidence that would prove it wrong.
+7. **End with a verdict per ticket asked about:** met, partly met or not met. It goes on the ticket
+   with `board handoff <ticket> "<verdict; what's left; next step>"`.
 
 A ruling or a user decision is cited only from the message or record where it was made.
 
