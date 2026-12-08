@@ -43,6 +43,10 @@ Runs live under `$TEAM_RUNS_ROOT`, else `~/.local/state/agent-team/lanes/runs`. 
 | `--roster` | starts nothing; rewrites `agents.json` from the seats that are running, for seats you restarted by hand |
 | `--run`, `--runs-root`, `--workspace`, `--lineup` | override the defaults |
 
+## QA after release
+
+After a release, a MEDIUM-or-higher lane other than the builder checks the change on the running app. The build ticket closes at merge, but the QA ticket and tracker issue stay open until QA passes; changes with nothing running to check close at merge with a recorded reason, as described in [agent-team's QA section](../agent-team/README.md#qa-on-released-work). For an existing run without the `qa` class, first copy the template's `[steps.qa]` block into its `team.toml`.
+
 ## Files
 
 | Path | What it is |
