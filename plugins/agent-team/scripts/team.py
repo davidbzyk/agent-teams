@@ -1018,6 +1018,8 @@ def check_log(run: Path, seat: str, event: str, detail: str, pr: str | None) -> 
     path = run / "logbook.md"
     if not store.store_for(run).pg and not path.is_file():
         raise TeamError(f"{path} is missing; create the run with init or team first")
+    if not store.store_for(run).pg and not os.access(path, os.W_OK):
+        raise TeamError(f"{path} cannot be written")
 
 
 def write_log(run: Path, seat: str, event: str, detail: str, pr: str | None) -> str:

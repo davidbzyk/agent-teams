@@ -519,10 +519,15 @@ def test_send_log_sends_and_logs_under_the_senders_name(env, capsys):
     assert (env.run / "logbook.md").read_text().endswith("| opus1 · PR 7 | plan sent | plan ready T1 |\n")
 
 
-@pytest.mark.parametrize("event,why", [("plan sent", "refused"), ("done; rm", "bad event"), ("done", "no logbook")])
+@pytest.mark.parametrize(
+    "event,why",
+    [("plan sent", "refused"), ("done; rm", "bad event"), ("done", "no logbook"), ("done", "read only")],
+)
 def test_send_log_does_both_or_neither(env, capsys, event, why):
     if why != "no logbook":
         (env.run / "logbook.md").write_text("")
+    if why == "read only":
+        (env.run / "logbook.md").chmod(0o444)
     if why == "refused":
         listed(env, "muted", "surface:2")
     assert team(env, "send", "opus1", "hi", "--log", event) != 0

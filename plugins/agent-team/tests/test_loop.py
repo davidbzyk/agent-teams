@@ -63,6 +63,18 @@ def test_a_round_is_charged_to_the_seat_that_held_the_ticket_then(run, pr):
     assert (e["pr"], e["head"], e["for_seat"], e["model"]) == (7, "abc123", "agent2", "sonnet")
 
 
+def test_a_round_is_refused_when_its_ticket_changes_hands_during_the_read(run, monkeypatch):
+    def slow(number, cwd, repo):
+        b(run, "reassign", "T1", "agent1", "a redesign", *ORCH)
+        b(run, "put", "T1", "--pr", "7", "--seat", "agent1")
+        return {"merged": False, "rounds": 1, "lines": 40, "head": "abc123"}
+
+    started(run, pr=7)
+    monkeypatch.setattr(board, "pr_facts", slow)
+    assert b(run, "round", "T1", "fix", "a wrong query", *ORCH) == 1
+    assert [e for e in board.read_events(run)[0] if e["op"] == "round"] == []
+
+
 def test_a_round_nobody_recorded_costs_as_it_always_did_and_cards_names_the_pr(run, pr, capsys):
     started(run, pr=7)
     b(run, "round", "T1", "spec", "the spec was wrong", *ORCH)
@@ -180,9 +192,14 @@ def test_findings_are_picked_by_number_so_one_cause_keeps_one_name(run, capsys):
     capsys.readouterr()
     assert b(run, "finding", "T2") == 0
     out = capsys.readouterr().out
-    assert out.startswith("1. race (1 on T2)\n2. quoting\n")  # the ticket's own first
+    assert out.startswith("1. quoting\n2. race (1 on T2)\n")
     assert b(run, "finding", "T2", "9", "--seat", "agent1") == 2
+    # a batch recorded from one listing: each number still means the class it was listed with
+    assert b(run, "finding", "T1", "2", "--seat", "agent2") == 0
     assert b(run, "finding", "T2", "1", "--seat", "agent1") == 0
+    assert tickets(run)["T1"]["findings"] == ["quoting", "race"]
+    assert tickets(run)["T2"]["findings"] == ["race", "quoting"]
+    assert b(run, "finding", "T2", "2", "--seat", "agent1") == 0
     assert tickets(run)["T2"]["stop"] == "race"
 
 

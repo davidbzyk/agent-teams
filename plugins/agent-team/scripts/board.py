@@ -1658,11 +1658,11 @@ def deduct(run: Path, seat: str, args: argparse.Namespace, text: str) -> int:
 
 
 def defect_classes(run: Path, tid: str) -> list[str]:
-    """The defect classes recorded in this run, `tid`'s own first, then in order of first use."""
+    """The defect classes recorded in this run, and on `tid` in any run, in order of first use: a
+    finding never changes the number of a class already listed."""
+    mine = store.store_for(run).run_id
     found = [e for e in read_events(run)[0] if e["op"] == "finding" and e.get("defect")]
-    own = [str(e["defect"]) for e in found if e["id"] == tid]
-    rest = [str(e["defect"]) for e in found if ours(e, store.store_for(run).run_id)]
-    return list(dict.fromkeys(own + rest))
+    return list(dict.fromkeys(str(e["defect"]) for e in found if e["id"] == tid or ours(e, mine)))
 
 
 def cmd_finding(run: Path, args: argparse.Namespace) -> int:
@@ -1725,7 +1725,7 @@ def cmd_round(run: Path, args: argparse.Namespace) -> int:
         raise BoardError(f"{t['id']} has no PR on the board: `board.py note {t['id']} ... --pr N`")
     if not t["owner"]:
         raise Refused(f"nobody has held {t['id']}")
-    pr, head = t["pr"], None
+    pr, head, attempt = t["pr"], None, (t["pr"], t["owner"], t["taken_at"])
     try:
         head = pr_facts(int(pr), workdir(t), None)["head"]  # outside the lock: GitHub may be slow
     except BoardError as e:
@@ -1733,8 +1733,11 @@ def cmd_round(run: Path, args: argparse.Namespace) -> int:
 
     def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
         t = ticket(tickets, args.id)
-        if t["pr"] != pr:
-            raise Refused(f"{t['id']} moved to PR {t['pr']}; run round again")
+        if (t["pr"], t["owner"], t["taken_at"]) != attempt:
+            raise Refused(
+                f"{t['id']} changed while PR {pr} was read (now PR {t['pr']}, "
+                f"{t['owner']}); run round again"
+            )
         return [
             event(seat, "round", t["id"], text=f"round, {args.cause}: {text}", cause=args.cause,
                   pr=pr, head=head, for_seat=t["owner"], model=t["model"])
