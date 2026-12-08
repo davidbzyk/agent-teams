@@ -15,7 +15,7 @@ roster.
 | --- | --- | --- |
 | XHIGH | judgment, design, security, architecture, database, second looks | Opus, Neon, Sol at xhigh |
 | HIGH | build to a settled spec, fix findings | Opus, Neon, Sol at high |
-| MEDIUM | smaller settled specs and fixes | Sonnet, Terra, DeepSeek, Grok 4.7, Hydrogen |
+| MEDIUM | smaller settled specs and fixes, independent QA | Sonnet, Terra, DeepSeek, Grok 4.7, Hydrogen |
 | LOW | near-mechanical: research, data work, PR watching, clerk, publish loops, renames | Haiku, Luna |
 
 The seat named `grok` runs Grok 4.7 through `cursor-agent`; Cursor and Grok Build are one CLI now.
@@ -32,6 +32,7 @@ ships, Opus runs at xhigh (XHIGH) and Neon and Sol at high (HIGH).
 | hard | XHIGH |
 | database | XHIGH: SQL, migrations, triggers, locking, index and query-plan work |
 | review | XHIGH, or HIGH from another model family than the builder |
+| qa | MEDIUM, never the builder's seat |
 | ruling | the orchestrator |
 
 A ticket goes to a seat on its class's rung. When every seat on that rung is busy, a seat on a higher

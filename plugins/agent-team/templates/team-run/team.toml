@@ -47,6 +47,12 @@ rung = "XHIGH"
 tabs = []
 rule = "never the builder's own seat; a different model family when the team has one"
 
+[steps.qa]
+does = "independent QA of released work on the running app, with evidence and unverified checks recorded on the QA ticket"
+rung = "MEDIUM"
+tabs = []
+rule = "never the builder's own seat"
+
 [steps.ruling]
 does = "specs, plan and diff approvals, rulings, merges"
 tabs = ["orchestrator"]

@@ -34,4 +34,7 @@ The run folder's `handoffs/<seat>.md`, or the group's handoff place:
 4. **Grow the toolkit.** A lesson a seat should have had goes into the matching toolkit skill
    (`database-work`, `review-findings`, `seat-basics`, `research-brief`) as a line or a reference,
    with the event that taught it.
-5. Tell the user what was merged, what is open and who holds it, and what went wrong.
+5. **QA before completion.** Do not call a run or project done until every released change has a
+   passed independent QA result or a recorded reason that nothing runs to check. Failed and
+   unverified QA keep the QA ticket and tracker issue open, even after the build ticket closes.
+6. Tell the user what was merged, what QA passed or remains open and who holds it, and what went wrong.

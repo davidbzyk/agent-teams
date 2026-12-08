@@ -210,6 +210,10 @@ Add new seats at the **end** of `seats`, so no one is renumbered. An extra tab t
 
 Other lineup keys: `workspace` (the cmux title), `store` (a Postgres DSN; without one the record is files), `board_port`, `board_bind`, `templates` (a folder whose files replace the run templates, such as `brief.md`), `paths`, `sessions` (a session-name prefix for a second local-tmux team), and for the server `ssh_host`, `host_repo` and `host_lineup`.
 
+### QA on released work
+
+After a merge releases, a seat on MEDIUM or higher that did not build the change checks it on the running app. Close the build ticket at merge and keep a separate QA ticket and tracker issue open until QA passes. Record failures and checks not run, file fixes against the same issue, and ask for any user-provided access as soon as the work is planned. Changes with nothing running to check close at merge with a reason. The `run-team` skill describes the QA step.
+
 ### Group skills and rungs
 
 A group is one team with its own operating manual: `skills/<group>/SKILL.md` and its `references/`, where `<group>` is the lineup's name (the run's `store.json` `team`). `/agent-team:start-backlog` loads that skill first when it exists; a group without one, such as `server`, starts as it always has. `server-b` is the first group with a skill.

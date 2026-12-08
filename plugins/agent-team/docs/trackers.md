@@ -27,8 +27,15 @@ the same day. The orchestrator records the choice once per run, `T log orchestra
 ## GitHub issues
 
 What the commands always did: `gh issue view <n> --comments`, `gh issue list --label <l> --state
-open`, one ticket per issue (`B add "#<n> <title>"`), `Fixes #<n>` in the PR body, and the remaining
+open`, one ticket per issue (`B add "#<n> <title>"`), `Refs #<n>` in the PR body, and the remaining
 work kept in one master-list GitHub issue.
+
+**Closure for either tracker.** Use non-closing PR references, including on internal repair PRs.
+Keep the issue open until the independent QA result on the released change passes; for work with
+nothing running to check, close at merge with a recorded reason. Before work starts, ensure tracker
+automation does not close the issue on PR merge. Record QA evidence and any unverified checks in
+the owning issue; on failure, keep it open and add a board fix ticket for that same issue. The
+`run-team` skill defines QA.
 
 ## Linear
 
@@ -57,7 +64,7 @@ itself.
 - `words` with Linear: find the project or issues the words name, and confirm with you before any
   seat starts.
 
-**Tickets.** One ticket per issue, with the Linear id as the ticket id. The title is someone else's
+**Tickets.** One build ticket per issue, with the Linear id as the ticket id; internal QA and QA fix tickets use their own board ids and reference that same issue. The title is someone else's
 text, so it goes in on stdin through a quoted heredoc, where the shell expands nothing (`$(...)`,
 backticks and `$VAR` stay text):
 
@@ -75,8 +82,8 @@ carried over from an earlier run) is refused, so nothing is added twice.
 its attachments and screenshots. The assignment names that file. Rewrite it when the issue changes.
 
 **Branch and PR.** The branch is the id in lower case and a short slug (`eng-42-fix-login`), and the
-PR body says `Fixes ENG-42`. With the GitHub integration, that links the PR to the issue and moves
-it to in progress, in review and done as the PR does.
+PR body references `ENG-42` without a closing keyword. With the GitHub integration, link the PR to
+the issue, but configure its workflow to keep the issue open after merge until QA passes.
 
 **Keeping Linear current.** There is no master-list GitHub issue: the Linear project is the list.
 
@@ -87,10 +94,10 @@ it to in progress, in review and done as the PR does.
   create the issue in the same project first, then add the ticket under the id Linear gave it.
 - An issue done without a PR (already fixed, nothing to do): a comment with the evidence, and the
   status set to done.
-- Without the GitHub integration: the status moves when a seat takes the ticket, when its PR opens
-  and when it merges.
+- Without the GitHub integration: move the status when a seat takes the ticket and when its PR opens.
 
 **Picking up.** The tracker is the one the run already logged (`T logbook` shows the
 `work source` row), not whatever `tracker.py` would say about the words "pick up where we left off".
 Log no new work source. List the project's open issues again: any not on the board go on it, and a ticket
-whose issue was closed or canceled in Linear meanwhile is closed on the board (`B done`).
+whose issue was closed or canceled in Linear meanwhile is closed on the board (`B done`). If a
+tracker issue was closed at merge while QA is still open, restore it to an active status.

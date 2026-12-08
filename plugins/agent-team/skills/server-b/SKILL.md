@@ -17,7 +17,7 @@ them by absolute path.
 | Orchestrator | the ruling seat | specs, plan and diff approvals, rulings, merges, grades. Never the runner. |
 | XHIGH | Opus, Neon, Sol at xhigh | open approaches: security, egress, migrations, concurrency, bounced specs, second looks |
 | HIGH | Opus, Neon, Sol at high | build to a settled spec, fix findings |
-| MEDIUM | Sonnet, Terra, DeepSeek, Grok | smaller settled specs and fixes |
+| MEDIUM | Sonnet, Terra, DeepSeek, Grok | smaller settled specs and fixes, independent QA |
 | LOW | Haiku, Luna at xhigh | clerk and runner work: PR watching, publish loops, trials, board upkeep |
 | Reviewer | any seat but the builder, another model family where possible | read-only review; answers the conduct questions |
 
@@ -34,7 +34,8 @@ class goes to which rung, and how a seat moves rung.
 5. Review: a board ticket for another seat (`P6` below). Never a subagent.
 6. Approve it yourself (validate against the spec, check CI and threads, test it for real), then
    merge it without asking the user when `merge_by` is `orchestrator` (`merge-and-wrapup.md`).
-7. Grade per `grading.md`: the counted outcome (`B outcome`) and the judged conduct.
+7. Follow the shared `run-team` QA after release procedure after merge; pre-merge testing is not released QA.
+8. Grade per `grading.md`: the counted outcome (`B outcome`) and the judged conduct.
 
 ## No subagents
 
