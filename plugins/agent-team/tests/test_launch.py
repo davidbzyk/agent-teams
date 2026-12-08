@@ -15,6 +15,31 @@ def env_without(*names: str) -> dict[str, str]:
     return {k: v for k, v in os.environ.items() if k not in names}
 
 
+def python(path: Path, version: str) -> Path:
+    """A python3 that says it is `version`: too old answers the check with exit 1."""
+    path.parent.mkdir(exist_ok=True)
+    old = "exit 1" if version < "3.14" else "exit 0"
+    path.write_text(f'#!/bin/sh\n[ "$1" = -c ] && {old}\necho "$0" "$@"\n')
+    path.chmod(0o755)
+    return path
+
+
+def test_board_and_team_skip_a_python_that_is_too_old(tmp_path):
+    python(tmp_path / "old" / "python3", "3.09")
+    new = python(tmp_path / "new" / "python3.14", "3.14")
+    path = f"{tmp_path / 'old'}:{tmp_path / 'new'}:/usr/bin:/bin"
+    for name in ("board", "team"):
+        link = tmp_path / name
+        link.symlink_to(PLUGIN / "bin" / name)  # found from a link too
+        got = subprocess.run(
+            [str(link), "show", "two words"],
+            capture_output=True,
+            text=True,
+            env={**env_without("AGENT_TEAM_PYTHON"), "PATH": path},
+        )
+        assert got.stdout == f"{new} {PLUGIN / 'scripts' / name}.py show two words\n"
+
+
 def test_lanes_runs_issue_lanes_from_a_checkout():
     got = subprocess.run(
         ["bash", str(PLUGIN / "launch" / "lanes"), "--help"],

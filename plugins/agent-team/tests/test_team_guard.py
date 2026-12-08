@@ -233,6 +233,7 @@ def test_every_toolkit_path_in_a_new_runs_brief_is_a_real_file(tmp_path, extra):
     brief = files["brief.md"]
     assert "{{" not in brief
     named = set(re.findall(r"(/\S+?/(?:skills|scripts)/[\w./-]+?\.(?:md|py))", brief))
+    named |= {str(PLUGIN / "skills" / p) for p in re.findall(r"`([a-z][\w-]*/[\w./-]+?/SKILL\.md)`", brief)}
     assert len(named) >= 4
     assert [p for p in named if not Path(p).is_file()] == []
 
@@ -251,9 +252,10 @@ def test_every_lineups_brief_carries_the_review_protocol(tmp_path, extra):
     plan = team.template_plan(tmp_path / "run", extra, {"pr_round": "pr_round.py"})
     brief = next(body.decode() for dest, body in plan if dest.name == "brief.md")
     review = PLUGIN / "scripts" / "review.py"
-    assert f"python3 {review} <id>" in brief
-    assert "B finding <id>" in brief and "B ready <" in brief
-    assert (PLUGIN / "skills" / "review-findings" / "SKILL.md").as_posix() in brief
+    assert f"`{PLUGIN / 'scripts' / 'with-python'} {review} <id>`" in brief
+    assert "board finding <id>" in brief and "board ready <" in brief
+    for name in ("board", "team"):
+        assert f"`{name}` is `{PLUGIN / 'bin' / name}`" in brief
 
 
 def review_repo(run, tmp_path, monkeypatch, toml: str):
@@ -292,6 +294,17 @@ def test_a_run_names_its_own_review_command_and_review_runs_it_in_the_worktree(
     assert (repo / f"receipt-{sha}").read_text() == "checked\n"  # it ran in the ticket's worktree
     assert not (tmp_path / "claude-ran").exists()
     assert review_notes(run) == ["local review by the run's review_command"]
+
+
+@pytest.mark.parametrize("cli,ran", [("codex", "codex"), ("claude", "any")])
+def test_a_clis_own_review_command_comes_before_the_one_for_every_cli(
+    run, tmp_path, monkeypatch, cli, ran
+):
+    toml = 'review_command = "touch any"\n[review_commands]\ncodex = "touch codex"\n'
+    repo, _, argv = review_repo(run, tmp_path, monkeypatch, toml)
+    monkeypatch.setattr(board, "roster", lambda run: {"agent1": {"command": f"/opt/bin/{cli} --yolo"}})
+    assert review.main(argv) == 0
+    assert (repo / ran).exists() and not (repo / ("any" if ran == "codex" else "codex")).exists()
 
 
 def test_a_review_command_gets_dev_null_for_stdin_however_the_seat_was_started(

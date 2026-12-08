@@ -69,6 +69,7 @@ class FileStore:
 
     pg = False
     writes_views = True
+    run_id = None  # the folder holds one run's events, so none is marked
 
     def __init__(self, run: Path):
         self.run = run
@@ -149,8 +150,9 @@ class PgStore:
         return self.lock
 
     def event_lines(self) -> list[str]:
-        got = self._rows("select body from events where team = :'team' order by n")
-        return [json.dumps(r["body"], ensure_ascii=False) for r in got]
+        """The team's events, every run's, each with the `run_id` it was recorded in."""
+        got = self._rows("select body, run_id from events where team = :'team' order by n")
+        return [json.dumps({**r["body"], "run_id": r["run_id"]}, ensure_ascii=False) for r in got]
 
     def append_events(self, events: list[dict[str, Any]]) -> None:
         self._run(

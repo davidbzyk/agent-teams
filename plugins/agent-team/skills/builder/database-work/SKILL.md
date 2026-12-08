@@ -1,12 +1,12 @@
 ---
 name: database-work
-description: "Use for any team ticket of the database class, or any ticket that writes SQL, a migration, a trigger, a lock, a guard on queries, an index or reads a query plan: who may take it, and which reference answers which question, including how to test database behavior when the run allows no test database."
+description: "Use for any team ticket of the database class, or any ticket that writes SQL, a migration, a trigger, a lock, a guard on queries, an index or reads a query plan: who may take it, and which reference answers which question, including how to test database behavior with no test database."
 ---
 
 # Database work
 
-Database tickets are XHIGH work (`team.toml`'s `database` class). A MEDIUM or LOW seat that finds its
-ticket touches migrations, triggers, locking or a query plan hands it up before Stop 1. In the run
+The rung for database tickets is the `database` class's in the run's `team.toml`. A seat below it that
+finds its ticket touches migrations, triggers, locking or a query plan hands it up before Stop 1. In the run
 this skill came from, database guards and migrations on MEDIUM and LOW seats grew into a five-PR
 chain of about 11,700 lines; the one HIGH seat that read these references first measured read-only,
 matched results exactly and reported a missed target honestly.
@@ -15,9 +15,12 @@ matched results exactly and reported a missed target honestly.
 
 1. Measure first, read-only: run the query, read its plan, count the rows. Never build on a spec's
    claim about the data or the plan.
-2. Open the reference for your question (below) and name it in your Stop 1 plan.
-3. Plan the test as `references/testing-without-a-database.md` says, when the run has no test
-   database.
+2. Before adding a column, list everything that reads or publishes that table.
+3. Open the reference for your question (below) and name it in your Stop 1 plan.
+4. Plan the tests as `references/testing-without-a-database.md` says: no new test may need a database.
+   A scratch database for checking your own work is allowed; never ask.
+
+A migration nobody has run says so in the PR, and goes first on the QA list.
 
 ## Which reference
 

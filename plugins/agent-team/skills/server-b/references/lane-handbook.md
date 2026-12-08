@@ -11,14 +11,14 @@ Read this before your first task. Each line here was a failed call in an earlier
 
 ## The team commands
 
-- `B` and `T` are the absolute paths the brief gives you. Don't search for the scripts; there may be
+- `board` and `team` are the absolute paths the brief gives you. Don't search for them; there may be
   more than one copy on the machine, and only the brief's is current.
 - Pass the run as the full path (`--run <run folder>`), or rely on `TEAM_RUN` in a launcher seat.
-- Run them with plain `python3`, not `python3 -I`.
+
 - Board notes are capped at 300 characters. Longer text goes in a file under the run's `plans/`,
   and the note names the file.
-- `B --help` and `B <command> --help` list exact arguments; read them before guessing.
-- `B take <id>` before you touch a ticket, every time, including after a restart. Never work a ticket
+- `board --help` and `board <command> --help` list exact arguments; read them before guessing.
+- `board take <id>` before you touch a ticket, every time, including after a restart. Never work a ticket
   you do not hold.
 
 ## Git
@@ -39,9 +39,7 @@ Message the orchestrator at four moments, one line each, in single quotes:
 - plan ready: `plan ready <ticket> <plans/ file>`
 - blocked: `blocked <ticket>: <what you need>`
 - PR open: `PR open <ticket> <URL>`
-- done: `done <ticket> tokens=<in>/<out> spend=$<n> minutes=<n>`
-
-Report tokens and spend every time you put a ticket back.
+- done: `done <ticket>`
 
 ## After a compaction
 

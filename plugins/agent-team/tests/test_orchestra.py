@@ -292,7 +292,7 @@ def test_a_command_is_typed_as_written_and_a_changed_lineup_is_kept(env, capsys)
     one = {"orchestrator": {"cli": "claude", "command": "claude --add-dir ~/x"}}
     assert up(env, "--run", "r1", lineup=write_lineup(env, one)) == 0
     (o,) = [s for s in surfaces(env) if s["title"] == "orchestrator"]
-    assert o["command"].endswith("; claude --add-dir ~/x")
+    assert o["command"].endswith(f"; {one['orchestrator']['command']} --name r1-orchestrator")
     two = {**one, "agent1": {"cli": "codex", "command": "codex"}}
     assert up(env, "--run", "r1", lineup=write_lineup(env, two)) == 0
     run = env["runs"] / "r1"
@@ -332,8 +332,8 @@ def test_the_rosters_reasoning_is_what_runs(env, capsys):
     assert up(env, lineup=roster_lineup(env, pick)) == 0
     run = Path(capsys.readouterr().out.splitlines()[0])
     by = {s["title"]: s["command"] for s in surfaces(env)}
-    assert by["orchestrator"].endswith("--model claude-opus-5-5 --effort medium")
-    assert by["agent1"].endswith("--model claude-opus-5-5 --effort high")
+    assert "--model claude-opus-5-5 --effort medium" in by["orchestrator"]
+    assert by["agent1"].endswith(f"--model claude-opus-5-5 --effort high --name {run.name}-agent1")
     assert by["agent4"].endswith("--model gpt-6.2-sol -c 'model_reasoning_effort=\"low\"'")
     assert by["agent7"].endswith("--model gemini-4-hydrogen-low")
     roster = json.loads((run / "agents.json").read_text())["agents"]
@@ -468,7 +468,7 @@ def test_ssh_up_puts_the_seats_and_the_run_folder_on_the_other_mac(ssh_env, caps
         "--command",
         (
             f"cd {env['work']} && export TEAM_SEAT=orchestrator TEAM_RUN={run};"
-            " claude --model claude-opus-5-5"
+            f" claude --model claude-opus-5-5 --name {run.name}-orchestrator"
         ),
     ]
     by = {s["title"]: s for s in surfaces(env)}
@@ -492,7 +492,7 @@ def test_ssh_up_puts_the_seats_and_the_run_folder_on_the_other_mac(ssh_env, caps
     assert team.parse_roster(roster).ssh == "studio"
     assert (run / "brief.md").read_text() == (
         f"Lane brief, run {run.name}: PR {env['tmp'] / 'tools' / 'pr_round.py'},"
-        f" B {SCRIPTS / 'board.py'}\n"
+        f" B {SCRIPTS.parent / 'bin' / 'board'}\n"
     )  # the lineup's own brief, its path filled
     assert (run / "logbook.md").exists() and (run / "board.md").exists()
     # files, files --write, save-roster: every run-folder write went through the host

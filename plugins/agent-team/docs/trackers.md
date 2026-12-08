@@ -21,13 +21,13 @@ python3 <agent-team>/scripts/tracker.py <your words>   # prints: tracker <tab> k
 | anything else | `$AGENT_TEAM_TRACKER` (`github` when unset) | `words` |
 
 A link always beats the setting, so one machine can run a Linear project and a GitHub issue on
-the same day. The orchestrator records the choice once per run, `T log orchestrator "work source"
+the same day. The orchestrator records the choice once per run, `team log orchestrator "work source"
 "<tracker> <kind> <source>"`, so a run that is picked up later keeps its tracker.
 
 ## GitHub issues
 
 What the commands always did: `gh issue view <n> --comments`, `gh issue list --label <l> --state
-open`, one ticket per issue (`B add "#<n> <title>"`), `Refs #<n>` in the PR body, and the remaining
+open`, one ticket per issue (`board add "#<n> <title>"`), `Refs #<n>` in the PR body, and the remaining
 work kept in one master-list GitHub issue.
 
 **Closure for either tracker.** Use non-closing PR references, including on internal repair PRs.
@@ -35,7 +35,7 @@ Keep the issue open until the independent QA result on the released change passe
 nothing running to check, close at merge with a recorded reason. Before work starts, ensure tracker
 automation does not close the issue on PR merge. Record QA evidence and any unverified checks in
 the owning issue; on failure, keep it open and add a board fix ticket for that same issue. The
-`run-team` skill defines QA.
+`live-qa` skill defines QA.
 
 ## Linear
 
@@ -69,7 +69,7 @@ text, so it goes in on stdin through a quoted heredoc, where the shell expands n
 backticks and `$VAR` stay text):
 
 ```sh
-B add --id ENG-42 - <<'TITLE'
+board add --id ENG-42 - <<'TITLE'
 <the issue's title, exactly as Linear has it>
 TITLE
 ```
@@ -87,17 +87,17 @@ the issue, but configure its workflow to keep the issue open after merge until Q
 
 **Keeping Linear current.** There is no master-list GitHub issue: the Linear project is the list.
 
-- A question only you can answer (`B block --human`): also a comment on the issue, with the
+- A question only you can answer (`board block --human`): also a comment on the issue, with the
   recommendation.
-- New work a seat finds: the seat tells you (`T send orchestrator "new work: <what and why>"`)
-  instead of running `B add`, because a ticket's id cannot change once it is on the board. You
+- New work a seat finds: the seat tells you (`team send orchestrator "new work: <what and why>"`)
+  instead of running `board add`, because a ticket's id cannot change once it is on the board. You
   create the issue in the same project first, then add the ticket under the id Linear gave it.
 - An issue done without a PR (already fixed, nothing to do): a comment with the evidence, and the
   status set to done.
 - Without the GitHub integration: move the status when a seat takes the ticket and when its PR opens.
 
-**Picking up.** The tracker is the one the run already logged (`T logbook` shows the
+**Picking up.** The tracker is the one the run already logged (`team logbook` shows the
 `work source` row), not whatever `tracker.py` would say about the words "pick up where we left off".
 Log no new work source. List the project's open issues again: any not on the board go on it, and a ticket
-whose issue was closed or canceled in Linear meanwhile is closed on the board (`B done`). If a
+whose issue was closed or canceled in Linear meanwhile is closed on the board (`board done`). If a
 tracker issue was closed at merge while QA is still open, restore it to an active status.

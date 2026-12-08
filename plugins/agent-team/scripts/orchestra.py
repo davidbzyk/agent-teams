@@ -438,8 +438,18 @@ def pick_run(
     raise OrchestraError(f"every run name for today is taken under {root}; pass --run")
 
 
+def named(command: str, run: str, tab: str) -> str:
+    """A seat's command with its session named after the run: two runs use the same seat names, and
+    a resume list shows both. Claude alone takes a name."""
+    words = command.split()
+    if not words or Path(words[0]).name != "claude" or {"-n", "--name"} & set(words):
+        return command
+    return f"{command} --name {shlex.quote(f'{run}-{tab}')}"
+
+
 def launch_line(seat: dict[str, Any], run: Path) -> str:
-    return f"export TEAM_SEAT={shlex.quote(seat['tab'])} TEAM_RUN={shlex.quote(str(run))}; {seat['command']}"
+    command = named(seat["command"], run.name, seat["tab"])
+    return f"export TEAM_SEAT={shlex.quote(seat['tab'])} TEAM_RUN={shlex.quote(str(run))}; {command}"
 
 
 def prepare_run(

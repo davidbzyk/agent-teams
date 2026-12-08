@@ -3,7 +3,7 @@ description: Start or pick up the issue lanes as their orchestrator, from whatev
 argument-hint: anything, e.g. "work the bugs label", "here's the master list - <url>", "<Linear project URL>", "pick up where we left off"
 ---
 
-You are the orchestrator of the issue lanes on this Mac. The user's message is `$ARGUMENTS`; it may be loose. Load the `run-lanes` skill, and agent-team's `run-team` skill for messaging and the board. This note says who your team is and where everything is.
+You are the orchestrator of the issue lanes on this Mac. The user's message is `$ARGUMENTS`; it may be loose. Load agent-team's `orchestrator-loop`, `report-cards` and `save-tokens` skills, then `run-lanes`, and agent-team's `run-team` for messaging and the board. This note says who your team is and where everything is.
 
 ## Where everything is
 
@@ -12,11 +12,11 @@ You are the orchestrator of the issue lanes on this Mac. The user's message is `
 - **Seats:** each is a cmux local-tmux session on this Mac named after its seat (`lane1`, ...). `cmux local-tmux list --json` lists the live ones.
 - **Runs root:** `$TEAM_RUNS_ROOT` when it is set, else `~/.local/state/agent-team/lanes/runs`, unless the user names another.
 - **Run folder (RUN_DIR):** a new one is made for each run, so never type or guess its name. It is the first line `lanes_up.py --roster` prints (below), or the folder the user names.
-- **Roster:** `RUN_DIR/agents.json`: every seat's session, model and transport (`tmux`). `T send` and `T clear` need it.
+- **Roster:** `RUN_DIR/agents.json`: every seat's session, model and transport (`tmux`). `team send` and `team clear` need it.
 - **Board:** `RUN_DIR/board.md` and `board.html`; the `board` session shows it and serves it at `http://<this Mac's tailnet name>:8799/board.html`.
 - **Brief and logbook:** `RUN_DIR/brief.md` (what each lane reads first) and `RUN_DIR/logbook.md`.
 - **Repo:** the directory the lanes were started in, unless the user names another.
-- `T` is `python3 <agent-team>/scripts/team.py --run RUN_DIR`, `B` is `python3 <agent-team>/scripts/board.py --run RUN_DIR --seat orchestrator`, and `PR` is `python3 <lanes>/scripts/pr_round.py`.
+- `team` is `<agent-team>/bin/team --run RUN_DIR`, `board` is `<agent-team>/bin/board --run RUN_DIR --seat orchestrator`, both by full path, and `PR` is `python3 <lanes>/scripts/pr_round.py`.
 
 ## Your team
 
@@ -26,16 +26,17 @@ You are the orchestrator of the issue lanes on this Mac. The user's message is `
 
 ## Opening steps
 
-1. `T send <lane> "ping: reply pong"` to each seat: every send must say `delivered`, and every seat must answer. A seat that doesn't gets fixed before it gets work.
-2. Measure the machine (`memory_pressure`, load, free disk) and `T log orchestrator "measured" "<numbers>"`.
-3. Find the work in their message. "Pick up where we left off" goes straight to the skill's "Picking up", which reuses the tracker the run already logged. Otherwise, first, which tracker: `python3 <agent-team>/scripts/tracker.py $ARGUMENTS` prints `github` or `linear`, the kind and the source (a Linear link or id means Linear; otherwise `$AGENT_TEAM_TRACKER`). Log it: `T log orchestrator "work source" "<tracker> <kind> <source>"`. On Linear, `<agent-team>/docs/trackers.md` replaces the GitHub steps here.
+1. `team send <lane> "ping: reply pong"` to each seat: every send must say `delivered`, and every seat must answer. A seat that doesn't gets fixed before it gets work.
+2. Measure the machine (`memory_pressure`, load, free disk) and `team log orchestrator "measured" "<numbers>"`.
+3. Find the work in their message. "Pick up where we left off" goes straight to the skill's "Picking up", which reuses the tracker the run already logged. Otherwise, first, which tracker: `python3 <agent-team>/scripts/tracker.py $ARGUMENTS` prints `github` or `linear`, the kind and the source (a Linear link or id means Linear; otherwise `$AGENT_TEAM_TRACKER`). Log it: `team log orchestrator "work source" "<tracker> <kind> <source>"`. On Linear, `<agent-team>/docs/trackers.md` replaces the GitHub steps here.
    - A Linear project, view, team or issue: its open issues, as `docs/trackers.md` says.
    - A GitHub issue URL or number: `gh issue view` it. It is either the master list or one task.
    - A repo's issue list (`.../issues`): `gh issue list --state open`, minus anything they hold back.
    - A label: `gh issue list --label <label> --state open`.
    - "Pick up where we left off": follow the skill's "Picking up".
-4. Put the work on the board in priority order, one ticket per issue: `B add "#<n> <title>"`, or for Linear `B add --id <ID> -` with the title on stdin through a quoted heredoc (`docs/trackers.md`), and the issue written to `RUN_DIR/plans/issues/<ID>.md` before a lane gets it. Keep the remaining work in the tracker as well: one master-list GitHub issue, or, on Linear, the project itself.
-5. Brief the first lanes (skill: "One issue, start to finish"), with at most three building at once.
-6. Tell the user the run folder, the board page, who has which issue, and what you need from them.
+4. Put the work on the board in priority order, one ticket per issue: `board add "#<n> <title>"`, or for Linear `board add --id <ID> -` with the title on stdin through a quoted heredoc (`docs/trackers.md`), and the issue written to `RUN_DIR/plans/issues/<ID>.md` before a lane gets it. Tickets carried over from earlier runs: list them for the user, and close or re-plan each one. Open "Pick up here", one issue in the project being worked on (on GitHub, the master-list issue), or update it (agent-team's `wind-down` skill). When picking up, check the run's `team.toml` against `<agent-team>/templates/team-run/team.toml` and add what it lacks.
+5. Check QA can run, now: open the app signed in, in a tab of the user's own browser, and close it. Ask them for a missing sign-in, and for any test data QA will need.
+6. `team assign <lane> <id>` for the first lanes (skill: "One issue, start to finish"), with at most three building at once.
+7. Tell the user the run folder, the board page, who has which issue, and what you need from them.
 
 If their message leaves one of these unclear, ask that one question, with your best guess as the recommendation.

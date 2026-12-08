@@ -212,7 +212,7 @@ Other lineup keys: `workspace` (the cmux title), `store` (a Postgres DSN; withou
 
 ### QA on released work
 
-After a merge releases, a seat on MEDIUM or higher that did not build the change checks it on the running app. Close the build ticket at merge and keep a separate QA ticket and tracker issue open until QA passes. Record failures and checks not run, file fixes against the same issue, and ask for any user-provided access as soon as the work is planned. Changes with nothing running to check close at merge with a reason. The `run-team` skill describes the QA step.
+After a merge releases, a seat on MEDIUM or higher that did not build the change checks it on the running app. Close the build ticket at merge and keep a separate QA ticket and tracker issue open until QA passes. Record failures and checks not run, file fixes against the same issue, and ask for any user-provided access as soon as the work is planned. Changes with nothing running to check close at merge with a reason. The `live-qa` skill describes the QA step.
 
 ### Group skills and rungs
 
@@ -228,15 +228,26 @@ Seats are named by `model_window`. The orchestrator assigns each ticket to a sea
 
 Every roster starts its seats without a tool that starts other agents: Claude seats run with `--disallowedTools Agent,Workflow` and Codex seats with `-c agents.enabled=false`. Antigravity (`agy`) has no such switch, so for its seats the no-subagents rule in the brief is the only guard.
 
-The plugin's hook (`hooks/hooks.json`) acts only in a session with `TEAM_RUN` set, which the launchers export in every seat. There it refuses the Agent, Task and Workflow tools, a Bash command that starts a headless agent CLI (`claude -p`, `codex exec` and the like), and a `git push` from a branch whose ticket is held by the defect-class stop. Outside a team run it does nothing. The one local review per ticket is `scripts/review.py <id>`. When the run's `team.toml` sets `review_command` (a shell command; only the orchestrator writes that file), review.py runs it in the ticket's worktree in place of the built-in Sonnet review, so a repo whose pre-push hook wants the receipt its own review command writes gets it. The command is sent no diff and reads its own; `--base` only feeds review.py's empty-diff check.
+The plugin's hook (`hooks/hooks.json`) acts only in a session with `TEAM_RUN` set, which the launchers export in every seat. There it refuses the Agent, Task and Workflow tools, a Bash command that starts a headless agent CLI (`claude -p`, `codex exec` and the like), and a `git push` from a branch whose ticket is held by the defect-class stop. Outside a team run it does nothing. The one local review per ticket is `scripts/review.py <id>`. When the run's `team.toml` sets `review_command` (a shell command; only the orchestrator writes that file), review.py runs it in the ticket's worktree in place of the built-in Sonnet review, so a repo whose pre-push hook wants the receipt its own review command writes gets it. The command is sent no diff and reads its own; `--base` only feeds review.py's empty-diff check. `review_commands` names one per CLI (`codex = "..."`), which comes first.
+
+### Assigning, handing off and reopening
+
+Seats run the board and the messages as `bin/board` and `bin/team`, which find a Python that is new enough whatever CLI runs them.
+
+- `team assign <seat> <ticket>` checks that the seat may take the ticket, shows the ticket's class and rung, clears the seat, and sends one message with the brief, the ticket and the skills for its role (`skills/roles.toml`). `team send ... --log "<event>"` sends a message and logs it.
+- `board take <ticket>` by name also starts a ticket on top of one in review. `board note <ticket> "<line>" --pr <n>` moves a ticket to review.
+- `board handoff <ticket> "<state; what's left; next step>"` is shown under the ticket. `board handoff` alone prints the text for the project's "Pick up here" issue and names the started tickets with no handoff; `--seat <seat>` prints a seat's history.
+- `board reopen <ticket> "<why>"` sends a ticket back. Add `--defect` when the work was wrong: only that costs the grade.
 
 ### Grades, the defect-class stop and the toolkit
 
-A ticket's grade is measured from its merged PR (`board.py outcome`), then judged deductions come off it, each with its event (`board.py grade <id> "<event>" --deduct <code>`); the codes are in the run's `report-cards.md`, and the orchestrator has a card of its own. For each valid review finding the seat records its defect class (`board.py finding <id> "<class>"`); at the second finding of one class the ticket stops until the orchestrator records `board.py ruling <id> redesign "<what changes>"`, and the redesign lands in the same PR. There is no review-round limit. `board.py ready <pr>` and `board.py size <id>` check a PR before merge and a spec before it is built.
+The orchestrator records each review round as it ends, with its cause: `board round <id> fix|spec|rebase|note|repeat "<line>"`. Only a `fix` round lowers a grade; a round on GitHub that nobody recorded costs what it always did. The report cards show every PR's rounds and causes, this run's grade apart from all time, and any defect class a seat has had on two or more tickets. `board cards` also lists the PRs whose rounds are missing from the record.
+
+A ticket's grade is measured from its merged PR (`board.py outcome`), then judged deductions come off it, each with its event (`board.py grade <id> "<event>" --deduct <code>`); the codes are in the run's `report-cards.md`, and the orchestrator has a card of its own. For each valid review finding the seat records its defect class (`board.py finding <id>` lists the run's classes, and the seat picks one by number or adds one with `--new "<why it is different>"`); at the second finding of one class the ticket stops until the orchestrator records `board.py ruling <id> redesign "<what changes>"`, and the redesign lands in the same PR. There is no review-round limit. `board.py ready <pr>` and `board.py size <id>` check a PR before merge and a spec before it is built.
 
 `board.py ready <pr>` reads the PR's head, its unresolved review threads, whether every review bot finished at the head, whether it conflicts with its base branch, its checks and the default branch's checks, and exits 1 with what is not ready; when the head moves while it reads, it stops with an error (exit 2) and asks to be run again. A review bot finished at the head when its summary comment says so, or it left a review on the head commit, or it left no review because it found nothing and its check suites say so: every suite of its app that GitHub matches to the PR succeeded or was skipped at the head, and every workflow of that app that ran (was not skipped) on the commit the bot last reviewed succeeded at the head too, so a review workflow that failed there on findings cannot go missing now. A failed run, no run, or nothing readable on that older commit refuses. Any check run still queued or running at the head holds the PR, whoever owns it and whether or not it has posted yet. A bot whose check runs at the head all ended skipped or neutral (out of credits, rate limited) did not review, and waiting cannot change that. While another bot did review the head, `ready` prints `did not review: <bot>: <the run's own title>` and does not hold the PR for it. When no bot reviewed the head, each such bot is a reason (`<bot> did not review: <title>`), so a head nobody reviewed is never ready on its own. A run list longer than one read returns is never taken as a decline. A bot that leaves no check run when it cannot review, only a comment, still holds the PR, and so does a PR where every bot only commented (`no review bot has reported on it`). `--without <bot>` (repeatable) is the explicit override: it clears the reason of each bot it names, and clears `no review bot has reported on it` when it names a bot that only commented. It prints `not waited on: <bot>, <the first line of its newest comment>`, refuses a name that is not a bot on the PR, and leaves that bot's open threads counted.
 
-Seats read the toolkit skills by path, whatever their CLI: `skills/database-work`, `skills/review-findings`, `skills/seat-basics`, `skills/research-brief` and `skills/wind-down`. The brief's toolkit table says which one a ticket's class calls for.
+Seats read their skills by path, whatever their CLI. The skills are sorted by who reads them: `skills/everyone`, `skills/builder`, `skills/qa`, `skills/research` and `skills/orchestrator`. `skills/roles.toml` says which ones each role and step class reads, and `board take` names a ticket's.
 
 ## The board and comments
 
@@ -247,7 +258,7 @@ Seats read the toolkit skills by path, whatever their CLI: `skills/database-work
 | Issue lanes | `http://<Mac's tailnet name>:8799/board.html`, and `board.py show` in the `board` tab | devices on your tailnet; the whole run folder is served | no |
 | Alert triage | the same, on port 8798 | the same | no |
 
-The board shows tickets by state (Taken, Waiting on <your name>, Blocked, Ready to take, In review, Not ready yet, Done), each seat's ticket and how long it has been quiet, and report cards per seat and per model. It reloads every 10 seconds. In a terminal: `board.py --run <run folder> show` and `board.py --run <run folder> cards`.
+The board shows tickets by state (Taken, Waiting on <your name>, Blocked, Ready to take, In review, Not ready yet, Done), each seat's ticket and how long it has been quiet, report cards per seat and per model, and each PR's review rounds. It reloads every 10 seconds, and on the Mac and the server it restarts itself when the plugin's scripts change. In a terminal: `board.py --run <run folder> show` and `board.py --run <run folder> cards`.
 
 On a Postgres board, every ticket has a comment box. A comment (up to 2000 characters) is saved first, then sent as one line to the seat holding the ticket, the seat that put it in review, or else the orchestrator. If the seat cannot be messaged, the page says why and the comment stays saved. Seats see a ticket's last 10 comments when they take it.
 
@@ -281,10 +292,11 @@ To stop a team: close the `Mac Orchestra` workspace. For the lanes, closing a ta
 | `launch/mac`, `launch/server`, `launch/server-from-mac`, `launch/lanes`, `launch/alert-triage` | the launchers; each takes `--dry-run` (server-from-mac takes `--check`) |
 | `lineups/` | the lineups and rosters above |
 | `scripts/orchestra.py` | starts a lineup as cmux tabs (`up`); rereads tab ids (`roster`) |
-| `scripts/board.py` | the board: add, take, note, put, block, done, outcome, regression, backfill, grade, finding, ruling, reassign, size, ready, comment, show, cards, recover |
-| `scripts/review.py` | the one local review of a ticket's diff before its first push (built-in Sonnet, or the run's `review_command`) |
+| `bin/board`, `bin/team`, `scripts/with-python` | `board.py` and `team.py` on Python 3.14 or newer |
+| `scripts/board.py` | the board: add, take, note, put, block, done, reopen, handoff, round, outcome, regression, backfill, grade, finding, ruling, reassign, size, ready, comment, show, cards, recover |
+| `scripts/review.py` | the one local review of a ticket's diff before its first push (built-in Sonnet, or the run's `review_command` or `review_commands`) |
 | `hooks/`, `scripts/shell_commands.py` | the team-run hook: no subagents, no headless agents, no push past a defect-class stop |
-| `scripts/team.py` | the seats: roster, status, send, clear, peek, inbox, log, ledger |
+| `scripts/team.py` | the seats: roster, status, assign, send, clear, peek, inbox, log, ledger |
 | `scripts/epic.py` | an epic's specs: list, check, questions, status |
 | `scripts/board_server.py` | the live board and its comment box |
 | `scripts/store.py`, `scripts/pg.py`, `scripts/teamrun.py` | the record in files or Postgres, schema migrations, server runs |
@@ -292,7 +304,7 @@ To stop a team: close the `Mac Orchestra` workspace. For the lanes, closing a ta
 | `server/` | the Linux server's starter, views, Mac layout and `setup-db` |
 | `schema/` | the Postgres tables |
 | `templates/team-run/`, `templates/epic/`, `templates/alert-triage/` | what a new run, an epic and the Alert Triage run start from |
-| `commands/`, `skills/` | the slash commands and the skills the orchestrator loads |
+| `commands/`, `skills/` | the slash commands, and the skills by who reads them; `skills/roles.toml` and `scripts/roles.py` say which |
 
 ## Troubleshooting
 

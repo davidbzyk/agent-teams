@@ -12,7 +12,7 @@ before it merges. Approving means all of these, in order:
 3. Test: run the change for real, the way the spec says it is used (the trial, the command, the
    page), and read the result yourself. A unit test passing is not this step. If it cannot be run
    here, block the ticket and say why; don't approve it.
-4. Record it: `T log orchestrator "approved" "<PR>: <what you ran and what it showed>"`. All seats
+4. Record it: `team log orchestrator "approved" "<PR>: <what you ran and what it showed>"`. All seats
    share one GitHub account, which cannot approve its own PR, so this logbook row is the approval.
 
 Then, with `merge_by = "orchestrator"`, merge it without asking (below). Tell the user only what
@@ -40,12 +40,12 @@ what the brief says needs the user.
 
 ## Before any stop
 
-- Every assigned item is finished, or handed off with its state written on its ticket.
+- Every assigned item is finished, or handed off on its ticket with `board handoff`.
 - Nothing half-merged, unpublished or broken. A running process you started is stopped.
 - Approved work becomes tickets when it is approved, not at the end.
 
 ## Learnings
 
-At the end of a run, build the learnings from `T logbook` defect rows and the grades, including the
+At the end of a run, build the learnings from `team logbook` defect rows and the grades, including the
 orchestrator's own mistakes. Save them in the run's `notes` and propose them as edits to this
 group's skill (`skills/server-b/`), not to any one project's memory.

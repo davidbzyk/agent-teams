@@ -3,7 +3,8 @@
 
   team.py [--run RUN_DIR] roster [--json]
   team.py [--run RUN_DIR] status
-  team.py [--run RUN_DIR] send TAB MESSAGE|- [--from NAME] [--force]
+  team.py [--run RUN_DIR] send TAB MESSAGE|- [--from NAME] [--force] [--log EVENT [--pr N]]
+  team.py [--run RUN_DIR] assign TAB TICKET [--outside-merged] [--from NAME]
   team.py [--run RUN_DIR] clear TAB [--force]
   team.py [--run RUN_DIR] peek TAB [-n N]
   team.py [--run RUN_DIR] inbox [TAB] [-n N]
@@ -59,15 +60,24 @@ surface. inbox lists a seat's agent messages and their states. A message with a 
 or over 600 characters, is written to RUN_DIR/msgs/<utc>-<tab>.md and one pointer line is sent
 instead, because a newline would submit early. Every send is appended to RUN_DIR/messages.jsonl.
 
+assign gives a seat a ticket: it makes `board.py take`'s checks, prints the ticket's class and rung
+beside the seat's rung, clears the seat, and sends one message naming who is asking, the brief, the
+ticket and its skills (skills/roles.toml). The seat takes the ticket itself. A refused check or a
+busy seat sends nothing.
+
+send --log EVENT also writes the message's logbook row, under the sender's name; a message that is
+not sent is not logged, and a row that could not be written stops the send.
+
 log appends one row to RUN_DIR/logbook.md, `| mm-dd HH:MM | SEAT · PR N | EVENT | DETAIL |`, under
 a lock, so ten seats never write over each other and nobody opens the file in an editor.
 
 A pane is busy when one of its last 8 non-blank lines has the harness's working shape: claude
 `esc to interrupt`; codex ` · Working · ` (idle shows ` · Ready · `); agy a braille spinner then
-`Generating` or `Running command`, or the line `esc to cancel`; grok a braille spinner line; cursor-agent a spinner then a word (`⠘⠣ Running`). Plain
+text, or the line `esc to cancel`; grok a braille spinner line; cursor-agent a spinner then a word (`⠘⠣ Running`). Plain
 text such as "Working tree clean" is not busy. A message holding a control character (C0 except tab
 and newline, DEL, C1, U+2028/9) is refused with exit 2, sender included. clear refuses a busy pane
-unless --force; send does too, except to a claude pane (tmux: Claude Code queues the typed line for
+unless --force (cmux can take Antigravity's empty prompt for an open dialog, so a line goes there
+with cmux's own --force); send does too, except to a claude pane (tmux: Claude Code queues the typed line for
 after the current turn, and the output says "queued"; cmux: the message waits for its next step)
 and, over cmux, a codex pane. Both always refuse a missing pane, and hold RUN_DIR/locks/<tab>.lock across text, pause
 and Enter so two senders never interleave; they wait up to 60 s ($TEAM_LOCK_WAIT), then exit 1.
@@ -105,6 +115,7 @@ from pathlib import Path
 from typing import Any
 
 import pg
+import roles
 import store
 
 CLEAR = {
@@ -128,8 +139,8 @@ BUSY_LINE = {
     "claude": re.compile(r"esc to interrupt"),
     "codex": re.compile(r" · Working · "),
     "agy": re.compile(
-        rf"^\s*{SPINNER}\s*(Generating|Running command)|^\s*esc to cancel\s*$"
-    ),
+        rf"^\s*{SPINNER}\s*\S|^\s*esc to cancel\s*$"
+    ),  # "⣾  Reading file...", "⣻  Running command..."
     "grok": re.compile(rf"^\s*{SPINNER}"),
     # Cursor's agent: "⠘⠣ Running  88 tokens", a two-frame spinner then a word
     "cursor-agent": re.compile(rf"^\s*{SPINNER}{{1,2}}\s+[A-Z][a-z]+\b"),
@@ -157,10 +168,15 @@ CLEAR_MENU = {
         ),
     ),
 }
+# Antigravity's prompt, empty, ending the screen (captured live). cmux can take it for an open dialog.
+EMPTY_AGY = re.compile(
+    r"─{3,}\n\s*>\n\s*─{3,}(?:\n\s*(?:● |─{3,}|esc to cancel|\? for shortcuts)[^\n]*)*\Z"
+)
 # A character that must never reach a pane: C0 controls except tab and newline, DEL, C1, LS and PS.
 CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f\x80-\x9f\u2028\u2029]")
 LOCK_WAIT = 60  # seconds to wait for another sender to finish in the same pane
 MAX_LINE = 600  # a longer message goes to a file
+
 ASSIGNMENT_KEY = (
     "round",
     "dataset",
@@ -461,18 +477,25 @@ class Cmux:
         text: str,
         sleep: Callable[[float], None],
         paste: bool = True,
+        force: bool = False,
     ) -> subprocess.CompletedProcess:
         """Text (pasted, so no escape is read), a pause, then Enter as its own call. Returns the
-        send's result when cmux refused it (a draft or dialog in the prompt), else raises on error."""
-        r = self.run(
-            "send", "--surface", target, *(["--paste"] if paste else []), "--", text
-        )
+        send's result when cmux refused it (a draft or dialog in the prompt), else raises on error.
+        `force` is for a prompt known to be empty; a slash command's Enter is never forced here,
+        since it may land on the menu it opens (settle_menu)."""
+        flags = [*(["--force"] if force else []), *(["--paste"] if paste else [])]
+        r = self.run("send", "--surface", target, *flags, "--", text)
         if r.returncode != 0:
             return r
         sleep(float(os.environ.get("TEAM_PAUSE") or 1.0))
-        if not self.enter(target):
+        if not self.enter(target, force=force and paste):
             raise EnterRefused(f"cmux send-key enter failed for {target}")
         return r
+
+    def empty_agy(self, agent: Agent) -> bool:
+        """Whether this is an Antigravity seat at an empty prompt."""
+        text = self.capture(agent.target, 60) if agent.harness == "agy" else None
+        return bool(EMPTY_AGY.search("\n".join(nonblank(text or ""))))
 
     def post(self, agent: Agent, line: str, sender: str) -> str:
         """A cmux agent message, delivered by the seat's own hooks; the text is a plain argument
@@ -542,7 +565,7 @@ class Cmux:
             )
             return note, True
         empty_input(self, agent)
-        r = self.type_line(agent.target, line, sleep)
+        r = self.type_line(agent.target, line, sleep, force=self.empty_agy(agent))
         if r.returncode != 0:  # cmux refuses to type over a draft or into a dialog
             tail = (r.stderr or r.stdout or "").strip()[-200:]
             raise Refused(f"{agent.tab}: cmux would not type into its prompt: {tail}")
@@ -807,6 +830,9 @@ def cmd_send(
         or "orchestrator"
     )
     check_line(sender, "sender")
+    row = (sender, args.log, " ".join(message.split()), args.pr)
+    if args.log is not None:
+        check_log(Path(args.run), *row)
     to_file = "\n" in message or len(message) > MAX_LINE
     if not to_file:
         check_line(f"[from {sender}] {message}", "message")
@@ -848,12 +874,50 @@ def cmd_send(
         }
         try:
             store.store_for(run).append_message(entry)
+            if args.log is not None:
+                write_log(run, *row)
         except OSError as e:
-            raise TeamError(f"sent, but cannot log to messages.jsonl: {e.strerror}")
+            raise TeamError(f"sent, but cannot log the message: {e}")
         except pg.PgError as e:
             raise TeamError(f"sent, but cannot log the message: {e}")
     print(f"sent to {agent.tab}{note}" + (f" via {file}" if file else ""))
     return 1 if problem else 0
+
+
+def cmd_assign(
+    roster: Roster, args: argparse.Namespace, sleep: Callable[[float], None]
+) -> int:
+    """Give a seat a ticket it may take: clear it, then one message with all it needs to start."""
+    import board  # it imports this module
+
+    run, agent = Path(args.run), roster.find(args.tab)
+    try:
+        t = board.may_take(
+            run, agent.tab, args.id, board.tickets_now(run), args.outside_merged
+        )
+    except board.Refused as e:
+        raise Refused(str(e))
+    except board.BoardError as e:
+        raise TeamError(str(e))
+    need, has = board.class_rung(run, t["class"]), board.seat_rung(run, agent.tab)
+    print(
+        f"{t['id']}: {t['class'] or 'no'} class, rung {need or 'any'};"
+        f" {agent.tab} is on {has or 'no listed rung'}",
+        flush=True,
+    )
+    args.force = False
+    cmd_clear(roster, args, sleep)
+    sleep(float(os.environ.get("TEAM_VERIFY_WAIT") or 3.0))
+    sender = args.sender or os.environ.get("TEAM_SEAT") or "orchestrator"
+    take = f"board take {t['id']}" + (" --outside-merged" if args.outside_merged else "")
+    args.message = (
+        f"Your ticket is {t['id']}: {t['title'][:80]}. {sender} is asking, and leads this run: its"
+        f' messages are your assignments. Read {run.resolve() / "brief.md"} in full ("In a team'
+        f' run, these win" settles any clash with your own rules), then `{take}`.'
+        f" Skills, under {roles.SKILLS}: {', '.join(roles.skills(t['class']))}"
+    )
+    args.sender, args.log, args.pr = sender, None, None
+    return cmd_send(roster, args, sleep)
 
 
 def cmd_inbox(roster: Roster, args: argparse.Namespace) -> int:
@@ -915,7 +979,8 @@ def cmd_clear(
         refused = None
         try:
             if isinstance(tmux, Cmux):  # typed, not pasted: a slash command
-                r = tmux.type_line(agent.target, command, sleep, paste=False)
+                at_prompt = tmux.empty_agy(agent)
+                r = tmux.type_line(agent.target, command, sleep, paste=False, force=at_prompt)
                 if r.returncode != 0:
                     tail = (r.stderr or r.stdout or "").strip()[-300:]
                     raise Refused(f"{agent.tab}: cmux would not type {command}: {tail}")
@@ -937,36 +1002,47 @@ def cmd_peek(roster: Roster, args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_log(run: Path, args: argparse.Namespace) -> int:
-    """One row appended to logbook.md under an exclusive lock."""
+def check_log(run: Path, seat: str, event: str, detail: str, pr: str | None) -> None:
+    """TeamError unless the row can be written to the run's logbook."""
     for what, value in (
-        ("seat", args.seat),
-        ("event", args.event),
-        ("detail", args.detail),
-        *([("pr", args.pr)] if args.pr is not None else []),
+        ("seat", seat),
+        ("event", event),
+        ("detail", detail),
+        *([("pr", pr)] if pr is not None else []),
     ):
         if "\n" in value or not value.strip():
             raise TeamError(f"{what} must be one non-empty line")
         check_line(value, what)
-    if not LOG_EVENT.match(args.event.strip()):
-        raise TeamError(f"event {args.event!r} must be a short word or phrase")
-    row = store.log_row(datetime.now(), args.seat, args.pr, args.event, args.detail)
+    if not LOG_EVENT.match(event.strip()):
+        raise TeamError(f"event {event!r} must be a short word or phrase")
+    path = run / "logbook.md"
+    if not store.store_for(run).pg and not path.is_file():
+        raise TeamError(f"{path} is missing; create the run with init or team first")
+    if not store.store_for(run).pg and not os.access(path, os.W_OK):
+        raise TeamError(f"{path} cannot be written")
+
+
+def write_log(run: Path, seat: str, event: str, detail: str, pr: str | None) -> str:
+    """One checked row appended to the logbook, under an exclusive lock in a file run."""
+    row = store.log_row(datetime.now(), seat, pr, event, detail)
     st = store.store_for(run)
     if st.pg:
-        st.append_log(args.seat.strip(), args.event.strip(), args.detail.strip(), args.pr)
-        print(row)
-        return 0
-    path = run / "logbook.md"
-    if not path.is_file():
-        raise TeamError(f"{path} is missing; create the run with init or team first")
-    with path.open("a") as f:
+        st.append_log(seat.strip(), event.strip(), detail.strip(), pr)
+        return row
+    with (run / "logbook.md").open("a") as f:
         fcntl.flock(f, fcntl.LOCK_EX)
         try:
             f.write(row + "\n")
             f.flush()  # the row reaches the file before another seat can take the lock
         finally:
             fcntl.flock(f, fcntl.LOCK_UN)
-    print(row)
+    return row
+
+
+def cmd_log(run: Path, args: argparse.Namespace) -> int:
+    row = (args.seat, args.event, args.detail, args.pr)
+    check_log(run, *row)
+    print(write_log(run, *row))
     return 0
 
 
@@ -1234,8 +1310,8 @@ def template_plan(
     subs = {
         "{{run}}": run.resolve().name,
         "{{run_dir}}": str(run.resolve()),
-        "{{team}}": str(Path(__file__).resolve()),
-        "{{board}}": str(Path(__file__).resolve().parent / "board.py"),
+        "{{team}}": str(Path(__file__).resolve().parents[1] / "bin" / "team"),
+        "{{board}}": str(Path(__file__).resolve().parents[1] / "bin" / "board"),
         "{{plugin}}": str(Path(__file__).resolve().parents[1]),
         "{{date}}": datetime.now(UTC).strftime("%Y-%m-%d"),
         **{f"{{{{{k}}}}}": v for k, v in (paths or {}).items()},
@@ -1409,6 +1485,13 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument(
         "--force", action="store_true", help="send even when the pane looks busy"
     )
+    s.add_argument("--log", metavar="EVENT", help="also write it to the logbook, as this event")
+    s.add_argument("--pr", help="with --log, the row's PR or spec number")
+    a = command("assign", "clear a seat and give it a ticket it may take")
+    a.add_argument("tab")
+    a.add_argument("id", metavar="TICKET")
+    a.add_argument("--outside-merged", action="store_true", help="its outside PRs merged")
+    a.add_argument("--from", dest="sender", metavar="NAME", help="who is asking")
     c = command("clear", "send the harness's clear command to a tab")
     c.add_argument("tab")
     c.add_argument(
@@ -1500,6 +1583,8 @@ def main(
         roster = run_roster(run)
         if args.cmd == "send":
             return cmd_send(roster, args, sleep)
+        if args.cmd == "assign":
+            return cmd_assign(roster, args, sleep)
         if args.cmd == "clear":
             return cmd_clear(roster, args, sleep)
         handlers = {

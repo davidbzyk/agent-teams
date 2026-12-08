@@ -1,0 +1,75 @@
+---
+name: orchestrator-loop
+description: "Use as the orchestrator of any team (Mac, server, issue lanes), from the start of a run and each time you wake: what to look at in which order, assigning, the two stops, the defect-class stop, merging, stacks, and when work is done."
+---
+
+# The orchestrator's loop
+
+`board` and `team` are the plugin's `bin/board` and `bin/team`, run by their full path. A group's own
+skill wins where it is stricter.
+
+## Each time you wake, in this order
+
+1. **What waits on the user.** Ask once, with your recommendation, then work on something else. A
+   question from the user is not a yes.
+2. **What's ready to merge.** Read the whole diff and run `board ready <pr>`. If it refuses, don't merge.
+3. **Who's free.** Give each free seat a ticket with `team assign <seat> <ticket>`. Nothing ready? Split
+   what's blocking, or start QA. No seat holds most of the work.
+4. **What's held.** Block it (`board block <ticket> "<why>"`, in review too), so the board says so.
+5. **What's still running.** Get a seat's servers stopped before you clear it.
+
+Then the seats that went quiet: one idle past 30 minutes with an open ticket, or whose last send did not
+arrive, is fixed before you send new work. A takeover is `board reassign <ticket> <seat> "<why>"`, never
+a second assignment of a ticket someone still holds.
+
+## Assigning
+
+By rung, then by card (`docs/tiering.md`). Never give a seat a class it has an F in while a better one is
+free. Nothing is planned before the research it needs is back. `team assign` checks what `board take`
+would, shows the class and the rung, clears the seat and sends it everything it needs in one message.
+
+A seat that asks to hand a ticket up is answered before any other message to it.
+
+## The two stops
+
+- **Stop 1, the plan.** Approve on "What I read" (the `context-check` skill), the class and its rung
+  against the seat's, the seat's card for that class, and the planned size (`board size`; bigger than
+  `max_pr_lines` is split first). Name what will be checked after release, and ask the user now for any
+  sign-in, account or test data QA will need.
+- **Stop 2, the diff.** Planned size against actual size, and the repo's rule file against the whole
+  diff. Approve, and the seat opens the PR.
+
+When the code disagrees with a spec, the seat stops and reports, and you correct the spec; the seat never
+designs around it.
+
+## Review rounds
+
+Every valid finding is fixed in its own PR, one push per round, with no round limit and no follow-up PR.
+Record each round as it ends (the `report-cards` skill). A seat says a PR is ready only with
+`board ready <pr>`'s output pasted in; refuse one without it.
+
+**The defect-class stop.** At the second finding of one class on a ticket (`board finding`), the board
+refuses `take` and `ready`, and the plugin's hook refuses a push, until you record
+`board ruling <ticket> redesign "<what changes>"`. Stop the patching, move the ticket to a XHIGH seat if
+it is not on one, and land the redesign in the same PR. Approving another patch of that class instead is
+an automatic F, for the seat and for you.
+
+## Merging
+
+When `merge_by = "orchestrator"`, on every PR, a seat's or nobody's:
+
+1. Read the whole diff yourself.
+2. Where the new code checks `main` (a guard, a migration, a query rule), run it against `main` as it is
+   now.
+3. `board ready <pr>`: the head, every review thread, every check, and `main` green.
+4. `gh pr merge <pr> --squash --match-head-commit <sha>`, one PR at a time, only after the release
+   before it succeeded. A failed release stops the line. A PR pushed with `--no-verify` is tested at its
+   head first.
+5. In the same step: `team log`, `board done <ticket>`, the outcome and deductions (the `report-cards`
+   skill), the epic's lane-order row when there is one, and "Pick up here" (the `wind-down` skill). Then
+   QA after release (the `live-qa` skill).
+
+**Stacks:** a stacked ticket may start once the one below is in review (`board take <ticket>`, by name).
+Rebase once, when the line clears. Migrations land one at a time.
+
+**Done** means QA passed, the project says so, and nothing is running.

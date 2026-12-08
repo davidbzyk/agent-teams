@@ -1,5 +1,5 @@
 """lanes_up.py on this Mac: `cmux local-tmux start <seat>` per seat, which opens one tab per seat
-in the lanes workspace, the start line typed into each new session, and a roster that T send
+in the lanes workspace, the start line typed into each new session, and a roster that team send
 reads over tmux."""
 
 from __future__ import annotations

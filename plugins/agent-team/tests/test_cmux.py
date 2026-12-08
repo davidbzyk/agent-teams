@@ -472,6 +472,111 @@ def test_a_refused_enter_with_no_menu_on_screen_fails_as_it_always_did(env, caps
     assert forced(env) == []
 
 
+RULE = "─" * 40
+AGY_STATUS = "esc to cancel                    auto · model"
+AGY_EMPTY = f"└ Tip: You can switch conversations with /resume.\n{RULE}\n>\n{RULE}\n{AGY_STATUS}\n"
+
+
+@pytest.mark.parametrize(
+    "shown", [AGY_EMPTY, f"out\n{RULE}\n>\n{RULE}\n  ● [20:03:52] a task running\n{RULE}\n{AGY_STATUS}\n"]
+)
+def test_a_line_goes_to_agys_empty_prompt_that_cmux_takes_for_a_dialog(env, capsys, shown):
+    agy_seat(env)
+    screen(env, "surface:4", shown)
+    listed(env, "refuses", "surface:4")
+    team(env, "send", "agy1", "hello")
+    assert sent(env) == [
+        ["send", "--surface", "surface:4", "--force", "--paste", "--", "[from orchestrator] hello"],
+        ["send-key", "--force", "--surface", "surface:4", "enter"],
+    ]
+
+
+@pytest.mark.parametrize("shown", [AGY_MENU, f"out\n{RULE}\n> a draft\n{RULE}\n{AGY_STATUS}\n"])
+def test_a_line_is_never_forced_over_agys_draft_or_menu(env, capsys, shown):
+    agy_seat(env)
+    screen(env, "surface:4", shown)
+    listed(env, "drafts", "surface:4")
+    assert team(env, "send", "agy1", "hello") == 1
+    assert forced(env) == []
+
+
+def test_an_agy_seat_reading_a_file_is_busy(env, capsys):
+    agy_seat(env)
+    screen(env, "surface:4", "⣾  Reading file...\n" + AGY_EMPTY.split("\n", 1)[1])
+    assert team(env, "send", "agy1", "hello") == 1
+    assert "busy" in capsys.readouterr().err and sent(env) == []
+
+
+# ---------------------------------------------------------------------------------- send --log
+
+
+def test_send_log_sends_and_logs_under_the_senders_name(env, capsys):
+    (env.run / "logbook.md").write_text("")
+    listed(env, "wakes", "surface:1")
+    long = "and the diff " * 40
+    argv = ("send", "orchestrator", f"plan ready\nT1 {long}", "--from", "opus1", "--log", "plan sent")
+    (env.state / "tree.json").write_text(json.dumps(tree(caller="surface:2")))
+    assert team(env, *argv, "--pr", "7") == 0
+    assert (env.run / "logbook.md").read_text().endswith(
+        f"| opus1 · PR 7 | plan sent | plan ready T1 {long.strip()} |\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "event,why",
+    [("plan sent", "refused"), ("done; rm", "bad event"), ("done", "no logbook"), ("done", "read only")],
+)
+def test_send_log_does_both_or_neither(env, capsys, event, why):
+    if why != "no logbook":
+        (env.run / "logbook.md").write_text("")
+    if why == "read only":
+        (env.run / "logbook.md").chmod(0o444)
+    if why == "refused":
+        listed(env, "muted", "surface:2")
+    assert team(env, "send", "opus1", "hi", "--log", event) != 0
+    if why == "refused":
+        assert (env.run / "logbook.md").read_text() == ""
+    else:
+        assert sent(env) == []
+
+
+# -------------------------------------------------------------------------------------- assign
+
+
+@pytest.fixture
+def ticket(env, monkeypatch):
+    """T1, open, on the run's board."""
+    monkeypatch.setenv("BOARD_LIVE", "0")
+    import board
+
+    assert board.main(["--run", str(env.run), "--seat", "orchestrator", "add", "fix the page"]) == 0
+    return lambda *argv: board.main(["--run", str(env.run), *argv])
+
+
+def test_assign_clears_the_seat_and_sends_one_message_with_all_it_needs(env, capsys, ticket):
+    listed(env, "wakes", "surface:2")
+    capsys.readouterr()
+    assert team(env, "assign", "opus1", "T1") == 0
+    assert capsys.readouterr().out.startswith("T1: no class, rung any; opus1 is on no listed rung\n")
+    typed, enter, message = sent(env)
+    assert typed == ["send", "--surface", "surface:2", "--", "/clear"]
+    text = message[-1]
+    for part in ("T1: fix the page", "orchestrator is asking", str(env.run.resolve() / "brief.md"),
+                 "In a team run, these win", "`board take T1`", "builder/review-findings"):  # fmt: skip
+        assert part in text
+
+
+def test_assign_sends_nothing_when_the_seat_may_not_take_it_or_is_busy(env, capsys, ticket):
+    ticket("--seat", "codex1", "take", "T1")
+    assert team(env, "assign", "opus1", "T1") == 1
+    assert "T1 is taken by codex1" in capsys.readouterr().err
+    assert team(env, "assign", "opus1", "T9") != 0
+    ticket("--seat", "codex1", "drop", "T1", "stuck")
+    screen(env, "surface:2", BUSY)
+    assert team(env, "assign", "opus1", "T1") == 1
+    assert sent(env) == []
+
+
 def test_a_claude_seat_is_not_read_after_its_clear(env, capsys):
     assert team(env, "clear", "opus1") == 0
     assert [c[0] for c in calls(env)][-2:] == ["send", "send-key"]

@@ -811,7 +811,7 @@ def test_init_creates_the_run_from_the_templates(env, capsys):
     assert "## Waiting on the user" in (new / "board.md").read_text()
     # the brief names the real run folder and tool path, so non-Claude seats can run them
     brief = (new / "brief.md").read_text()
-    assert f"--run {new.resolve()}" in brief and str(SCRIPTS / "team.py") in brief
+    assert f"--run {new.resolve()}" in brief and str(SCRIPTS.parent / "bin" / "team") in brief
     assert "{{" not in brief
     assert capsys.readouterr().err == ""  # team.toml names only the orchestrator
     # the new run works with the other commands

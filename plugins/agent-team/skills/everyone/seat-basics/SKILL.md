@@ -1,18 +1,31 @@
 ---
 name: seat-basics
-description: "Use once per team run, in every seat: macOS shell differences, worktree setup, verifying after every edit before claiming, the actions that need a yes, and what to do when a tool or credential is missing."
+description: "Use in every seat of a team run, at its start and after a compaction: the eight mistakes every run repeats, macOS shell differences, worktree setup, verifying after every edit before claiming, the actions that need a yes, and what to do when a tool or credential is missing."
 ---
 
 # Seat basics
 
 Each item here cost a seat a turn or more in an earlier run.
 
+## Eight mistakes every run repeats
+
+1. Run `bin/board` and `bin/team` by their full path, never from a variable: zsh does not split a
+   variable into words.
+2. A refused command is not retried in another wording. Put the script in a file or use your edit tool.
+   Still refused? Send the orchestrator the exact command.
+3. A secret stays inside the script. Read it from an environment variable or the app's secret manager,
+   and print only the result.
+4. A scratch database or local server is fine for testing your own work; don't ask. Never write a test
+   that needs a database.
+5. Check that a file pattern matches something before you run tests with it. If you set off the whole
+   suite by mistake, stop it and file a ticket in the tracker's tests project (with no tracker access,
+   ask the orchestrator to).
+6. Say "ready" only after `board ready` passes, in notes too.
+7. Stop what you started before you put the ticket back.
+8. macOS has no `timeout`. Use your tool's own time limit.
+
 ## The shell on a Mac
 
-- There is no GNU `timeout` on macOS. Use the tool's own timeout flag, or a background job you
-  check, never `timeout`.
-- zsh does not split a variable into words: `$CMD args` with `CMD="git -C x"` runs a command named
-  `git -C x`. Write a helper as a function.
 - BSD `sed -i` needs an argument (`sed -i '' ...`); `date`, `stat`, `xargs` and `grep -P` differ from
   GNU. Check `man` before relying on a GNU flag.
 - Read paginated APIs to the end: a readiness query that read the first 50 review threads missed the
@@ -32,7 +45,7 @@ Each item here cost a seat a turn or more in an earlier run.
   before an edit is a rubric deduction (`untested-claim`).
 - Say what you ran, with its output, and list what you did not run as not verified.
 - A read-only role's name, where a secret lives (an env var or file name) or a fact you found
-  earlier goes in your ticket's notes (`board.py note`), so you never grep your own transcript for
+  earlier goes in your ticket's notes (`board note`), so you never grep your own transcript for
   it. Never a password, token or full connection string: notes are stored in the run and served on
   its board page.
 

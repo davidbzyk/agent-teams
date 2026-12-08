@@ -16,6 +16,9 @@ First, the group's skill: the group is the lineup's name, `jq -r .team "$TEAM_RU
 before anything else. It holds the group's rungs, grading, rules and references. A group without
 one (`server` has none) runs as described below, skipping the "With a group skill" parts.
 
+Then, every group: load `orchestrator-loop`, `report-cards` and `save-tokens`, the three skills every
+orchestrator runs by.
+
 Run `echo "$TEAM_RUN"; cat "$TEAM_RUN/store.json"`. If `TEAM_RUN` is empty or has no `store.json`,
 stop and tell the user this session was not started by the launcher (start the team with its launcher,
 then run this command again in the orchestrator seat). Never pick a run folder yourself.
@@ -23,24 +26,25 @@ then run this command again in the orchestrator seat). Never pick a run folder y
 Shorthands for the rest (resolve `${CLAUDE_PLUGIN_ROOT}` to an absolute path once; the other seats
 are not Claude Code and need the real path):
 
-- `B` = `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/board.py` (the board: add, take, note, put, block,
+- `board` = `${CLAUDE_PLUGIN_ROOT}/bin/board` (the board: add, take, note, put, block, round, handoff,
   outcome, regression, grade, show, cards, comments)
-- `T` = `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/team.py` (the seats: roster, status, peek, send,
-  clear, log, logbook, ledger, tally)
+- `team` = `${CLAUDE_PLUGIN_ROOT}/bin/team` (the seats: roster, status, peek, send, assign, clear, log,
+  logbook, ledger, tally)
 - `Q` = `psql "$(jq -r .store "$TEAM_RUN/store.json")"` (the database, for questions the tools do
   not answer)
 
 ## 2. See where things stand
 
-1. `T roster` and `T status`. If a seat is missing, tell the user before giving out work.
-2. `B show`: tickets carried over from earlier runs are still on the board. Keep them; do not add
-   them again.
+1. `team roster` and `team status`. If a seat is missing, tell the user before giving out work.
+2. `board show`: tickets carried over from earlier runs are still on the board. List them for the user,
+   close or re-plan each one, and do not add them again. Read "Pick up here", the run's issue in the
+   project (the `wind-down` skill).
 3. What each seat last worked on:
    `Q -c "select distinct on (body->>'by') body->>'by' as seat, body->>'id' as ticket, body->>'op' as event, body->>'ts' as at from events where team = '$(jq -r .team "$TEAM_RUN/store.json")' order by body->>'by', n desc"`
-4. `T logbook -n 20`, and your own notes from earlier runs:
+4. `team logbook -n 20`, and your own notes from earlier runs:
    `Q -c "select key, value, ts from notes where team = '<team>' order by ts desc limit 20"`.
 5. The board's live page: `$TEAM_RUN/brief.md` may name it; otherwise run the launcher's `server/cmux-orchestra-start-agents --board-url`.
-6. The user's comments on the open tickets: `B comments <id>` for each ticket `B show` lists with
+6. The user's comments on the open tickets: `board comments <id>` for each ticket `board show` lists with
    comments. Their later ones reach you, or the seat holding the ticket, as
    `[from <seat>] <Name> commented on <id> ...` messages (`$AGENT_TEAM_HUMAN` sets the name and seat; unset, `[from user] The user commented on ...`); each is their instruction for that ticket.
 
@@ -48,18 +52,18 @@ are not Claude Code and need the real path):
 
 First, which tracker: `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/tracker.py $ARGUMENTS` prints the
 tracker (`github` or `linear`), the kind and the source. A Linear link or id means Linear; otherwise
-`$AGENT_TEAM_TRACKER` decides. Log it: `T log orchestrator "work source" "<tracker> <kind> <source>"`.
+`$AGENT_TEAM_TRACKER` decides. Log it: `team log orchestrator "work source" "<tracker> <kind> <source>"`.
 With Linear, `${CLAUDE_PLUGIN_ROOT}/docs/trackers.md` is how the work, tickets, issue files,
 branches and status updates go.
 
 - **A Linear link or id**: a project (or view, or team) is the work for this run: its open issues
-  become tickets, `B add --id <ID> -` with the title on stdin (`docs/trackers.md`), in Linear's
+  become tickets, `board add --id <ID> -` with the title on stdin (`docs/trackers.md`), in Linear's
   priority order. One issue is one task,
   or an umbrella whose sub-issues are the tickets.
 - **A GitHub handoff issue**: a URL or `owner/repo#N` names it fully; a bare number is in the repo
   `$TEAM_RUN/team.toml` names as `handoff_repo`. Read it with
   `gh issue view <N> --repo <owner/repo> --comments`. The issue is the work for this run: its asks
-  become tickets (`B add`), in its order.
+  become tickets (`board add`), in its order.
 - Either way, if the run also has a `brief.md`, the brief's rules (tools, routes, what needs the
   user) still apply.
 - **Without one**: read `$TEAM_RUN/brief.md` and `team.toml` in full. A brief from the lineup's own
@@ -68,16 +72,20 @@ branches and status updates go.
 
 ## 4. Start
 
-1. `T log orchestrator started "<one line: the issue or the brief, and the round>"`.
-2. Put the first round's tickets on the board (`B add`), carried-over tickets first.
-3. Send each seat you will use a short opening message: its role, the absolute path of
-   `$TEAM_RUN/brief.md` to read first, how to reply (`python3 <plugin>/scripts/team.py send orchestrator "<text>"`), and to wait for its assignment.
-   With a group skill, also its rung and the absolute paths of the group's
-   `references/lane-handbook.md` and `references/no-subagents.md`.
-4. Start round 1. With a group skill, before each round's assignments read the lineup's `rungs` and
+1. `team log orchestrator started "<one line: the issue or the brief, and the round>"`.
+2. Put the first round's tickets on the board (`board add`), carried-over tickets first. Open "Pick up
+   here", one issue in the project being worked on (on GitHub, the handoff issue), or update it; then
+   again at every merge, hold and stop, with a state comment on each open ticket whose work stops.
+3. Ask the user now for the sign-in and test data QA will need. The server has no user's browser, so a
+   Mac seat does any QA that needs one (the `live-qa` skill).
+4. Hand each seat you will use its ticket with `team assign <seat> <ticket>`: one message with the
+   brief, the ticket and, by full path, the skills for its role. With a group skill, send first its rung
+   and the absolute paths of the group's `references/lane-handbook.md` and
+   `references/no-subagents.md`.
+5. Start round 1. With a group skill, before each round's assignments read the lineup's `rungs` and
    the grades its `references/grading.md` says to use, and assign by rung, then by grade
-   (`docs/tiering.md`). Record every assignment with `T ledger`, record every merged PR with
-   `B outcome <id>` (it grades the ticket; the `run-team` skill's "Report cards" has the scoring),
+   (`docs/tiering.md`). Record every assignment with `team ledger`, record every merged PR with
+   `board outcome <id>` (it grades the ticket; the `report-cards` skill has the scoring),
    and keep your own decisions in the `notes` table so the next run can read them.
 
 ## Never

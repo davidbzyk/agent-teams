@@ -10,8 +10,8 @@ Agent,Task,Workflow` on the diff; the review prints to stdout. A ticket gets one
 rebase does not call for another. When the code changed after the review, --again WHY runs one more
 and records why. After that, CI and the review bots on GitHub review each push.
 
-When the run's team.toml sets `review_command` (a shell command, written by the orchestrator), that
-command runs in the ticket's worktree in place of `claude -p`: a repo's pre-push hook can then get
+When the run's team.toml sets `review_command` (a shell command, written by the orchestrator), or
+`review_commands` for the seat's CLI (`claude`, `codex`, ...), that command runs in the ticket's worktree in place of `claude -p`: a repo's pre-push hook can then get
 the receipt its own review command writes. It is sent no diff (stdin is empty; it reads its own);
 `--base` only feeds the empty-diff check. Its output goes to the seat, and the note and exit codes
 below are the same.
@@ -40,6 +40,19 @@ PROMPT = (
     "line, what goes wrong and with which input, and name its defect class in a few words. Say "
     "plainly when you find nothing. Do not start other agents. The diff:\n\n"
 )
+
+
+def review_command(run: Path, seat: str) -> str | None:
+    """The run's own review command for `seat`: its CLI's, else the one for every CLI."""
+    settings = board.team_settings(run)
+    per_cli = settings.get("review_commands")
+    row = board.roster(run).get(seat, {})
+    first = (str(row.get("command") or "").split() or [str(row.get("cli") or "")])[0]
+    own = per_cli.get(Path(first).name) if isinstance(per_cli, dict) else None
+    for command in (own, settings.get("review_command")):
+        if isinstance(command, str) and command.strip():
+            return command
+    return None
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -79,8 +92,7 @@ def main(argv: list[str] | None = None) -> int:
         if not diff.strip():
             raise board.BoardError(f"{t['id']} has no changes against {args.base}")
         why = board.one_line(args.again, "why") if args.again else None
-        command = board.team_settings(run).get("review_command")
-        command = command if isinstance(command, str) and command.strip() else None
+        command = review_command(run, seat)
         by = "the run's review_command" if command else MODEL
         text = f"local review by {by}" + (f", again: {why}" if why else "")
     except board.Refused as e:

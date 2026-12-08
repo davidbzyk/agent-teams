@@ -235,7 +235,7 @@ def test_a_bounced_or_dropped_attempt_scores_f_and_finishing_alone_earns_nothing
     b(run, "put", "T2", "--done", "--seat", "agent4")
     b(run, "take", "T3", "--seat", "agent1")
     b(run, "put", "T3", "--seat", "agent1")
-    b(run, "reopen", "T3", "the tests were never run", "--seat", "orchestrator")
+    b(run, "reopen", "T3", "the tests were never run", "--defect", "--seat", "orchestrator")
     b(run, "take", "T4", "--seat", "agent1")
     b(run, "drop", "T4", "out of ideas", "--seat", "agent1")
     rc = card_of(run, capsys)
@@ -375,7 +375,7 @@ def test_a_merged_attempt_reopened_after_put_is_graded_f_once(run, monkeypatch, 
     b(run, "take", "T1", "--seat", "agent1")
     b(run, "put", "T1", "--pr", "10", "--seat", "agent1")
     b(run, "outcome", "T1", "--seat", "orchestrator")
-    b(run, "reopen", "T1", "it never worked", "--seat", "orchestrator")
+    b(run, "reopen", "T1", "it never worked", "--defect", "--seat", "orchestrator")
     one = card_of(run, capsys)["seats"]["agent1"]
     reopened = [{"id": "T1", "grade": "F", "reason": "reopened after put"}]
     assert (one["items"], one["merged"], one["grade"]) == (reopened, 0, "F")
