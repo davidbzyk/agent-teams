@@ -390,12 +390,28 @@ def suite(
     conclusion: str | None = "SUCCESS",
     app: str = "review-bot",
     prs: tuple[int, ...] = (7,),
+    runs: tuple[dict, ...] = (),
+    more_runs: bool = False,
 ) -> dict:
     """A check suite as READY_QUERY reads it: one workflow run of an app, or the app's own single
-    suite when `workflow` is None, matched to the PRs `prs`. A run still going has no conclusion."""
+    suite when `workflow` is None, matched to the PRs `prs`, with its check runs `runs` (and
+    `more_runs` when a page cut them off). A run still going has no conclusion."""
     run = {"workflow": {"databaseId": workflow}} if workflow else None
     matched = {"nodes": [{"number": n} for n in prs]}
-    return {"conclusion": conclusion, "app": {"slug": app}, "matchingPullRequests": matched, "workflowRun": run}  # fmt: skip
+    got = {"conclusion": conclusion, "app": {"slug": app}, "matchingPullRequests": matched, "workflowRun": run}  # fmt: skip
+    if runs or more_runs:
+        got["checkRuns"] = {"nodes": list(runs), "pageInfo": {"hasNextPage": more_runs}}
+    return got
+
+
+def check_run(
+    status: str = "COMPLETED",
+    conclusion: str | None = "SUCCESS",
+    title: str | None = None,
+    name: str = "review",
+) -> dict:
+    """A check run as READY_QUERY reads it: its own state, and the title its app gives it."""
+    return {"name": name, "status": status, "conclusion": conclusion, "title": title}
 
 
 def ready_github(
@@ -409,11 +425,14 @@ def ready_github(
     past: dict | None = None,
     tip: str = "abc123",
     then_head: str | None = None,
+    mergeable: str = "MERGEABLE",
+    merges_into: str = "main",
 ) -> list:
     """Serve READY_QUERY the way GitHub does, two of each list (threads, reviews, comments, check
     suites) a page, each paged by its own cursor, and the suites of an older commit from `past`
     ({oid: suites}; a commit not in it reads as null). By default one bot has reviewed the head.
-    With `then_head`, a push lands after the first read and every later one sees that head."""
+    With `then_head`, a push lands after the first read and every later one sees that head. The
+    PR merges into `merges_into`, and GitHub says `mergeable` about it."""
     calls = []
     if reviews is None:
         reviews = [{"author": BOT, "commit": {"oid": "abc123"}}]
@@ -439,6 +458,8 @@ def ready_github(
             "number": 7,
             "state": "OPEN",
             "headRefOid": head,
+            "baseRefName": merges_into,
+            "mergeable": mergeable,
             "commits": {"nodes": [{"commit": commit}]},
             "reviews": page(reviews, "reviews"),
             "comments": page(comments or [], "comments"),
@@ -624,6 +645,126 @@ def test_ready_refuses_a_pr_held_by_an_unfinished_regression_audit(run, monkeypa
     b(run, "take", "T3", "--seat", "agent1")
     b(run, "put", "T3", "--done", "--seat", "agent1")
     assert b(run, "ready", "7") == 0
+
+
+@pytest.mark.parametrize(
+    ("mergeable", "into", "code", "says"),
+    [
+        ("CONFLICTING", "main", 1, "is not ready: conflicts with main"),
+        ("CONFLICTING", "parent-branch", 1, "is not ready: conflicts with parent-branch"),
+        ("UNKNOWN", "main", 1, "is not ready: GitHub has not worked out whether it conflicts with main yet"),
+        ("MERGEABLE", "main", 0, "merges into main: mergeable"),
+    ],
+)
+def test_ready_says_when_the_pr_conflicts_with_its_base(
+    run, monkeypatch, capsys, mergeable, into, code, says
+):
+    ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", mergeable=mergeable, merges_into=into)
+    assert b(run, "ready", "7") == code
+    out, err = capsys.readouterr()
+    assert says in (out if code == 0 else err)
+
+
+@pytest.mark.parametrize(
+    ("runs", "says"),
+    [
+        ((check_run(conclusion="NEUTRAL", title="Rate limited"),), "review-bot: Rate limited"),
+        ((check_run(conclusion="SKIPPED", title="No credits"),), "review-bot: No credits"),
+        ((check_run(conclusion="SKIPPED", name="deep"), check_run(conclusion="NEUTRAL", title="Rate limited")), "review-bot: Rate limited, deep"),  # fmt: skip
+    ],
+)
+def test_ready_does_not_wait_for_a_bot_whose_runs_all_ended_skipped_or_neutral(
+    run, monkeypatch, capsys, runs, says
+):
+    head = [suite(None, "NEUTRAL", runs=runs)]
+    ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", EARLIER, suites=head, past={"old": [suite(None)]})  # fmt: skip
+    assert b(run, "ready", "7") == 0
+    assert f"did not review: {says}" in capsys.readouterr().out
+
+
+def test_ready_still_counts_a_bot_with_a_run_that_passed_as_a_clean_pass(run, monkeypatch, capsys):
+    head = [suite(1, "SUCCESS", runs=(check_run(), check_run(conclusion="SKIPPED", name="again")))]
+    ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", EARLIER, suites=head, past={"old": [suite(1)]})  # fmt: skip
+    assert b(run, "ready", "7") == 0
+    assert "did not review" not in capsys.readouterr().out
+
+
+def test_ready_still_waits_for_a_bot_with_a_failed_run_beside_a_skipped_one(run, monkeypatch, capsys):
+    head = [suite(1, "FAILURE", runs=(check_run(conclusion="SKIPPED", name="again"), check_run(conclusion="FAILURE")))]  # fmt: skip
+    ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", EARLIER, suites=head, past={"old": [suite(1)]})  # fmt: skip
+    assert b(run, "ready", "7") == 1
+    assert "unfinished or failed" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("status", ["QUEUED", "IN_PROGRESS"])
+def test_ready_waits_for_any_check_run_still_going_whoever_owns_it(run, monkeypatch, capsys, status):
+    going = suite(None, None, app="other-bot", runs=(check_run(status, None, name="scan"),))
+    ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", suites=[suite(1), going])  # the bot reviewed the head
+    assert b(run, "ready", "7") == 1
+    assert f"other-bot scan is {status.lower()}" in capsys.readouterr().err
+
+
+def test_ready_names_a_reviewer_that_is_still_running_once(run, monkeypatch, capsys):
+    going = [suite(n, None, runs=(check_run("IN_PROGRESS", None),)) for n in (1, 2)]  # two runs, one name
+    ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", EARLIER, suites=going, past={"old": [suite(1)]})  # fmt: skip
+    assert b(run, "ready", "7") == 1
+    err = capsys.readouterr().err
+    assert err.count("review-bot review is in_progress") == 1
+    assert "unfinished or failed" not in err
+
+
+def test_ready_refuses_when_one_suite_has_more_check_runs_than_a_read_returns(run, monkeypatch, capsys):
+    ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", suites=[suite(1, runs=(check_run(),), more_runs=True)])  # fmt: skip
+    assert b(run, "ready", "7") == 1
+    assert "review-bot has more check runs in one suite than one read returns" in capsys.readouterr().err
+
+
+def test_ready_does_not_refuse_for_a_cut_off_run_list_of_an_app_that_reviews_nothing(run, monkeypatch, capsys):
+    long_suite = suite(2, app="ci-app", runs=(check_run(),), more_runs=True)
+    ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", suites=[suite(1), long_suite])
+    assert b(run, "ready", "7") == 0
+    assert "more check runs" not in capsys.readouterr().err
+
+
+QUIET = [suite(None, None)]  # an app's one suite, queued: it has never started a run
+PAST = {"old": [suite(1)]}
+
+
+def test_ready_without_stops_waiting_for_a_named_bot_and_quotes_its_newest_comment(run, monkeypatch, capsys):
+    older = {"author": BOT, "body": "old news"}
+    newest = {"author": BOT, "body": "<!-- id -->\n> [!WARNING]\n## Out of reviews\nmore"}
+    later = {"author": {"login": "tracker", "__typename": "Bot"}, "body": "another bot, later"}
+    ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", EARLIER, [older, newest, later], suites=QUIET, past=PAST)  # fmt: skip
+    assert b(run, "ready", "7") == 1  # without the flag it still waits
+    assert "unfinished or failed" in capsys.readouterr().err
+    ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", EARLIER, [older, newest, later], suites=QUIET, past=PAST)  # fmt: skip
+    assert b(run, "ready", "7", "--without", "review-bot") == 0
+    assert "not waited on: review-bot, Out of reviews" in capsys.readouterr().out
+
+
+def test_ready_without_repeats_and_says_when_a_bot_left_no_comment(run, monkeypatch, capsys):
+    second = {"login": "second-bot", "__typename": "Bot"}
+    reviews = EARLIER + [{"author": second, "commit": {"oid": "old"}}]
+    suites = [suite(None, None), suite(None, None, app="second-bot")]
+    past = {"old": [suite(1), suite(1, app="second-bot")]}
+    ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", reviews, suites=suites, past=past)
+    assert b(run, "ready", "7", "--without", "review-bot", "--without", "second-bot") == 0
+    out = capsys.readouterr().out
+    assert "not waited on: review-bot, no comment" in out
+    assert "not waited on: second-bot, no comment" in out
+
+
+def test_ready_refuses_a_without_that_names_no_bot_on_the_pr(run, monkeypatch, capsys):
+    ready_github(monkeypatch, [], "SUCCESS", "SUCCESS")
+    assert b(run, "ready", "7", "--without", "typo-bot") == 1
+    assert "--without typo-bot: not a bot that reviewed or commented on PR 7 (those that did: review-bot)" in capsys.readouterr().err  # fmt: skip
+
+
+def test_ready_without_does_not_skip_that_bots_open_threads(run, monkeypatch, capsys):
+    ready_github(monkeypatch, [False], "SUCCESS", "SUCCESS", EARLIER, suites=QUIET, past=PAST)
+    assert b(run, "ready", "7", "--without", "review-bot") == 1
+    err = capsys.readouterr().err
+    assert "1 review thread open" in err and "unfinished" not in err
 
 
 def test_reassigning_an_open_ticket_needs_what_take_needs(run, capsys):
