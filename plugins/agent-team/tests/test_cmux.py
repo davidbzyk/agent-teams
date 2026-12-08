@@ -513,10 +513,13 @@ def test_an_agy_seat_reading_a_file_is_busy(env, capsys):
 def test_send_log_sends_and_logs_under_the_senders_name(env, capsys):
     (env.run / "logbook.md").write_text("")
     listed(env, "wakes", "surface:1")
-    argv = ("send", "orchestrator", "plan ready\nT1", "--from", "opus1", "--log", "plan sent")
+    long = "and the diff " * 40
+    argv = ("send", "orchestrator", f"plan ready\nT1 {long}", "--from", "opus1", "--log", "plan sent")
     (env.state / "tree.json").write_text(json.dumps(tree(caller="surface:2")))
     assert team(env, *argv, "--pr", "7") == 0
-    assert (env.run / "logbook.md").read_text().endswith("| opus1 · PR 7 | plan sent | plan ready T1 |\n")
+    assert (env.run / "logbook.md").read_text().endswith(
+        f"| opus1 · PR 7 | plan sent | plan ready T1 {long.strip()} |\n"
+    )
 
 
 @pytest.mark.parametrize(

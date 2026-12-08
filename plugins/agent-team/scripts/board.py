@@ -373,6 +373,7 @@ def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
                 "added": ts,
                 "outcome": None,
                 "merged_prs": {},  # PR -> its outcome event
+                "marks": {},  # merged PR -> its rounds, follow-ups, regressions, points, grade and reason
                 "rounds": [],  # its recorded review rounds, on any of its PRs
                 "handoff": None,
                 "regressions": [],
@@ -438,23 +439,22 @@ def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
 
 
 def scored(tickets: dict[str, dict[str, Any]]) -> None:
-    """Fill in each ticket's follow-ups, its grade from its merged PR, and which open PRs wait on an
-    unfinished regression audit."""
+    """Fill in each ticket's follow-ups, the mark of every PR it merged, its grade from the latest,
+    and which open PRs wait on an unfinished regression audit."""
+    filed: dict[tuple[str, str], int] = {}  # (ticket, merged PR) -> the follow-ups filed on it
     for t in tickets.values():
         parent = tickets.get(str(t["followup_of"]))
         # a follow-up counts against the merged PR it was filed on; one filed before the parent's
         # first outcome concerns that first PR, never a later replacement
         if parent and parent["outcome"]:
-            if (t["followup_pr"] or parent["first_pr"]) == outcome_pr(parent):
-                parent["followups"] += 1
+            key = (parent["id"], t["followup_pr"] or parent["first_pr"])
+            filed[key] = filed.get(key, 0) + 1
     for t in tickets.values():
+        for pr in t["merged_prs"]:
+            t["marks"][pr] = mark(t, pr, filed.get((t["id"], pr), 0))
         if t["outcome"]:
-            pr, n = outcome_pr(t), charged(t)
-            t["points"] = score(1 + costly(t), t["followups"], n)
-            t["grade"] = letter(t["points"])
-            t["reason"] = reason(rounds_of(t, pr), t["followups"], n)
-            if recorded(t, pr):
-                t["reason"] += f" ({causes(recorded(t, pr))})"
+            got = t["marks"][outcome_pr(t)]
+            t.update({k: got[k] for k in ("followups", "points", "grade", "reason")})
         for audit in (r["audit"] for r in t["regressions"]):
             if tickets.get(audit, {}).get("state") in (None, "done"):
                 continue
@@ -495,10 +495,10 @@ def unrecorded(t: dict[str, Any], pr: Any, github: int) -> int:
     return max(0, github - 1 - len(recorded(t, pr)))
 
 
-def costly(t: dict[str, Any]) -> int:
-    """The rounds that lower `t`'s grade: `fix` rounds of the seat its merged PR is credited to, and
+def costly(t: dict[str, Any], pr: str) -> int:
+    """The rounds that lower merged PR `pr`'s grade: `fix` rounds of the seat it is credited to, and
     rounds after the first with no recorded cause."""
-    pr, seat = outcome_pr(t), t["outcome"].get("for_seat")
+    seat = t["merged_prs"][pr].get("for_seat")
     fixes = sum(r.get("cause") == "fix" and r.get("for_seat") == seat for r in recorded(t, pr))
     return fixes + unrecorded(t, pr, reviewed(t, pr))
 
@@ -509,9 +509,15 @@ def causes(rounds: list[dict[str, Any]]) -> str:
     return ", ".join(f"{said.count(c)} {c}" for c in CAUSES if c in said)
 
 
-def charged(t: dict[str, Any]) -> int:
-    """The regressions recorded against the merged PR `t`'s outcome now names."""
-    return sum(r["pr"] == outcome_pr(t) for r in t["regressions"])
+def mark(t: dict[str, Any], pr: str, followups: int) -> dict[str, Any]:
+    """What `t`'s merged PR `pr` scored, and the counts it scored on."""
+    rounds, regressions = rounds_of(t, pr), sum(r["pr"] == pr for r in t["regressions"])
+    points = score(1 + costly(t, pr), followups, regressions)
+    why = reason(rounds, followups, regressions)
+    if recorded(t, pr):
+        why += f" ({causes(recorded(t, pr))})"
+    return {"rounds": rounds, "followups": followups, "regressions": regressions,
+            "points": points, "grade": letter(points), "reason": why}  # fmt: skip
 
 
 def score(rounds: int, followups: int, regressions: int) -> int:
@@ -2370,6 +2376,9 @@ def cards(
     merged: set[str] = set()  # tickets with an outcome since their last take
     # tickets whose outcome belongs to an attempt reopened after it: that attempt is its F
     voided: set[str] = set()
+    last_pr: dict[str, str] = {}  # ticket -> the PR of its last outcome
+    # ticket -> the merged PRs of attempts reopened for no defect: each keeps its grade
+    kept: dict[str, list[str]] = {}
     for e in events:
         op, tid, by, ts = (
             e["op"],
@@ -2430,23 +2439,29 @@ def cards(
         elif op == "outcome":
             merged.add(tid)
             voided.discard(tid)
+            last_pr[tid] = str(e.get("pr"))
         elif op == "reopen" and tid in put:
             attempt = put.pop(tid)
             if e.get("cause", "defect") == "defect":
                 failed(attempt, tid, "reopened after put", e)
                 if tid in merged:
                     voided.add(tid)
+            elif tid in merged:
+                kept.setdefault(tid, []).append(last_pr[tid])
     for tid, attempt in dropped.items():
         failed(attempt, tid, "dropped", drops[tid])
     for t in tickets.values():
-        if t["outcome"] and t["id"] not in voided:
-            o = t["outcome"]
+        latest = outcome_pr(t)
+        counted = [pr for pr in dict.fromkeys(kept.get(t["id"], [])) if pr != latest]
+        counted += [latest] if latest and t["id"] not in voided else []
+        for pr in counted:
+            o, got = t["merged_prs"][pr], t["marks"][pr]
             for card in both(str(o.get("for_seat") or ""), str(o.get("model") or "?")):
-                card["rounds"].append(rounds_of(t, outcome_pr(t)))
-                card["followups"] += t["followups"]
-                card["regressions"] += charged(t)
+                card["rounds"].append(got["rounds"])
+                card["followups"] += got["followups"]
+                card["regressions"] += got["regressions"]
                 card["items"].append(
-                    {"id": t["id"], "seat": str(o.get("for_seat") or ""), "points": t["points"], "grade": t["grade"], "reason": t["reason"], "now": ours(o, run_id)}
+                    {"id": t["id"], "seat": str(o.get("for_seat") or ""), "points": got["points"], "grade": got["grade"], "reason": got["reason"], "now": ours(o, run_id)}
                 )
         if t["state"] == "done" and t["owner"]:
             seats.setdefault(t["owner"], blank())["done"] += 1

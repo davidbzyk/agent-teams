@@ -176,7 +176,7 @@ EMPTY_AGY = re.compile(
 CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f\x80-\x9f\u2028\u2029]")
 LOCK_WAIT = 60  # seconds to wait for another sender to finish in the same pane
 MAX_LINE = 600  # a longer message goes to a file
-LOG_CUT = 300  # send --log puts this much of the message in the logbook
+
 ASSIGNMENT_KEY = (
     "round",
     "dataset",
@@ -830,7 +830,7 @@ def cmd_send(
         or "orchestrator"
     )
     check_line(sender, "sender")
-    row = (sender, args.log, " ".join(message.split())[:LOG_CUT], args.pr)
+    row = (sender, args.log, " ".join(message.split()), args.pr)
     if args.log is not None:
         check_log(Path(args.run), *row)
     to_file = "\n" in message or len(message) > MAX_LINE

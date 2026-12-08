@@ -277,6 +277,24 @@ def test_reopening_costs_the_grade_only_for_a_defect(run, defect, grades):
     assert [i["grade"] for i in card(run, "agent2")["items"]] == grades
 
 
+def test_a_merged_pr_keeps_its_grade_when_its_ticket_is_reopened_for_no_defect(run, pr):
+    started(run, pr=7)
+    b(run, "round", "T1", "fix", "a missed case", *ORCH)
+    merged(run, pr, rounds=2)
+    b(run, "reopen", "T1", "more was asked for", *ORCH)
+    b(run, "take", "T1", "--seat", "agent1")
+    b(run, "put", "T1", "--pr", "8", "--seat", "agent1")
+    merged(run, pr, rounds=1)
+
+    def grades(seat):
+        got = card(run, seat)
+        return got["merged"], [i["grade"] for i in got["items"]]
+
+    assert (grades("agent2"), grades("agent1")) == ((1, ["B"]), (1, ["A"]))
+    b(run, "reopen", "T1", "it broke", "--defect", *ORCH)  # the second attempt's own F
+    assert (grades("agent2"), grades("agent1")) == ((1, ["B"]), (0, ["F"]))
+
+
 def test_a_reopen_from_before_causes_is_still_an_f(run):
     started(run, pr=7)
     b(run, "reopen", "T1", "it broke", *ORCH)
