@@ -1812,7 +1812,7 @@ def newest_line(pr: dict[str, Any], bot: str) -> str:
             for line in body.splitlines():
                 line = line.lstrip("> #*").strip()
                 if line and not line.startswith("[!"):
-                    return line[:160]
+                    return line
     return "no comment"
 
 

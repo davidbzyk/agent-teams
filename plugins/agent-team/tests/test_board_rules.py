@@ -805,6 +805,14 @@ def test_ready_without_stops_waiting_for_a_named_bot_and_quotes_its_newest_comme
     assert "not waited on: review-bot, Out of reviews" in capsys.readouterr().out
 
 
+def test_ready_without_quotes_the_whole_first_line_of_a_long_comment(run, monkeypatch, capsys):
+    long_line = "Out of reviews this month, " + "and the reason goes on " * 20
+    comment = {"author": BOT, "body": long_line + "\nsecond line"}
+    ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", EARLIER, [comment], suites=QUIET, past=PAST)
+    assert b(run, "ready", "7", "--without", "review-bot") == 0
+    assert f"not waited on: review-bot, {long_line.strip()}\n" in capsys.readouterr().out
+
+
 def test_ready_without_repeats_and_says_when_a_bot_left_no_comment(run, monkeypatch, capsys):
     second = {"login": "second-bot", "__typename": "Bot"}
     reviews = EARLIER + [{"author": second, "commit": {"oid": "old"}}]
