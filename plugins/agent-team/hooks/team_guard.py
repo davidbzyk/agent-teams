@@ -57,7 +57,8 @@ HEADLESS = {
 # git's options, before its verb, that take a value
 GIT_VALUES = ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--attr-source")
 GREPS, SEARCHES = {"grep", "egrep", "fgrep", "ugrep"}, {"rg", "ag", "fd"}  # with -r, and always
-DISKS = ("of=/dev/disk", "of=/dev/rdisk", "of=/dev/sd", "of=/dev/nvme")
+PATTERN = ("-e", "-f", "--regexp", "--file")  # their options that take what it looks for
+DISKS = tuple(f"/dev/{d}" for d in ("disk", "rdisk", "sd", "nvme", "vd", "hd", "xvd", "mmcblk"))
 # `gh pr merge`'s options that take a value
 MERGE_VALUES = ("-b", "--body", "-F", "--body-file", "-t", "--subject", "-A", "--author-email")
 
@@ -96,20 +97,25 @@ def located(text: str, cwd: str) -> Iterator[tuple[list[str], Path]]:
     for w, scope in simple_commands(text):
         for n in range(1, len(scope) + 1):  # a subshell starts where the shell around it is
             here.setdefault(scope[:n], here[scope[: n - 1]])
+        to = [a for a in w[1:] if a not in ("--", "-L", "-P")]
         if Path(w[0]).name not in ("cd", "pushd"):
             yield w, here[scope]
-        elif len(w) == 1:
+        elif not to:
             here[scope] = Path.home()
-        elif w[1] != "-":
-            here[scope] = place(w[1], here[scope])
+        elif to[0] != "-":
+            here[scope] = place(to[0] or "$()", here[scope])  # a substitution's output is not known
 
 
 def place(word: str, at: Path) -> Path:
     """The path a command's `word` names in the directory `at`, or the folder whose whole content it does."""
     for home in ("${HOME}", "$HOME"):
         word = word.replace(home, str(Path.home()))
-    path = os.path.normpath(at / os.path.expanduser(word))
-    return Path(path).parent if Path(path).name in ("*", ".*") else Path(path)
+    path = at / os.path.expanduser(word)
+    if ".." in path.parts:  # out of where a link leads, not of where it is
+        path = path.resolve()
+    if path.name in ("*", ".*"):
+        path = path.parent.resolve()
+    return path.resolve() if word.endswith("/") else path
 
 
 def push_dirs(text: str, cwd: str) -> list[str]:
@@ -126,19 +132,30 @@ def push_dirs(text: str, cwd: str) -> list[str]:
 
 def secret(path: Path) -> bool:
     """Whether a file is a private key or the machine's own credentials."""
-    home = Path.home()
-    key = path.parent == home / ".ssh" and path.name.startswith("id_") and path.suffix != ".pub"
-    return key or path in (home / ".aws" / "credentials", home / ".claude" / ".env")
+    home, real = Path.home().resolve(), path.resolve()
+    key = real.parent == (home / ".ssh").resolve() and real.name.startswith("id_") and real.suffix != ".pub"
+    return key or real in ((home / f).resolve() for f in (".aws/credentials", ".claude/.env"))
 
 
-def overwrites_main(args: list[str]) -> bool:
-    """Whether `git push` with these arguments rewrites or deletes main or master."""
+def overwrites_main(args: list[str], at: Path) -> bool:
+    """Whether `git push` with these arguments in `at` rewrites or deletes main or master."""
     short = "".join(a[1:] for a in args if a.startswith("-") and not a.startswith("--"))
-    forced = bool(set(short) & set("fd")) or any(a.startswith(("--force", "--delete")) for a in args)
-    refs = [a for a in args if not a.startswith("-")][1:]  # the first is the remote
-    refs = [r for r in refs if forced or r.startswith(("+", ":"))]
+    forced = bool(set(short) & set("fd")) or any(a.startswith(("--force", "--delete", "--mirror")) for a in args)
+    if forced and {"--all", "--branches", "--mirror"} & set(args):
+        return True
+    named = [a for a in args if not a.startswith("-")][1:]  # the first is the remote
+    refs = [r for r in named if forced or r.startswith(("+", ":"))]
     ends = {r.rpartition(":")[2].lstrip("+").removeprefix("refs/heads/") for r in refs}
+    if ends & {"HEAD", "@"} or (forced and not named):
+        ends |= current(at)
     return bool(ends & {"main", "master"})
+
+
+def current(at: Path) -> set[str]:
+    """The branch checked out in `at`, and the one a bare `git push` there goes to."""
+    ask = ["for-each-ref", "--format=%(HEAD)%(refname:lstrip=2) %(push:lstrip=3)", "refs/heads"]
+    r = subprocess.run(["git", "-C", str(at), *ask], capture_output=True, text=True, check=False)
+    return {name for line in r.stdout.splitlines() if line.startswith("*") for name in line[1:].split()}
 
 
 def deep(args: list[str]) -> bool:
@@ -148,7 +165,7 @@ def deep(args: list[str]) -> bool:
 
 def starts(args: list[str]) -> list[str]:
     """The folders a `find` goes through."""
-    args = [a for a in args if a not in ("-H", "-L", "-P")]
+    args = [a for a in args if a not in ("-H", "-L", "-P", "--")]
     return list(takewhile(lambda a: not a.startswith(("-", "(", "!")), args)) or ["."]
 
 
@@ -179,8 +196,8 @@ def searched(w: list[str], at: Path) -> list[Path]:
         return [] if "-maxdepth" in args else [place(a, at) for a in starts(args)]
     if not (name in SEARCHES or (name in GREPS and deep(args))):
         return []
-    words = [a for a in args if not a.startswith("-")]
-    if not {"-e", "-f", "--files"} & set(args):
+    words = [a for before, a in zip(["", *args], args) if not a.startswith("-") and before not in PATTERN]
+    if not {*PATTERN, "--files"} & set(args):
         words = words[1:]  # the first is what it looks for
     return [p for a in words if a and (p := place(a, at)).exists()] if words else [at]
 
@@ -188,10 +205,11 @@ def searched(w: list[str], at: Path) -> list[Path]:
 def too_wide(path: Path, copies: bool) -> bool:
     """Whether a search of all of `path` takes in far more than a repo; with `copies`, one that reads the
     worktrees in a checkout too."""
-    home = Path.home()
+    home, path = Path.home().resolve(), path.resolve()
     if home.is_relative_to(path) or (path.parent == home and path.is_dir() and not (path / ".git").exists()):
         return True
-    return copies and any((path / d).is_dir() for d in (".worktrees", ".claude/worktrees"))
+    trees = (".worktrees", ".claude/worktrees")
+    return copies and any((path / d).is_dir() or path.match(d) for d in trees)
 
 
 def never(text: str, cwd: str) -> str | None:
@@ -207,14 +225,20 @@ def never(text: str, cwd: str) -> str | None:
         for path in searched(w, at):
             if too_wide(path, name not in SEARCHES):
                 return f"searching all of {path} is refused in a team run. Search your worktree, or a folder you name"
-        if name == "git" and (words := git(w)[0])[:1] == ["push"] and overwrites_main(words[1:]):
-            return "a forced push to the main branch is refused in a team run"
-        if name.startswith("mkfs") or (name == "dd" and any(a.startswith(DISKS) for a in args)):
+        if name == "git" and (words := git(w)[0])[:1] == ["push"]:
+            repo = at
+            for d in git(w)[1]:
+                repo = place(d, repo)
+            if overwrites_main(words[1:], repo):
+                return "a forced push to the main branch is refused in a team run"
+        onto = [a.removeprefix("of=") for a in args if name in (">", "cp", "tee") or a.startswith("of=")]
+        if name.startswith("mkfs") or any(a.startswith(DISKS) for a in onto):
             return "writing over a disk is refused in a team run"
-        if name not in ("ls", "stat", "ssh", "ssh-add", "ssh-keygen", "scp", "sftp", "rsync"):
-            for path in (place(a, at) for a in args if a and not a.startswith("-")):
-                if secret(path):
-                    return f"reading {path} is refused in a team run"
+        if name not in ("ls", "stat", "ssh", "ssh-add", "ssh-keygen"):
+            keyed = name in ("scp", "sftp")  # its `-i` names a key it signs in with
+            for before, a in zip(["", *args], args):
+                if a and not a.startswith("-") and not (keyed and before == "-i") and secret(place(a, at)):
+                    return f"reading {place(a, at)} is refused in a team run"
     return None
 
 

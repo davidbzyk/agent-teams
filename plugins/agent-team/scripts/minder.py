@@ -279,20 +279,21 @@ def tell(run: Path) -> None:
         called = board.mistakes(run, events)
         for m in called:
             seat = str(m["for_seat"])
-            if m["told"] or seat not in seats:
+            if seat not in seats:
                 continue
             again = f" You have now done this {m['times']} times." if m["times"] > 1 else ""
             text = (
-                f"WARNING, mistake {m['n']} ({m['kind']}): {m['what']} The line: {m['quote']!r}. {m['proof']}{again}"
+                f"WARNING, mistake {m['n']} ({m['kind']}): {m['what']} The line: {m['quote']!r}. {m.get('proof', '')}{again}"
                 f" Do this now: {m['fix']} It is in red on the board until you answer:"
                 f' `board answer {m["n"]} "<what you did, or why this is wrong>"`.'
             )
-            if send(run, seat, " ".join(text.split()), "checker"):
-                record(run, "told", f"told mistake {m['n']}", n=m["n"], for_seat=seat)
-                if again and seat != "orchestrator":
-                    text = f"{seat} made the same mistake {m['times']} times ({m['kind']}, mistake {m['n']}): {m['what']}"
-                    text += f' Look at it: `board hold {seat} "<why>"` stops it, `board wrong {m["n"]} "<why>"` strikes a wrong call.'
-                    send(run, "orchestrator", " ".join(text.split()), "checker")
+            lead = f"{seat} made the same mistake {m['times']} times ({m['kind']}, mistake {m['n']}): {m['what']}"
+            lead += f' Look at it: `board hold {seat} "<why>"` stops it, `board wrong {m["n"]} "<why>"` strikes a wrong call.'
+            due = [] if m["told"] else [(seat, text)]
+            due += [("orchestrator", lead)] if again and not m["lead"] and seat != "orchestrator" else []
+            for to, text in due:
+                if send(run, to, " ".join(text.split()), "checker"):
+                    record(run, "told", f"told mistake {m['n']}", n=m["n"], for_seat=to)
 
 
 def complain(text: str) -> None:

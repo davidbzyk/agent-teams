@@ -1,7 +1,7 @@
 """shell_commands: the simple commands a Bash command line runs, read in one pass.
 
-Quoted text, comments, redirections, arithmetic and here-document bodies are not commands. What is
-inside `$(...)`, backticks, `<(...)` or a subshell is, and so is text the line hands to a shell:
+Quoted text, comments, redirections, arithmetic and here-document bodies are not commands, except that
+a file redirected from or to is one of its own: `<` or `>`, and the file. What is inside `$(...)`, backticks, `<(...)` or a subshell is, and so is text the line hands to a shell:
 `bash -c '...'`, `eval '...'`, a here-document or a here-string. A wrapper (`env`, `timeout 60`,
 `xargs`) is read as the command it starts.
 
@@ -242,6 +242,8 @@ class Reader:
         if m[0] in ("<<", "<<-") and raw:
             literal = any(q in raw for q in "'\"\\")
             self.docs.append((target, literal, m[0] == "<<-", words))
+        elif target and m[0] not in ("<<<", "<&", ">&"):
+            self.out.append(([m[0].strip("&|")[0], target], scope))
         elif m[0] == "<<<" and reads_input(words):
             Reader(target, self.out, self.ids).commands(self.sub(scope))
 

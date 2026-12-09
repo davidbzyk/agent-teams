@@ -567,7 +567,8 @@ def second(run, monkeypatch, tmp_path):
             for line in rows or (row,):
                 f.write(json.dumps(line) + "\n")
         monkeypatch.setattr(checker, "ask", lambda text: asked.append(text) or list(said))
-        monkeypatch.setattr(checker, "stands", lambda before, new, calls: [c | {"proof": "None ran."} for c in calls])
+        every = [{"n": n, "stands": True, "proof": "None ran."} for n, _ in enumerate(said, 1)]
+        monkeypatch.setattr(checker, "answer", lambda model, text, fields: every)
         told.clear()
         checker.check(run, seat, f"s-{seat}", session)
         return list(told)
@@ -600,6 +601,26 @@ def test_a_seat_that_could_not_be_told_is_told_later_once(run, second):
     second.works = True
     second.told.clear()
     minder.tell(run)
+    minder.tell(run)
+    assert [seat for seat, _ in second.told] == ["agent2"]
+
+
+def test_an_orchestrator_that_could_not_be_told_of_a_repeat_is_told_later_once(run, second, monkeypatch):
+    started(run)
+    second(wrong())
+    send = minder.send
+    monkeypatch.setattr(minder, "send", lambda run, seat, *a: send(run, seat, *a) and seat != "orchestrator")
+    second(wrong())
+    monkeypatch.setattr(minder, "send", send)
+    second.told.clear()
+    minder.tell(run)
+    minder.tell(run)
+    assert [seat for seat, _ in second.told] == ["orchestrator"]
+
+
+def test_a_mistake_recorded_without_its_proof_is_told_too(run, second):
+    started(run)
+    board.change(run, lambda _: [board.event("checker", "mistake", board.NO_TICKET, for_seat="agent2", text="x", **wrong())])
     minder.tell(run)
     assert [seat for seat, _ in second.told] == ["agent2"]
 

@@ -1604,13 +1604,14 @@ def cmd_release(run: Path, args: argparse.Namespace) -> int:
 def every_mistake(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The mistakes the second AI (checker.py) called out in all the team's runs and nobody struck.
     Each one's `n` is its place among its run's, so striking one renumbers none; `told` is whether its
-    seat has heard of it, `answer` what the seat said, and `times` how often it had then made one of
-    the kind in that run."""
+    seat has heard of it, `lead` whether the orchestrator has, `answer` what the seat said, and `times`
+    how often it had then made one of the kind in that run."""
 
     def at(op: str) -> dict[tuple[Any, Any], Any]:
         return {(e.get("run_id"), e.get("n")): e["text"] for e in events if e["op"] == op}
 
-    struck, told, answers = at("wrong"), at("told"), at("answer")
+    struck, answers = at("wrong"), at("answer")
+    told = {(e.get("run_id"), e.get("n"), e["for_seat"]) for e in events if e["op"] == "told"}
     out, count, made = [], Counter(), Counter()
     for e in (e for e in events if e["op"] == "mistake"):
         of = e.get("run_id")
@@ -1618,7 +1619,8 @@ def every_mistake(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
         key = (of, n := count[of])
         if key not in struck:
             made[kind := (of, e["for_seat"], e["kind"])] += 1
-            out.append(e | {"n": n, "told": key in told, "answer": answers.get(key), "times": made[kind]})
+            heard = {"told": (*key, e["for_seat"]) in told, "lead": (*key, "orchestrator") in told}
+            out.append(e | heard | {"n": n, "answer": answers.get(key), "times": made[kind]})
     return out
 
 

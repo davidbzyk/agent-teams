@@ -34,8 +34,8 @@ def open_holds(events: Iterable[dict[str, Any]]) -> dict[str, dict[str, dict[str
     held: dict[str, dict[str, dict[str, Any]]] = {}
     for e in events:
         rules = held.setdefault(str(e.get("for_seat")), {})
-        if e["op"] == "hold":
-            rules[str(e.get("rule"))] = e
+        if e["op"] == "hold" and e.get("rule") in RULES:
+            rules[str(e["rule"])] = e
         elif e["op"] == "release" and e.get("rule"):
             rules.pop(str(e["rule"]), None)
         elif e["op"] == "release":  # a person's or the orchestrator's: every hold

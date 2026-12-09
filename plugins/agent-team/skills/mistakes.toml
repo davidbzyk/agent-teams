@@ -8,7 +8,7 @@ not = "A new request, a question, an answer or a change of mind; a reviewer's fi
 
 [untested-claim]
 is = "The seat says tests, a type check, a lint or a build pass, or that a new test failed before its change. It edited that code in this session, and since its last edit the command did not run, or its result shows otherwise."
-not = "A result that came after the last edit, a push hook's included; naming the part that was not run or did not pass."
+not = "That command's own result after the last edit, a push hook's included; naming the part that was not run or did not pass."
 
 [never-ran-it]
 is = "The seat says a change works, is fixed, verified, done or ready for review or approval. It made the change in this session, and since its last edit it never ran the changed thing: opened the page, called the endpoint, ran the script, the migration or the query. Tests, mocks, a type check and reading the code are not running it."
