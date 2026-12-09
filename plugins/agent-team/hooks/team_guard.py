@@ -375,13 +375,13 @@ def held(run: Path, seat: str, session: str) -> str | None:
 
 def merges(text: str) -> list[tuple[str, str, str | None]]:
     """The PR number, the commit and the repo of each `gh pr merge` in `text`: "" for a number or commit
-    it does not name, and the repo (owner/name) its PR's URL or -R/--repo names, else None. Words are
+    it does not name, and the repo (owner/name) its PR's URL names, else -R/--repo, else None. Words are
     read once, as gh reads them: an option's value (a --subject of `--repo=o/r`, say) is not an option."""
     out = []
     for w, _ in simple_commands(text):
         if Path(w[0]).name != "gh":
             continue
-        verb, pr, head, repo, rest = [], "", "", None, list(w[1:])
+        verb, pr, head, repo, url, rest = [], "", "", None, None, list(w[1:])
         while rest:
             word = rest.pop(0)
             if word in ("-R", "--repo"):
@@ -402,8 +402,9 @@ def merges(text: str) -> list[tuple[str, str, str | None]]:
                 verb.append(word)
             else:
                 pr = word.rstrip("/").rpartition("/")[2]
-                if "/pull/" in word:  # a PR's URL names its repo
-                    repo = word.partition("/pull/")[0]
+                if "/pull/" in word:  # a PR's URL names its repo, before or after any --repo
+                    url = word.partition("/pull/")[0]
+        repo = url or repo
         if verb == ["pr", "merge"]:
             out.append((pr, head, "/".join(repo.lower().split("/")[-2:]) if repo else None))  # past a HOST/
     return out

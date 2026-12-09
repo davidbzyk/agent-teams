@@ -556,6 +556,9 @@ def test_a_slow_github_lets_the_seat_stop_inside_the_hooks_time(run, heard, monk
         ("gh pr merge -R other/x 7 --match-head-commit abc -b -Ro/r", False),
         ("gh pr merge 7 --match-head-commit abc --subject --repo=o/r", False),
         ("gh pr merge 7 --match-head-commit abc -t x -R o/r", True),
+        # gh merges the PR its URL names, whatever --repo says
+        ("gh pr merge https://github.com/o/r/pull/7 --repo other/x --match-head-commit abc", True),
+        ("gh pr merge --repo o/r https://github.com/other/x/pull/7 --match-head-commit abc", False),
     ],
 )
 def test_a_merge_needs_a_passing_ready_at_the_head_it_merges(run, hook, monkeypatch, command, passes):
