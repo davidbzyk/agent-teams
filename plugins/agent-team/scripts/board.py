@@ -399,7 +399,7 @@ def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
                 "marks": {},  # merged PR -> its rounds, follow-ups, regressions, points, grade and reason
                 "rounds": [],  # its recorded review rounds, on any of its PRs
                 "handoff": None,
-                "ran": None,  # its last real run that worked, since it was last reopened
+                "ran": None,  # its last real run, if that worked, since it was last reopened
                 "regressions": [],
                 "followups": 0,
                 "points": None,
@@ -437,8 +437,8 @@ def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
             t.update(state="done" if e.get("done") else "review", seat=None)
         elif op in ("drop", "reopen"):
             t.update(state="open", seat=None, ran=t["ran"] if op == "drop" else None)
-        elif op == "ran" and not e.get("code"):
-            t["ran"] = e
+        elif op == "ran":
+            t["ran"] = None if e.get("code") else e
         elif op == "block":
             # Runs recorded before 0.8.0 marked a question with the person's seat as the key.
             asks = e.get("human") or e.get(human.seat())

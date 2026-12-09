@@ -233,6 +233,9 @@ def test_a_pr_is_done_only_after_a_run_that_worked(run, capsys):
     assert b(run, "--seat", "agent2", "ran", "T1", "test -d . && true") == 0  # one quoted line
     assert b(run, "--seat", "agent2", "ran", "T1", "true", "--quick", "a b") == 0
     assert tickets(run)["T1"]["ran"]["text"] == "ran `true --quick 'a b'`: exit 0"
+    b(run, "--seat", "agent2", "ran", "T1", "false")  # it worked, and no longer does
+    assert b(run, "done", "T1", *ORCH) == 1
+    b(run, "--seat", "agent2", "ran", "T1", "true")
     assert b(run, "done", "T1", *ORCH) == 0
     assert held(run) == {}
     b(run, "reopen", "T1", "broken", *ORCH)
