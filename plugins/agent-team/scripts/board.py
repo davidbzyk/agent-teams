@@ -230,6 +230,8 @@ OP_TEXT = {
     "pr": "told its seat about a PR",
     "trunk": "default branch",
     "ready": "passed ready",
+    "clear": "clear on GitHub",
+    "pinged": "orchestrator told a PR is clear",
 }
 NO_TICKET = "-"  # the id of an event about a seat
 
@@ -3071,7 +3073,7 @@ NONE = '<div class="empty">none</div>'
 def clear_line(e: dict[str, Any], v: dict[str, Any]) -> str:
     """One row of the "Clear on GitHub" column: when, the PR and head, what is left, whether the
     orchestrator was told."""
-    told = "orchestrator told" if (e.get("pr"), e.get("head"), e.get("state")) in v["pinged"] else "not told yet"
+    told = "orchestrator told" if e.get("key") in v["pinged"] else "not told yet"
     return f"{local(e['ts'])} · {e.get('state')} · {e['text']} · head {str(e.get('head'))[:10]} · {told}"
 
 
@@ -3175,7 +3177,6 @@ def board_view(
     for s in seat_rows:
         s["mistakes"] = sum(m["for_seat"] == s["seat"] for m in called)
     trunks = {e.get("repo"): e for e in mine if e["op"] == "trunk"}  # each repo's last
-    clears = {e.get("pr"): e for e in mine if e["op"] == "clear"}  # each PR's last
     return {
         "run": run.name,
         "holds": holds_now(run, events),
@@ -3187,8 +3188,8 @@ def board_view(
         "gone": set() if live is None else {s for s in known if not open_now(s)},
         "tickets": tickets,
         "cols": columns(tickets),
-        "clear": sorted(clears.values(), key=lambda e: e["ts"], reverse=True)[:20],
-        "pinged": {(e.get("pr"), e.get("head"), e.get("state")) for e in mine if e["op"] == "pinged"},
+        "clear": sorted((e for e in mine if e["op"] == "clear"), key=lambda e: e["ts"], reverse=True),
+        "pinged": {e.get("key") for e in mine if e["op"] == "pinged"},
         "seats": seat_rows,
         "models": rc["models"],
         "prs": rc["prs"],
@@ -3626,8 +3627,10 @@ def render_html(v: dict[str, Any]) -> str:
             + f'{html_grades(m)}<td class="n">{med}</td></tr>'
         )
     again = "".join(f'<p class="sub quiet">{esc(line)}</p>' for line in repeats(v))
-    lines = "".join(f'<div class="t">{esc(clear_line(e, v))}</div>' for e in v["clear"])
-    cols = [f'<section class="col"><h2>{CLEAR} <span>{len(v["clear"])}</span></h2>{lines or NONE}</section>']
+    lines = [f'<div class="t">{esc(clear_line(e, v))}</div>' for e in v["clear"]]
+    rest = f'<details class="more"><summary>and {len(lines) - 20} more</summary>{"".join(lines[20:])}</details>'
+    body = "".join(lines[:20]) + (rest if len(lines) > 20 else "")  # folded like Done, all on the page
+    cols = [f'<section class="col"><h2>{CLEAR} <span>{len(lines)}</span></h2>{body or NONE}</section>']
     for key, heading in headings().items():
         rows = v["cols"][key][:20] if key in ("done", "later") else v["cols"][key]
         more = len(v["cols"][key]) - len(rows)

@@ -1,19 +1,22 @@
 #!/usr/bin/env python3
 """pr_queue: the run's watcher of a repo's PR queue, and the ping that tells the orchestrator.
 
-  pr_queue.py --run RUN_DIR [--once]
+  pr_queue.py --run RUN_DIR [--repo OWNER/NAME] [--once]
 
-Every minute it reads the repo's open PRs from GitHub in one query. The repo is $TEAM_REPO (OWNER/NAME),
-else the repo the run was started in. No model runs, and nothing is decided by one:
+Every minute it reads the repo's open PRs from GitHub in one query. The repo is --repo, else $TEAM_REPO
+(OWNER/NAME), else the repo the run was started in. No model runs, and nothing is decided by one:
 
-  1. A PR of the repo's own people is clear when GitHub is done with its head: it conflicts with its base, or a check failed, or
-     every check has finished and every review bot has reviewed the head (or ROUND has passed since the
-     head was committed, for a bot that never does). Each clear PR is written to the board's "Clear on
-     GitHub" column as a `clear` row: the PR, its head, what is left on it, and the time. Once per head
-     and state, so a push, or threads answered without one, clears it again.
+  1. A PR of the repo's own people (owner, member or collaborator: anyone can open one on a public repo,
+     and what reaches the orchestrator instructs it) is clear when GitHub is done with its head: it
+     conflicts with its base, or a check failed, or every check has finished and every review bot has
+     reviewed the head. A bot that never reviews holds it up for ROUND after the head was committed at
+     most, and a repo with no checks for NO_CHECKS. Each clear PR is written to the board's "Clear on
+     GitHub" column as a `clear` row: the PR, its head, its state, its open threads, what is left on it,
+     and the time. A new row whenever one of the head, the state or the open threads is not the PR's
+     last row's, so a push, threads answered or opened again, or a new thread clears it again.
   2. The ping: each `clear` row the orchestrator has not been told goes to it in one message, with what
-     the reviewers wrote on each open thread, and is recorded as a `pinged` row once the message has
-     gone. One that does not go is sent at the next minute.
+     the reviewers wrote on each open thread, and a `pinged` row with the same key is written once the
+     message has gone. One that does not go is sent at the next minute.
 
 A read GitHub refuses is asked again at the next minute. One per run; each launcher starts it, and it
 ends when the run's workspace is another run's.
@@ -27,6 +30,7 @@ import os
 import re
 import sys
 import time
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -47,19 +51,19 @@ QUEUE = (  # one line: gh passes it as a field
 )
 
 
-def repo_of(run: Path) -> str:
-    """$TEAM_REPO, else OWNER/NAME of the folder the run was started in."""
-    if os.environ.get("TEAM_REPO"):
-        return os.environ["TEAM_REPO"]
+def repo_of(run: Path, given: str | None) -> str:
+    """--repo, else $TEAM_REPO, else OWNER/NAME of the folder the run was started in."""
+    if given or os.environ.get("TEAM_REPO"):
+        return str(given or os.environ["TEAM_REPO"])
     home = str(board.roster_file(run).get("dir") or "")
     url = board.git(home, "remote", "get-url", "origin") if home else None
     if not url:
-        raise board.BoardError("no repo to watch: set TEAM_REPO=OWNER/NAME")
+        raise board.BoardError("no repo to watch: pass --repo or set TEAM_REPO=OWNER/NAME")
     return "/".join(re.split("[:/]", url.removesuffix(".git"))[-2:])
 
 
 def queue() -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """The default branch and every open PR of $GH_REPO."""
+    """The default branch and every open PR of $GH_REPO, each with its open threads' ids."""
     prs: list[dict[str, Any]] = []
     after: dict[str, str] = {}
     while True:
@@ -68,14 +72,14 @@ def queue() -> tuple[dict[str, Any], list[dict[str, Any]]]:
         prs += page.get("nodes") or []
         info = page.get("pageInfo") or {}
         if not info.get("hasNextPage"):
-            return got.get("defaultBranchRef") or {}, prs
+            break
         after = {"after": info["endCursor"]}
-
-
-def threads(pr: dict[str, Any]) -> list[str]:
-    if pr["reviewThreads"]["totalCount"] > 100:
-        return board.open_threads(pr["number"], None)
-    return [t["id"] for t in pr["reviewThreads"]["nodes"] if not t["isResolved"]]
+    for pr in prs:
+        t = pr["reviewThreads"]
+        pr["open"] = sorted(
+            board.open_threads(pr["number"], None) if t["totalCount"] > 100 else [n["id"] for n in t["nodes"] if not n["isResolved"]]
+        )  # fmt: skip
+    return got.get("defaultBranchRef") or {}, prs
 
 
 def clear(pr: dict[str, Any]) -> tuple[str, str] | None:
@@ -91,64 +95,63 @@ def clear(pr: dict[str, Any]) -> tuple[str, str] | None:
         return None
     if pr["mergeable"] == "UNKNOWN" or (pushed < minder.ROUND and not minder.reviewed(pr["number"], None)):
         return None
-    if n := len(threads(pr)):
-        return "threads", f"{board.plural(n, 'review thread')} open: fix every valid one in one push"
+    if pr["open"]:
+        return "threads", f"{board.plural(len(pr['open']), 'review thread')} open: fix every valid one in one push"
     return "clean", f"no open threads and checks done: run `board ready {pr['number']}`"
 
 
-def seen(events: list[dict[str, Any]], op: str, pr: int, head: str, state: str) -> bool:
-    return any(
-        e["op"] == op and e.get("pr") == pr and e.get("head") == head and e.get("state") == state for e in events
-    )
-
-
-def record(run: Path) -> None:
-    """Step 1: write each PR GitHub is done with to the board, once per head and state."""
+def ours(run: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Every event of the run's store (tickets carried from an earlier run are in it), and this run's."""
     run_id = board.store.store_for(run).run_id
-    events = [e for e in board.read_events(run)[0] if board.ours(e, run_id)]
-    ref, prs = queue()
-    minder.trunk(run, os.environ["GH_REPO"], ref, events)
-    for pr in prs:  # a stranger's PR is not watched: anyone can open one on a public repo
+    every = board.read_events(run)[0]
+    return every, [e for e in every if board.ours(e, run_id)]
+
+
+def record(run: Path, ref: dict[str, Any], prs: list[dict[str, Any]]) -> None:
+    """Step 1: write a row for each PR GitHub is done with, unless its last row says the same."""
+    mine = ours(run)[1]
+    minder.trunk(run, os.environ["GH_REPO"], ref, mine)
+    last = {e["pr"]: e for e in mine if e["op"] == "clear"}  # each PR's newest row
+    for pr in prs:  # a stranger's PR is not watched
         got = clear(pr) if minder.insider(pr) else None
-        if got and not seen(events, "clear", pr["number"], pr["headRefOid"], got[0]):
-            e = board.event(
-                "pr-queue", "clear", board.NO_TICKET, pr=pr["number"], head=pr["headRefOid"], state=got[0],
-                text=f"PR {pr['number']}: {got[1]}",
-            )  # fmt: skip
-            board.change(run, lambda _, e=e: [e])
-
-
-def ping(run: Path) -> None:
-    """Step 2: tell the orchestrator each clear row it has not been told."""
-    run_id = board.store.store_for(run).run_id
-    events = [e for e in board.read_events(run)[0] if board.ours(e, run_id)]
-    tickets = board.fold(events).values()
-    for e in [e for e in events if e["op"] == "clear"]:
-        if seen(events, "pinged", e["pr"], e["head"], e["state"]):
+        was = last.get(pr["number"]) or {}
+        if not got or (was.get("head"), was.get("state"), was.get("open", [])) == (pr["headRefOid"], got[0], pr["open"]):
             continue
+        e = board.event(
+            "pr-queue", "clear", board.NO_TICKET, pr=pr["number"], head=pr["headRefOid"], state=got[0],
+            open=pr["open"], key=uuid.uuid4().hex, text=f"PR {pr['number']}: {got[1]}",
+        )  # fmt: skip
+        board.change(run, lambda _, e=e: [e])
+
+
+def ping(run: Path, prs: list[dict[str, Any]]) -> None:
+    """Step 2: tell the orchestrator each clear row it has not been told."""
+    every, mine = ours(run)
+    told = {e.get("key") for e in mine if e["op"] == "pinged"}
+    tickets = board.fold(every).values()
+    for e in [e for e in mine if e["op"] == "clear" and e.get("key") not in told]:
         t = next((t for t in tickets if str(t["pr"]) == str(e["pr"])), None)
         whose = f"{t['id']}, {t['seat'] or t['owner']}'s" if t else "on no ticket"
         text = f"Clear on GitHub at {e['head'][:10]} ({board.local(e['ts'])}): {e['text']} ({whose})."
-        said = []
-        if e["state"] == "threads":
-            pr = next((p for p in queue()[1] if p["number"] == e["pr"] and p["headRefOid"] == e["head"]), None)
-            said = [minder.words(i, None) for i in threads(pr)] if pr else []
+        now = next((p for p in prs if p["number"] == e["pr"]), None)
+        said = [minder.words(i, None) for i in e.get("open") or [] if now and i in now["open"]]
         full = "\n\n".join([text, *said, *(["Check each against the code before it is acted on."] if said else [])])
         if minder.send(run, "orchestrator", full, by="pr-queue"):
-            done = board.event("pr-queue", "pinged", board.NO_TICKET, pr=e["pr"], head=e["head"], state=e["state"], text=text)
+            done = board.event("pr-queue", "pinged", board.NO_TICKET, pr=e["pr"], key=e["key"], text=text)
             board.change(run, lambda _, done=done: [done])
 
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="pr_queue.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--run", required=True)
+    p.add_argument("--repo", help="OWNER/NAME (default: $TEAM_REPO, else the run's repo)")
     p.add_argument("--once", action="store_true", help="read once and stop")
     args = p.parse_args(argv)
     run = Path(args.run).expanduser().resolve()
     if not run.is_dir():
         print(f"pr_queue: run folder {run} is missing", file=sys.stderr)
         return 2
-    os.environ["GH_REPO"] = repo_of(run)
+    os.environ["GH_REPO"] = repo_of(run, args.repo)
     (run / "locks").mkdir(exist_ok=True)
     with (run / "locks" / "pr_queue.lock").open("a") as lock:
         try:
@@ -160,8 +163,9 @@ def main(argv: list[str] | None = None) -> int:
             try:
                 if board.live_reading(run)[1]:
                     break
-                record(run)
-                ping(run)
+                ref, prs = queue()
+                record(run, ref, prs)
+                ping(run, prs)
             except (board.BoardError, pg.PgError, OSError) as e:  # asked again at the next read
                 minder.complain(f"pr_queue: {e}")
             if args.once:

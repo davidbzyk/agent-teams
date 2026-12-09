@@ -55,8 +55,10 @@ Record each round as it ends (the `report-cards` skill). A seat says a PR is rea
 **The PR queue tells you when GitHub is done.** `hooks/pr_queue.py`, started with the run, reads the repo's
 open PRs (`$TEAM_REPO`, else the run's repo) once a minute. Each PR whose head GitHub has finished with
 (every check done and every review bot reviewed, or a check failed, or a conflict) goes in the board's
-"Clear on GitHub" column with the time, and you get one message for it, with the open threads' text. Send
-that to the PR's seat with `team send <seat> -`: the seat has ended its turn and waits for it.
+"Clear on GitHub" column with the time, and you get one message for it, with the open threads' text. A
+review bot that never reviews holds a PR up for twenty minutes at most, and a repo with no checks for five.
+Pass the whole message to the PR's seat, on stdin to `team send <seat> -`: the seat has ended its turn and
+waits for it.
 
 **The defect-class stop.** At the second finding of one class on a ticket (`board finding`), the board
 refuses `take` and `ready`, and the plugin's hook refuses a push, until you record
