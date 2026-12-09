@@ -1,5 +1,7 @@
 # agent-teams
 
+![CodeRabbit Pull Request Reviews](https://img.shields.io/coderabbit/prs/github/davidbzyk/agent-teams?utm_source=oss&utm_medium=github&utm_campaign=davidbzyk%2Fagent-teams&labelColor=171717&color=FF570A&link=https%3A%2F%2Fcoderabbit.ai&label=CodeRabbit+Reviews)
+
 Run a mixed team of coding agents on one large change, or on a queue of GitHub or Linear issues, without losing track of who is doing what.
 
 Running subagents with minimal visibility doesn't always end well. Keeping them coordinated is the hard part: who holds which ticket, which seat went quiet an hour ago, whose PR is waiting on review, and which model actually did the work well. These two Claude Code plugins give the team a shared board, a message path between seats, and a record of every run. One orchestrator seat assigns the work and merges the PRs. You can switch tabs in cmux to see what they are up to. The orchestrator grades each agent so you can keep track of who does what best.
