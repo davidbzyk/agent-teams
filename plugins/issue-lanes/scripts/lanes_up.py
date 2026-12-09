@@ -511,11 +511,10 @@ def up(a: argparse.Namespace) -> int:
     }
     if orchestra.BOARD_TAB not in have:
         lines[orchestra.BOARD_TAB] = board_line(run, web, live)
-    if live and have and not run.exists():
-        print(
-            f"{len(have)} seats were started for another run: they stay on it until they are"
-            " closed and this runs again (--fresh does both)",
-            file=sys.stderr,
+    if live and have and not run.exists():  # its roster would take their seats from the run they are on
+        raise Error(
+            f"{len(have)} seats are running on another run: --fresh ends them and starts every seat"
+            f" on {run.name}, or pass that run's --run and --runs-root"
         )
 
     if a.dry_run:

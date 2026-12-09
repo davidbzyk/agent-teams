@@ -236,7 +236,12 @@ def test_a_run_with_a_store_keeps_its_record_in_postgres(on_pg, capsys):
     assert up(on_pg, "--fresh") == 0  # a new one
     newest = Path(capsys.readouterr().out.splitlines()[0])
     assert newest != run
-    assert up(on_pg, "--runs-root", str(on_pg["tmp"] / "elsewhere")) == 0  # another root, its own run
+    before = state(on_pg)
+    elsewhere = ("--runs-root", str(on_pg["tmp"] / "elsewhere"))
+    assert up(on_pg, *elsewhere) == 2  # its seats run on another run, which keeps them
+    assert "--fresh" in capsys.readouterr().err and state(on_pg) == before
+    assert lanes_up.store.store_for(newest).roster_data()["agents"]
+    assert up(on_pg, *elsewhere, "--fresh") == 0  # another root, its own run
     assert Path(capsys.readouterr().out.splitlines()[0]).parent == on_pg["tmp"] / "elsewhere"
 
 

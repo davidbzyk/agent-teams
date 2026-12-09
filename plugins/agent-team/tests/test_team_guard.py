@@ -126,6 +126,8 @@ def test_a_search_of_the_whole_machine_is_refused(run, checkout, command):
     "cd ~ && rg -g '*.py' needle", "cd ~ && fd -e py needle", "fd --base-directory / x", "fd --search-path=/ x",
     "fd --base-directory=~ x", "fd -C / x", "cd / && fd -- '--search-path=tmp'",
     "cd ~ && fd --base-directory /tmp --base-directory . x", "cd ~ && fd -C /tmp --base-directory=. x",
+    "fd --and -- --base-directory / needle", "cd ~ && fd --and --base-directory Projects", "fd -- -e . /",
+    "fd -HC / x", "fd -He py x /",
 ])  # fmt: skip
 def test_nor_by_another_way_in(run, checkout, command):
     wt = checkout / ".worktrees" / "wt"

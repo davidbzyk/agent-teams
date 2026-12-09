@@ -65,7 +65,10 @@ RG_VALUED = (*VALUED, "-t", "--type", "-T", "--type-not", "-g", "--glob", "--igl
              "--threads", "-M", "--max-columns", "-E", "--encoding", "--sort", "--sortr", "--type-add")  # fmt: skip
 FD_VALUED = ("-C", "-e", "--extension", "-E", "--exclude", "-t", "--type", "-d", "--max-depth", "--min-depth",
              "--exact-depth", "-j", "--threads", "-S", "--size", "--changed-within", "--changed-before", "-c",
-             "--color", "--base-directory")  # fmt: skip
+             "--color", "--base-directory", "--search-path", "--and", "-o", "--owner", "--format",
+             "--max-results", "--batch-size", "--path-separator", "--ignore-file", "--max-buffer-time",
+             "--changed-after", "--newer", "--older")  # fmt: skip
+FD_EXEC = ("-x", "--exec", "-X", "--exec-batch")  # the command after them runs to its `;`
 AG_VALUED = (*VALUED, "-G", "--file-search-regex", "--depth", "--ignore", "--ignore-dir")
 # each search tool: its options that give what it looks for, and those that take some other value
 SEARCH_OPTIONS = {"rg": (PATTERN, RG_VALUED), "fd": (("--search-path",), FD_VALUED), "ag": (("-g",), AG_VALUED)}
@@ -210,27 +213,44 @@ def searched(w: list[str], at: Path) -> list[Path]:
         return [] if "-maxdepth" in args else [place(a, at) for a in starts(args)]
     if not (name in SEARCHES or (name in GREPS and deep(args))):
         return []
+    if name == "fd":
+        return fd_searched(args, at)
     given, valued = SEARCH_OPTIONS.get(name, (PATTERN, VALUED))
-    if name == "fd":  # it searches from its last --base-directory, and only in each --search-path
-        head = args[: args.index("--")] if "--" in args else args  # after --, only what it looks for
-
-        def given_as(*options: str) -> list[str]:  # in the order they were given
-            got = []
-            for a, b in zip(head, [*head[1:], ""]):
-                if a in options:
-                    got.append(b)
-                elif "=" in a and a.partition("=")[0] in options:
-                    got.append(a.partition("=")[2])
-            return got
-
-        if bases := given_as("--base-directory", "-C"):
-            at = place(bases[-1], at)
-        if paths := given_as("--search-path"):
-            return [place(p, at) for p in paths]
     words = [a for before, a in zip(["", *args], args) if not a.startswith("-") and before not in (*given, *valued)]
     if not {*given, "--files"} & set(args):
         words = words[1:]  # the first is what it looks for
     return [p for a in words if a and (p := place(a, at)).exists()] if words else [at]
+
+
+def fd_searched(args: list[str], at: Path) -> list[Path]:
+    """The folders an fd command searches: read left to right as fd does, each option taking its value
+    first, so a value is never taken for an option or for `--`. It searches from its last
+    --base-directory, and only in each --search-path when it has one, else in each path after what it
+    looks for."""
+    bases, paths, words, i, ended = [], [], [], 0, False
+    while i < len(args):
+        a = args[i]
+        if ended or a == "-" or not a.startswith("-"):
+            words.append(a)
+        elif a == "--":
+            ended = True
+        elif a in FD_EXEC:
+            i = args.index(";", i + 1) if ";" in args[i + 1 :] else len(args)
+        elif a.startswith("--") and "=" in a:
+            option, _, value = a.partition("=")
+            bases += [value] if option == "--base-directory" else []
+            paths += [value] if option == "--search-path" else []
+        elif a in FD_VALUED or (not a.startswith("--") and f"-{a[-1]}" in FD_VALUED):  # -He py: -e takes py
+            value = args[i + 1] if i + 1 < len(args) else ""
+            bases += [value] if a in ("--base-directory", "-C") or a[-1] == "C" else []
+            paths += [value] if a == "--search-path" else []
+            i += 1
+        i += 1
+    if bases:
+        at = place(bases[-1], at)
+    if paths:
+        return [place(p, at) for p in paths]
+    return [p for a in words[1:] if a and (p := place(a, at)).exists()] if words[1:] else [at]
 
 
 def too_wide(path: Path, copies: bool) -> bool:
