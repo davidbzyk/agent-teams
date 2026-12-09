@@ -11,8 +11,10 @@ There it refuses:
   - a `git push` from a branch whose ticket is held by the defect-class stop (`board.py finding`),
     until the orchestrator records `board.py ruling <id> redesign`;
   - `gh pr merge` of a PR that did not pass `board ready` at the commit the command merges;
-  - what nothing undoes: deleting the home folder, one above it, `.claude` or a repo's `.git`; a forced
-    push to main or master, or deleting it; writing over a disk; and reading a private key;
+  - deleting a folder that is not in a git worktree, a main checkout's included, or one only a variable
+    names; a forced push to main or master, or deleting it; writing over a disk; reading a private key;
+  - searching the home folder, one above it or one right in it that is no repo, and, with `grep -r` or
+    `find`, a checkout that has worktrees in it: every copy of every file is read, and the machine crawls;
   - everything a held seat could ship (scripts/holds.py): an edit, a commit, a push, a PR opened or
     merged, a ticket assigned. A seat is held until it has opened the skills for its ticket in this
     session, which this hook sees it do, and while the orchestrator or the person has it stopped.
@@ -28,6 +30,7 @@ import os
 import subprocess
 import sys
 from collections.abc import Iterator
+from itertools import takewhile
 from pathlib import Path
 
 import calls
@@ -53,6 +56,7 @@ HEADLESS = {
 
 # git's options, before its verb, that take a value
 GIT_VALUES = ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--attr-source")
+GREPS, SEARCHES = {"grep", "egrep", "fgrep", "ugrep"}, {"rg", "ag", "fd"}  # with -r, and always
 DISKS = ("of=/dev/disk", "of=/dev/rdisk", "of=/dev/sd", "of=/dev/nvme")
 # `gh pr merge`'s options that take a value
 MERGE_VALUES = ("-b", "--body", "-F", "--body-file", "-t", "--subject", "-A", "--author-email")
@@ -137,25 +141,80 @@ def overwrites_main(args: list[str]) -> bool:
     return bool(ends & {"main", "master"})
 
 
-def ruins(text: str, cwd: str) -> str | None:
-    """What a command line would do that nothing undoes; None when it would do nothing like it."""
+def deep(args: list[str]) -> bool:
+    """Whether a command's options have it go through folders: -r or -R."""
+    return any(a == "--recursive" or (a[:1] == "-" and a[1:2] != "-" and "r" in a.lower()) for a in args)
+
+
+def starts(args: list[str]) -> list[str]:
+    """The folders a `find` goes through."""
+    args = [a for a in args if a not in ("-H", "-L", "-P")]
+    return list(takewhile(lambda a: not a.startswith(("-", "(", "!")), args)) or ["."]
+
+
+def deleted(w: list[str]) -> list[str]:
+    """What a command deletes whole folders of, as typed."""
+    name, args = Path(w[0]).name, w[1:]
+    if name == "rm" and deep(args):
+        return [a for a in args if not a.startswith("-")]
+    if name == "find" and ("-delete" in args or any(Path(a).name == "rm" for a in args)):
+        return starts(args)
+    if name == "git" and (words := git(w)[0])[:1] == ["clean"]:
+        return git(w)[1][-1:] or ["."]
+    return []
+
+
+def in_worktree(path: Path) -> bool:
+    """Whether `path` is a git worktree or something in one. A main checkout is none: its `.git` is a folder."""
+    real = path.parent.resolve() / path.name
+    marks = (p / ".git" for p in (real, *real.parents))
+    mark = next((m for m in marks if m.exists()), None)
+    return mark is not None and mark.is_file() and real != mark
+
+
+def searched(w: list[str], at: Path) -> list[Path]:
+    """The folders a command searches all of."""
+    name, args = Path(w[0]).name, w[1:]
+    if name == "find":
+        return [] if "-maxdepth" in args else [place(a, at) for a in starts(args)]
+    if not (name in SEARCHES or (name in GREPS and deep(args))):
+        return []
+    words = [a for a in args if not a.startswith("-")]
+    if not {"-e", "-f", "--files"} & set(args):
+        words = words[1:]  # the first is what it looks for
+    return [p for a in words if a and (p := place(a, at)).exists()] if words else [at]
+
+
+def too_wide(path: Path, copies: bool) -> bool:
+    """Whether a search of all of `path` takes in far more than a repo; with `copies`, one that reads the
+    worktrees in a checkout too."""
     home = Path.home()
+    if home.is_relative_to(path) or (path.parent == home and path.is_dir() and not (path / ".git").exists()):
+        return True
+    return copies and any((path / d).is_dir() for d in (".worktrees", ".claude/worktrees"))
+
+
+def never(text: str, cwd: str) -> str | None:
+    """Why no seat may run a command line; None when one may."""
     for w, at in located(text, cwd):
         name, args = Path(w[0]).name, w[1:]
-        paths = [place(a, at) for a in args if a and not a.startswith("-")]
-        deep = any(a == "--recursive" or (a[:1] == "-" and a[1:2] != "-" and "r" in a.lower()) for a in args)
-        if name in ("rm", "chmod", "chown") and deep:
-            for p in paths:
-                if home.is_relative_to(p) or p == home / ".claude" or p.name == ".git":
-                    return f"`{name}` on all of {p}"
+        for word in deleted(w):
+            path = place(word, at)
+            if not word or "$" in str(path):
+                return "deleting a folder only a variable names is refused in a team run: type its path"
+            if not in_worktree(path):
+                return f"deleting {path} is refused in a team run: a seat deletes folders only in a git worktree. Leave it"
+        for path in searched(w, at):
+            if too_wide(path, name not in SEARCHES):
+                return f"searching all of {path} is refused in a team run. Search your worktree, or a folder you name"
         if name == "git" and (words := git(w)[0])[:1] == ["push"] and overwrites_main(words[1:]):
-            return "a forced push to the main branch"
+            return "a forced push to the main branch is refused in a team run"
         if name.startswith("mkfs") or (name == "dd" and any(a.startswith(DISKS) for a in args)):
-            return "writing over a disk"
+            return "writing over a disk is refused in a team run"
         if name not in ("ls", "stat", "ssh", "ssh-add", "ssh-keygen", "scp", "sftp", "rsync"):
-            for p in paths:
-                if secret(p):
-                    return f"reading {p}"
+            for path in (place(a, at) for a in args if a and not a.startswith("-")):
+                if secret(path):
+                    return f"reading {path} is refused in a team run"
     return None
 
 
@@ -278,12 +337,15 @@ def main() -> int:
             "through the orchestrator, or do it in this session.",
         )
     text = str(call.given.get("command") or "") if tool == "Bash" else ""
-    never = ruins(text, call.cwd)
+    why = never(text, call.cwd)
     if tool in EDIT_TOOLS or tool == "Read":
         path = place(str(call.given.get("file_path") or ""), Path(call.cwd))
-        never = f"opening {path}" if secret(path) else None
-    if never:
-        return calls.deny(call, f"{never} is refused in a team run. If the work needs it, ask {board.human.name()}.")
+        why = f"opening {path} is refused in a team run" if secret(path) else None
+    if tool in ("Grep", "Glob"):
+        path = place(str(call.given.get("path") or call.given.get("file_path") or "."), Path(call.cwd))
+        why = f"searching all of {path} is refused in a team run. Search your worktree" if too_wide(path, False) else None
+    if why:
+        return calls.deny(call, f"{why}. If the work needs it, ask {board.human.name()}.")
     seat = os.environ.get("TEAM_SEAT")
     os.environ.setdefault("BOARD_LOCK_WAIT", "10")  # inside the hook's own time limit
     if seat:

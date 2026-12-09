@@ -237,7 +237,7 @@ Hooks are scripts a seat's CLI runs at set moments, so a rule does not depend on
 | When | What happens | File |
 | --- | --- | --- |
 | A session starts, or is cleared or compacted | The seat is told its name, who leads, which skills to read, which ticket it has, and what the team has already got wrong, in any run | `hooks/team_start.py` |
-| Before a tool runs | Refused: a subagent or workflow; a headless agent CLI (`claude -p`, `codex exec` and the like); a push past the defect-class stop; `gh pr merge` of a commit that did not pass `board ready`; anything a held seat could ship; what nothing undoes (deleting the home folder, one above it, `.claude` or a repo's `.git`; a forced push to main or master; writing over a disk; reading a private key) | `hooks/team_guard.py` |
+| Before a tool runs | Refused: a subagent or workflow; a headless agent CLI (`claude -p`, `codex exec` and the like); a push past the defect-class stop; `gh pr merge` of a commit that did not pass `board ready`; anything a held seat could ship; deleting a folder that is not in a git worktree; a forced push to main or master; writing over a disk; reading a private key; a search (`grep -r`, `rg`, `find`) of the home folder or above, or with `grep -r` or `find` of a checkout with worktrees in it | `hooks/team_guard.py` |
 | After a tool runs | Keys, tokens and passwords in the result are hidden before the model reads it (in Claude Code, not in what a failed command printed). A commit, a push, a PR opened or a ticket assigned starts the second AI | `hooks/team_after.py` |
 | A seat is about to end its turn | It is sent back, once, if its PR has open threads, a conflict or failing checks, a server it started is still up, or a warning has no answer. The second AI starts | `hooks/team_stop.py` |
 
@@ -287,7 +287,7 @@ A seat that breaks one of these rules is held until it fixes it. A hold is recor
 
 A PR that needs work and has no seat on it also comes before any new ticket.
 
-The hook reads commands and edit tools: a file changed by a shell command is not refused, but its commit and push are. What a script file does when a seat runs it is not read, and not refused. A board or a GitHub that cannot be read refuses nothing.
+The hook reads commands and edit tools: a file changed by a shell command is not refused, but its commit and push are. What a script file does when a seat runs it is not read, and not refused. Only `rm -r`, `find` and `git clean` are read as deleting a folder. A board or a GitHub that cannot be read refuses nothing.
 
 ### Assigning, handing off and reopening
 

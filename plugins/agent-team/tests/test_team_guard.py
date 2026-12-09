@@ -48,8 +48,6 @@ def test_outside_a_team_run_nothing_is_refused(run):
 
 
 @pytest.mark.parametrize("command", [
-    "rm -rf ~", "rm -fr $HOME/", "sudo rm -r /", "cd ~ && rm -rf *", "rm -rf ~/.claude", "rm -rf .git",
-    "rm -rf ../../../../../../../..", "chmod -R 777 ${HOME}",
     "git push --force origin main", "git push -f origin HEAD:master", "git push origin +main", "git push origin :main",
     "dd if=x of=/dev/disk2", "mkfs.ext4 /dev/sda1", "cat ~/.ssh/id_ed25519", "cp $HOME/.aws/credentials /tmp/x",
 ])  # fmt: skip
@@ -58,13 +56,66 @@ def test_what_nothing_undoes_is_refused(run, command):
     assert got and "is refused in a team run" in got["permissionDecisionReason"]
 
 
+@pytest.fixture
+def checkout(tmp_path):
+    """A main checkout with a worktree in it."""
+    main = tmp_path / "repo"
+    for d in (".git", "src", ".worktrees/wt/src"):
+        (main / d).mkdir(parents=True)
+    (main / ".worktrees" / "wt" / ".git").write_text("gitdir: x")
+    (main / ".worktrees" / "wt" / "out").symlink_to(main / "src")
+    return main
+
+
 @pytest.mark.parametrize("command", [
-    "rm -rf node_modules dist", "rm -rf /tmp/x ~/work/old", 'rm -rf "$(mktemp -d)"', "rm ~/notes.txt", "rm -rf .",
+    "rm -rf ~", "rm -fr $HOME/", "sudo rm -r /", "cd ~ && rm -rf *", "rm -rf ../..", "rm -rf /tmp/x", "rm -rf .git",
+    "rm -rf out/x", 'rm -rf "$DIR"', 'rm -rf "$(mktemp -d)"', "cd ../.. && rm -rf src",
+    "rm -rf src ../../src", "find ../../src -delete", "find ../.. -name x -exec rm {} +", "cd ../.. && git clean -fdx",
+])  # fmt: skip
+def test_a_folder_is_deleted_only_in_a_worktree(run, checkout, command):
+    got = guard(bash(command, str(checkout / ".worktrees" / "wt")), run)
+    assert got and "deleting" in got["permissionDecisionReason"]
+
+
+@pytest.mark.parametrize("command", [
+    "rm -rf src", "rm -rf *", "rm -rf ./src/*", "cd src && rm -rf ../src", "cd ../.. && rm -rf .worktrees/wt",
+    "find . -name '*.pyc' -delete", "git clean -fdx", "rm -f /tmp/x.log", "rm -rf out",
+])  # fmt: skip
+def test_in_one_it_is(run, checkout, command):
+    assert guard(bash(command, str(checkout / ".worktrees" / "wt")), run) is None
+
+
+@pytest.mark.parametrize("command", [
+    "grep -rn x /", "grep -R x ~", "rg x ~", "rg x /Users /", "cd ~ && rg x", "find / -name x", "find ~ -name x",
+    "fd x ~", "cd / && find . -name x", "cd ../.. && grep -rn x .", "find ../.. -name x",
+])  # fmt: skip
+def test_a_search_of_the_whole_machine_is_refused(run, checkout, command):
+    got = guard(bash(command, str(checkout / ".worktrees" / "wt")), run)
+    assert got and "searching all of" in got["permissionDecisionReason"]
+
+
+@pytest.mark.parametrize("command", [
+    "grep -rn x .", "grep -rn / src", "rg x", "rg -n x src", "rg x ../..", "grep x ~/notes", "find . -name x",
+    "ls -la ~ | grep x", "find ~ -maxdepth 1", "cd ../.. && grep -rn x src/*/tests",
+])  # fmt: skip
+def test_a_search_of_a_worktree_is_not(run, checkout, command):
+    assert guard(bash(command, str(checkout / ".worktrees" / "wt")), run) is None
+
+
+def test_nor_may_the_search_tools(run, checkout):
+    for tool in ("Grep", "Glob"):
+        call = {"tool_name": tool, "cwd": str(checkout), "tool_input": {"pattern": "x"}}
+        assert guard(call, run) is None
+        assert guard(call | {"cwd": str(Path.home())}, run)
+
+
+@pytest.mark.parametrize("command", [
+    "rm ~/notes.txt",
     "git push --force-with-lease origin fix-main", "git push origin main", "git push -u origin HEAD",
     "ssh -i ~/.ssh/id_ed25519 host", "cat ~/.ssh/id_ed25519.pub ~/.ssh/config", "dd if=/dev/zero of=/dev/null",
     "echo 'rm -rf ~'",
 ])  # fmt: skip
-def test_ordinary_cleaning_up_and_pushing_is_not(run, command):
+def test_ordinary_work_is_not(run, command):
     assert guard(bash(command, str(Path.home() / "work")), run) is None
 
 
