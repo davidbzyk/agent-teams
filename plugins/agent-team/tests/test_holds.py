@@ -557,6 +557,10 @@ def test_a_slow_github_lets_the_seat_stop_inside_the_hooks_time(run, heard, monk
         ("gh pr merge 7 --match-head-commit abc --subject --repo=o/r", False),
         ("gh pr merge 7 --match-head-commit abc -t x -R o/r", True),
         ("gh pr merge 7 -R=o/r --match-head-commit abc", True),
+        # short options bundle as gh reads them: the first that takes a value takes the rest
+        ("gh pr merge -sR o/r 7 --match-head-commit abc", True),
+        ("gh pr merge -dsRo/r 7 --match-head-commit=abc", True),
+        ("gh pr merge -tR o/r 7 --match-head-commit abc", False),  # a subject of "R"; o/r is the PR
         # gh merges the PR its URL names, whatever --repo says
         ("gh pr merge https://github.com/o/r/pull/7 --repo other/x --match-head-commit abc", True),
         ("gh pr merge --repo o/r https://github.com/other/x/pull/7 --match-head-commit abc", False),

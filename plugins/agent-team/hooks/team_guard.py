@@ -76,7 +76,9 @@ AG_VALUED = (*VALUED, "-G", "--file-search-regex", "--depth", "--ignore", "--ign
 SEARCH_OPTIONS = {"rg": (PATTERN, RG_VALUED), "fd": (("--search-path",), FD_VALUED), "ag": (("-g",), AG_VALUED)}
 DISKS = tuple(f"/dev/{d}" for d in ("disk", "rdisk", "sd", "nvme", "vd", "hd", "xvd", "mmcblk", "mapper"))
 # `gh pr merge`'s options that take a value
-MERGE_VALUES = ("-b", "--body", "-F", "--body-file", "-t", "--subject", "-A", "--author-email")
+# `gh pr merge`'s options that take a value, as gh's flag parser reads them
+MERGE_VALUES = ("--repo", "--match-head-commit", "--body", "--body-file", "--subject", "--author-email")
+MERGE_SHORT_VALUES = "RbFtA"  # -R repo, -b body, -F body file, -t subject, -A author email
 
 
 def headless(text: str) -> str | None:
@@ -384,19 +386,20 @@ def merges(text: str) -> list[tuple[str, str, str | None]]:
         verb, pr, head, repo, url, rest = [], "", "", None, None, list(w[1:])
         while rest:
             word = rest.pop(0)
-            if word in ("-R", "--repo"):
-                repo = rest.pop(0) if rest else ""
-            elif word.startswith("--repo="):
-                repo = word.partition("=")[2]
-            elif word in MERGE_VALUES:
-                rest = rest[1:]
-            elif word.startswith("-R"):
-                repo = word[2:].removeprefix("=")  # -Ro/r or -R=o/r
-            elif word == "--match-head-commit":
-                head = rest.pop(0) if rest else ""
-            elif word.startswith("--match-head-commit="):
-                head = word.partition("=")[2]
-            elif word.startswith("-"):
+            if word.startswith("--") and word != "--":  # --name, --name=value or --name value
+                name, eq, value = word.partition("=")
+                if name in MERGE_VALUES and not eq:
+                    value = rest.pop(0) if rest else ""
+                if name == "--repo":
+                    repo = value
+                elif name == "--match-head-commit":
+                    head = value
+            elif word.startswith("-") and len(word) > 1:  # short options bundled: -s, -sR o/r, -Ro/r, -R=o/r
+                at = next((i for i, c in enumerate(word) if i and c in MERGE_SHORT_VALUES), 0)
+                if at:
+                    value = word[at + 1 :].removeprefix("=") or (rest.pop(0) if rest else "")
+                    repo = value if word[at] == "R" else repo
+            elif word == "--":
                 continue
             elif len(verb) < 2:
                 verb.append(word)
