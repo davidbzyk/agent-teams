@@ -38,6 +38,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import board
 import minder
 import pg
+import team
 
 EVERY = 60  # seconds between reads
 NO_CHECKS = 300  # seconds after a push before "no checks" means the repo has none
@@ -132,9 +133,12 @@ def record(run: Path, ref: dict[str, Any], prs: list[dict[str, Any]]) -> None:
 
 
 def lead(run: Path) -> str:
-    """The roster's orchestrator: a lineup may give it another tab name."""
-    agents = board.roster_file(run).get("agents") or {}
-    return next((n for n, a in agents.items() if a.get("role") == "orchestrator"), "orchestrator")
+    """The roster's orchestrator tab, read as `team send` reads the roster: a lineup may name it otherwise."""
+    try:
+        agents = team.parse_roster(board.store.store_for(run).roster_data()).agents
+    except team.TeamError:
+        return "orchestrator"
+    return next((a.tab for a in agents if a.role == "orchestrator"), "orchestrator")
 
 
 def ping(run: Path, prs: list[dict[str, Any]]) -> None:
