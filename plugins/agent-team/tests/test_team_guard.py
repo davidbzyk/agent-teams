@@ -123,7 +123,7 @@ def test_a_search_of_the_whole_machine_is_refused(run, checkout, command):
 
 @pytest.mark.parametrize("command", [
     "cd ~ && rg -e x", "find -- /", "grep -rn x ..", "grep -rn x up", "cd ~ && rg --type py needle",
-    "cd ~ && rg -g '*.py' needle",
+    "cd ~ && rg -g '*.py' needle", "cd ~ && fd -e py needle",
 ])  # fmt: skip
 def test_nor_by_another_way_in(run, checkout, command):
     wt = checkout / ".worktrees" / "wt"

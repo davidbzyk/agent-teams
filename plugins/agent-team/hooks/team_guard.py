@@ -63,6 +63,12 @@ PATTERN = ("-e", "-f", "--regexp", "--file")  # their options that take what it 
 VALUED = ("-m", "--max-count", "-A", "-B", "-C", "--context", "-d", "--include", "--exclude", "--exclude-dir")
 RG_VALUED = (*VALUED, "-t", "--type", "-T", "--type-not", "-g", "--glob", "--iglob", "--max-depth", "-j",
              "--threads", "-M", "--max-columns", "-E", "--encoding", "--sort", "--sortr", "--type-add")  # fmt: skip
+FD_VALUED = ("-e", "--extension", "-E", "--exclude", "-t", "--type", "-d", "--max-depth", "--min-depth",
+             "--exact-depth", "-j", "--threads", "-S", "--size", "--changed-within", "--changed-before", "-c",
+             "--color", "--base-directory")  # fmt: skip
+AG_VALUED = (*VALUED, "-G", "--file-search-regex", "--depth", "--ignore", "--ignore-dir")
+# each search tool: its options that give what it looks for, and those that take some other value
+SEARCH_OPTIONS = {"rg": (PATTERN, RG_VALUED), "fd": (("--search-path",), FD_VALUED), "ag": (("-g",), AG_VALUED)}
 DISKS = tuple(f"/dev/{d}" for d in ("disk", "rdisk", "sd", "nvme", "vd", "hd", "xvd", "mmcblk", "mapper"))
 # `gh pr merge`'s options that take a value
 MERGE_VALUES = ("-b", "--body", "-F", "--body-file", "-t", "--subject", "-A", "--author-email")
@@ -204,9 +210,11 @@ def searched(w: list[str], at: Path) -> list[Path]:
         return [] if "-maxdepth" in args else [place(a, at) for a in starts(args)]
     if not (name in SEARCHES or (name in GREPS and deep(args))):
         return []
-    valued = (*PATTERN, *(RG_VALUED if name in SEARCHES else VALUED))
-    words = [a for before, a in zip(["", *args], args) if not a.startswith("-") and before not in valued]
-    if not {*PATTERN, "--files"} & set(args):
+    given, valued = SEARCH_OPTIONS.get(name, (PATTERN, VALUED))
+    if name == "fd" and "--search-path" in args:  # its paths are only those named so
+        return [place(b, at) for a, b in zip(args, args[1:]) if a == "--search-path"]
+    words = [a for before, a in zip(["", *args], args) if not a.startswith("-") and before not in (*given, *valued)]
+    if not {*given, "--files"} & set(args):
         words = words[1:]  # the first is what it looks for
     return [p for a in words if a and (p := place(a, at)).exists()] if words else [at]
 
