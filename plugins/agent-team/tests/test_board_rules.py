@@ -830,7 +830,7 @@ def test_ready_without_repeats_and_says_when_a_bot_left_no_comment(run, monkeypa
 def test_ready_refuses_a_without_that_names_no_bot_on_the_pr(run, monkeypatch, capsys):
     ready_github(monkeypatch, [], "SUCCESS", "SUCCESS")
     assert b(run, "ready", "7", "--without", "typo-bot") == 1
-    assert "--without typo-bot: not a bot that reviewed, commented or ran checks on PR 7 (those that did: review-bot)" in capsys.readouterr().err  # fmt: skip
+    assert "--without typo-bot: not a bot that reviewed or commented on PR 7 (those that did: review-bot)" in capsys.readouterr().err  # fmt: skip
 
 
 def test_ready_without_does_not_skip_that_bots_open_threads(run, monkeypatch, capsys):
