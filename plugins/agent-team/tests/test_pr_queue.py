@@ -66,8 +66,9 @@ def test_a_pr_on_none_of_the_runs_tickets_writes_no_row(monkeypatch, tmp_path):
 
 def test_an_unpinged_row_for_a_pr_on_no_ticket_is_not_sent(monkeypatch, tmp_path):
     """A row written before the watcher only watched its own tickets, and not yet sent, stays unsent."""
-    row = {"op": "clear", "pr": 8, "head": "a" * 40, "ts": "2026-12-09T15:56:36+00:00", "open": [], "key": "k8", "text": "PR 8: left"}
+    row = {"op": "clear", "pr": 8, "head": "a" * 40, "ts": "2026-12-09T15:56:36+00:00", "open": [], "key": "k8", "text": "PR 8: left", "repo": "o/r"}
     sent: list[str] = []
+    monkeypatch.setenv("GH_REPO", "o/r")
     monkeypatch.setattr(pr_queue, "ours", lambda run: ([row], [row]))
     monkeypatch.setattr(pr_queue.board, "fold", lambda events: {})
     monkeypatch.setattr(pr_queue, "ticket", lambda run, tickets, n, branch: None)
@@ -147,3 +148,28 @@ def test_the_watched_repo_is_read_again_at_each_read(monkeypatch, tmp_path):
     monkeypatch.setattr(pr_queue.minder, "complain", said.append)
     assert pr_queue.main(["--run", str(tmp_path)]) == 0
     assert seen == ["o/a", "o/b"] and len(said) == 1 and "no repo to watch" in said[0]
+
+
+def test_a_row_of_another_repo_neither_hides_nor_stands_for_this_ones(monkeypatch, tmp_path):
+    """A run's watcher can move to another repo; PR numbers repeat across repos."""
+    old = {"op": "clear", "pr": 7, "head": "a", "state": "threads", "open": ["t1"], "key": "k1", "text": "PR 7: left",
+           "ts": "2026-12-09T15:56:36+00:00", "repo": "other/x"}  # fmt: skip
+    log, sent = [old], []
+    monkeypatch.setenv("GH_REPO", "o/r")
+    monkeypatch.setattr(pr_queue, "ours", lambda run: (log, log))
+    monkeypatch.setattr(pr_queue.minder, "trunk", lambda *a: None)
+    monkeypatch.setattr(pr_queue.minder, "insider", lambda pr: True)
+    monkeypatch.setattr(pr_queue, "clear", lambda pr: (pr["state"], "left"))
+    monkeypatch.setattr(pr_queue, "ticket", lambda run, tickets, n, branch: {"id": "T", "seat": "agent1", "owner": None})
+    monkeypatch.setattr(pr_queue.board, "fold", lambda events: {})
+    monkeypatch.setattr(pr_queue, "lead", lambda run: "orchestrator")
+    monkeypatch.setattr(pr_queue.minder, "send", lambda run, to, text, by: sent.append(text) or True)
+    monkeypatch.setattr(pr_queue.minder, "words", lambda thread, repo: f"what {thread} says")
+    monkeypatch.setattr(pr_queue.board, "change", lambda run, fn: log.extend(fn(None)))
+    pr_queue.ping(tmp_path, [{"number": 7, "headRefName": "b7", "open": ["t1"]}])
+    assert sent == []  # other/x's row is not news about o/r's PR 7
+    pr = {"number": 7, "headRefName": "b7", "headRefOid": "a", "state": "threads", "open": ["t1"]}
+    pr_queue.record(tmp_path, {}, [pr])  # the same head, state and threads, in this repo
+    assert [e.get("repo") for e in log if e["op"] == "clear"] == ["other/x", "o/r"]
+    pr_queue.ping(tmp_path, [pr])
+    assert len(sent) == 1 and sent[0].startswith("Clear on GitHub at a")

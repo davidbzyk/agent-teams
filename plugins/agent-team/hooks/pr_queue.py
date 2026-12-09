@@ -12,7 +12,7 @@ Every minute it reads the repo's open PRs from GitHub in one query. The repo is 
      conflicts with its base, or a check failed, or every check has finished and every review bot has
      reviewed the head. A bot that never reviews holds it up for ROUND after the head was committed at
      most, and a repo with no checks for NO_CHECKS. Each clear PR is written to the board's "Clear on
-     GitHub" column as a `clear` row: the PR, its head, its state, its open threads, what is left on it,
+     GitHub" column as a `clear` row: the PR and its repo, its head, its state, its open threads, what is left on it,
      and the time. A new row whenever one of the head, the state or the open threads is not the PR's
      last row's, so a push, threads answered or opened again, or a new thread clears it again.
   2. The ping: each `clear` row the orchestrator has not been told goes to it in one message, with what
@@ -124,7 +124,8 @@ def record(run: Path, ref: dict[str, Any], prs: list[dict[str, Any]]) -> None:
     every, mine = ours(run)
     minder.trunk(run, os.environ["GH_REPO"], ref, mine)
     tickets = board.fold(every).values()
-    last = {e["pr"]: e for e in mine if e["op"] == "clear"}  # each PR's newest row
+    here = os.environ["GH_REPO"].lower()  # PR numbers repeat across repos, and a run's repo can move
+    last = {e["pr"]: e for e in mine if e["op"] == "clear" and e.get("repo") == here}  # each PR's newest row
     for pr in prs:  # a stranger's PR is not watched, nor one on no ticket of this run: teams share a repo
         got = clear(pr) if minder.insider(pr) and ticket(run, tickets, pr["number"], pr["headRefName"]) else None
         was = last.get(pr["number"]) or {}
@@ -132,7 +133,7 @@ def record(run: Path, ref: dict[str, Any], prs: list[dict[str, Any]]) -> None:
             continue
         e = board.event(
             "pr-queue", "clear", board.NO_TICKET, pr=pr["number"], head=pr["headRefOid"], state=got[0],
-            open=pr["open"], key=uuid.uuid4().hex, text=f"PR {pr['number']}: {got[1]}",
+            open=pr["open"], key=uuid.uuid4().hex, text=f"PR {pr['number']}: {got[1]}", repo=here,
         )  # fmt: skip
         board.change(run, lambda _, e=e: [e])
 
@@ -167,7 +168,8 @@ def ping(run: Path, prs: list[dict[str, Any]]) -> None:
     every, mine = ours(run)
     told = {e.get("key") for e in mine if e["op"] == "pinged"}
     tickets = board.fold(every).values()
-    for e in [e for e in mine if e["op"] == "clear" and e.get("key") not in told]:
+    here = os.environ["GH_REPO"].lower()  # a row of another repo waits until that repo is watched again
+    for e in [e for e in mine if e["op"] == "clear" and e.get("repo") == here and e.get("key") not in told]:
         now = next((p for p in prs if p["number"] == e["pr"]), None)
         t = ticket(run, tickets, e["pr"], now and now["headRefName"])
         if not t:  # a row written before the queue watched only the run's tickets: another team's PR
