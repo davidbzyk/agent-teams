@@ -18,6 +18,13 @@ def make(tmp: Path, dsn: str, run_id: str, team: str = "mac") -> store.PgStore:
     return store.new_run(tmp / run_id, dsn, team, run_id, tmp / f"{team}.lock")
 
 
+def test_a_run_the_database_will_not_take_leaves_no_folder(tmp_path, pg_dsn):
+    make(tmp_path, pg_dsn, "r1")
+    with pytest.raises(store.pg.PgError):
+        store.new_run(tmp_path / "again", pg_dsn, "mac", "r1", tmp_path / "mac.lock")  # its id is taken
+    assert not (tmp_path / "again").exists()
+
+
 def test_comments_are_kept_in_order_per_ticket(tmp_path, pg_dsn):
     s = make(tmp_path, pg_dsn, "r1")
     s.append_comment("T1", "user", "Use the newest-first sort")

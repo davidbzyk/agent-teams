@@ -271,17 +271,20 @@ def store_for(run: Path) -> FileStore | PgStore:
 
 def new_run(scratch: Path, dsn: str, team: str, run_id: str, lock: Path,
             roster_top: dict[str, Any] | None = None) -> PgStore:
-    """Make a Postgres-backed run: its scratch folder, store.json, msgs/, and its `runs` row."""
-    scratch.mkdir(parents=True, exist_ok=False)
-    (scratch / "msgs").mkdir()
+    """Make a Postgres-backed run: its `runs` row, then its scratch folder, store.json and msgs/. The
+    row comes first, so a run the database would not take leaves no folder to be mistaken for one."""
+    if scratch.exists():
+        raise FileExistsError(f"{scratch} already exists")
     lock.parent.mkdir(parents=True, exist_ok=True)
-    write_atomic(scratch / STORE_FILE, json.dumps(
-        {"store": dsn, "team": team, "run": run_id, "lock": str(lock)}, indent=2) + "\n")
     s = PgStore(scratch, dsn, team, run_id, lock)
     s._run(
         "insert into runs (id, team, scratch, roster) values (:'run', :'team', :'scratch', :'top'::jsonb);",
         scratch=str(scratch), top=json.dumps(roster_top or {}),
     )
+    scratch.mkdir(parents=True)
+    (scratch / "msgs").mkdir()
+    write_atomic(scratch / STORE_FILE, json.dumps(
+        {"store": dsn, "team": team, "run": run_id, "lock": str(lock)}, indent=2) + "\n")
     return s
 
 

@@ -488,6 +488,7 @@ def up(a: argparse.Namespace) -> int:
         raise Error(f"run {run.name} is already in the database; pass another --run")
     if a.fresh:
         if not a.dry_run:
+            prepare_run(run, raw, opts)  # made, in the database too, before a seat is ended
             for tab in sorted(have):  # closing a session ends its seat
                 lanes.close(tab)
             old = orchestra.find_workspace(cmux_tree(cm), title)

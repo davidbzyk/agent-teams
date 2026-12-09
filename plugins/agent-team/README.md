@@ -317,6 +317,8 @@ Seats read their skills by path, whatever their CLI. The skills are sorted by wh
 | Issue lanes | `http://<Mac's tailnet name>:8799/`, or `http://127.0.0.1:8799/` without Tailscale, and `board.py show` in the `board` tab | devices on your tailnet, or this Mac alone | yes |
 | Alert triage | the same, on port 8798 | the same | yes |
 
+Issue lanes or alert triage with `store` taken out of their lineup keep their board in the run folder: it is at `/board.html` on the same address, with no comments.
+
 The board shows tickets by state (Taken, Waiting on <your name>, Blocked, Ready to take, In review, Not ready yet, Done), each seat's ticket and how long it has been quiet, report cards per seat and per model, and each PR's review rounds. It reloads every 10 seconds, and restarts itself when the plugin's scripts change. In a terminal: `board.py --run <run folder> show` and `board.py --run <run folder> cards`.
 
 On a Postgres board, every ticket has a comment box. A comment (up to 2000 characters) is saved first, then sent as one line to the seat holding the ticket, the seat that put it in review, or else the orchestrator. If the seat cannot be messaged, the page says why and the comment stays saved. Seats see a ticket's last 10 comments when they take it.

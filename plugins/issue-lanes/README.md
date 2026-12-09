@@ -35,7 +35,7 @@ Requirements: macOS with cmux, Postgres, `tmux`, `python3` 3.14 or newer, `gh` l
 
 ## Runs and the board
 
-Runs live under `$TEAM_RUNS_ROOT`, else `~/.local/state/agent-team/lanes/runs`. The record is in Postgres, in the same database as the Mac team's (the lineup's `store`); make it once per Mac with `plugins/agent-team/launch/mac --setup-db`. A lane asks you a question by blocking its ticket with `--human`. The `board` tab runs `board.py show` every 15 seconds, and serves the live board, where you can comment on any ticket, at `http://<this Mac's tailnet name>:8799/` for any device on your tailnet, or at `http://127.0.0.1:8799/` without Tailscale. Take `store` out of the lineup to keep the record in the run folder's files instead, with no comments.
+Runs live under `$TEAM_RUNS_ROOT`, else `~/.local/state/agent-team/lanes/runs`. The record is in Postgres, in the same database as the Mac team's (the lineup's `store`); make it once per Mac with `plugins/agent-team/launch/mac --setup-db`. A lane asks you a question by blocking its ticket with `--human`. The `board` tab runs `board.py show` every 15 seconds, and serves the live board, where you can comment on any ticket, at `http://<this Mac's tailnet name>:8799/` for any device on your tailnet, or at `http://127.0.0.1:8799/` without Tailscale. Take `store` out of the lineup to keep the record in the run folder's files instead, with no comments. Switch either way with `--fresh`: it ends the running seats and their workspace, then starts every seat on the new run. Without it, seats still running stay on the old run while the ones it starts go on the new one.
 
 | Option | What it does |
 |---|---|

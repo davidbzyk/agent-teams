@@ -299,6 +299,19 @@ def test_fresh_ends_no_seat_when_the_database_will_not_take_the_run(on_pg, capsy
     assert state(on_pg) == before
 
 
+def test_fresh_ends_no_seat_when_the_database_reads_but_will_not_write(on_pg, capsys, monkeypatch):
+    assert up(on_pg) == 0
+    before = state(on_pg)
+
+    def refused(*_a, **_k):
+        raise lanes_up.store.pg.PgError("permission denied for table runs")
+
+    monkeypatch.setattr(lanes_up.store, "new_run", refused)
+    assert up(on_pg, "--fresh") == 2
+    assert "permission denied" in capsys.readouterr().err
+    assert state(on_pg) == before
+
+
 def test_the_start_line_is_typed_into_each_new_session(env, capsys):
     assert up(env) == 0
     run = Path(capsys.readouterr().out.splitlines()[0])
