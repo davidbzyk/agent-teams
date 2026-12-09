@@ -234,7 +234,10 @@ def test_a_run_with_a_store_keeps_its_record_in_postgres(on_pg, capsys):
     assert up(on_pg) == 0  # again: the same run
     assert Path(capsys.readouterr().out.splitlines()[0]) == run
     assert up(on_pg, "--fresh") == 0  # a new one
-    assert Path(capsys.readouterr().out.splitlines()[0]) != run
+    newest = Path(capsys.readouterr().out.splitlines()[0])
+    assert newest != run
+    assert up(on_pg, "--runs-root", str(on_pg["tmp"] / "elsewhere")) == 0  # another root, its own run
+    assert Path(capsys.readouterr().out.splitlines()[0]).parent == on_pg["tmp"] / "elsewhere"
 
 
 def test_its_seats_started_by_hand_are_on_record_there_too(on_pg, capsys):

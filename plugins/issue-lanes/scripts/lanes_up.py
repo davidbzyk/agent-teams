@@ -233,7 +233,7 @@ def pick_run(root: Path, name: str | None, title: str, tag: str, opts: dict[str,
     if name:
         return root / team.safe_name(name)
     if dsn := opts["store"]:
-        return store.run_for_lanes(dsn, opts["team"], title) or on_files(root, title) or new_name(root, tag, opts)
+        return store.run_for_lanes(dsn, opts["team"], title, root) or on_files(root, title) or new_name(root, tag, opts)
     return on_files(root, title) or new_name(root, tag, opts)
 
 
