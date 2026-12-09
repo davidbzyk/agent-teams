@@ -4,7 +4,7 @@
   pr_queue.py --run RUN_DIR [--repo OWNER/NAME] [--once]
 
 Every minute it reads the repo's open PRs from GitHub in one query. The repo is --repo, else $TEAM_REPO
-(OWNER/NAME), else the repo the run was started in. No model runs, and nothing is decided by one:
+(OWNER/NAME), else the repo the run was started in, found again at each read. No model runs, and nothing is decided by one:
 
   1. A PR on one of the run's tickets (teams that share a repo each read every PR in it), of the repo's
      own people (owner, member or collaborator: anyone can open one on a public repo, and what reaches
@@ -17,7 +17,8 @@ Every minute it reads the repo's open PRs from GitHub in one query. The repo is 
      last row's, so a push, threads answered or opened again, or a new thread clears it again.
   2. The ping: each `clear` row the orchestrator has not been told goes to it in one message, with what
      the reviewers wrote on each open thread, and a `pinged` row with the same key is written once the
-     message has gone. One that does not go is sent at the next minute.
+     message has gone. One that does not go is sent at the next minute. Only a bot's words and those of
+     a person who can push to the repo are passed on.
 
 A read GitHub refuses is asked again at the next minute. One per run; each launcher starts it, and it
 ends when the run's workspace is another run's.
@@ -191,7 +192,6 @@ def main(argv: list[str] | None = None) -> int:
     if not run.is_dir():
         print(f"pr_queue: run folder {run} is missing", file=sys.stderr)
         return 2
-    os.environ["GH_REPO"] = repo_of(run, args.repo)
     (run / "locks").mkdir(exist_ok=True)
     with (run / "locks" / "pr_queue.lock").open("a") as lock:
         try:
@@ -203,6 +203,7 @@ def main(argv: list[str] | None = None) -> int:
             try:
                 if board.live_reading(run)[1]:
                     break
+                os.environ["GH_REPO"] = repo_of(run, args.repo)  # each read: a routing refresh can move the run
                 ref, prs = queue()
                 record(run, ref, prs)
                 ping(run, prs)
