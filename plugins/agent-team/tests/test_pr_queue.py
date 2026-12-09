@@ -53,3 +53,44 @@ def test_a_read_that_changes_nothing_writes_no_row(monkeypatch, tmp_path):
     assert rows(monkeypatch, tmp_path, [("a", "threads", ["t1"])] * 2) == [
         ("a", "threads", ["t1"])
     ]
+
+
+def match(monkeypatch, tickets, repos):
+    """The ticket ticket() picks for PR 7 of o/r, with each folder's repo as given and the run in /home."""
+    monkeypatch.setenv("GH_REPO", "o/r")
+    monkeypatch.setattr(pr_queue.board, "roster_file", lambda run: {"dir": "/home"})
+    monkeypatch.setattr(
+        pr_queue.board,
+        "workdir",
+        lambda t: t["worktree"] if t["worktree"] in repos else None,
+    )
+    monkeypatch.setattr(pr_queue, "slug", lambda cwd: repos.get(cwd))
+    t = pr_queue.ticket(Path("run"), tickets, 7)
+    return t and t["id"]
+
+
+def test_a_ticket_in_another_repo_with_the_same_pr_number_is_not_it(monkeypatch):
+    tickets = [
+        {"id": "A", "pr": 7, "worktree": "/a"},
+        {"id": "B", "pr": 7, "worktree": "/b"},
+    ]
+    assert match(monkeypatch, tickets, {"/a": "o/other", "/b": "o/r"}) == "B"
+    assert match(monkeypatch, tickets[:1], {"/a": "o/other"}) is None
+
+
+def test_a_ticket_whose_worktree_is_gone_is_not_matched_through_the_run_folder(
+    monkeypatch,
+):
+    assert (
+        match(
+            monkeypatch, [{"id": "A", "pr": 7, "worktree": "/gone"}], {"/home": "o/r"}
+        )
+        is None
+    )
+
+
+def test_a_ticket_with_no_worktree_is_matched_through_the_run_folder(monkeypatch):
+    assert (
+        match(monkeypatch, [{"id": "A", "pr": 7, "worktree": None}], {"/home": "o/r"})
+        == "A"
+    )
