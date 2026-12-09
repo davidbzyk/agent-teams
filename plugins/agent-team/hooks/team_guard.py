@@ -391,7 +391,7 @@ def merges(text: str) -> list[tuple[str, str, str | None]]:
             elif word in MERGE_VALUES:
                 rest = rest[1:]
             elif word.startswith("-R"):
-                repo = word[2:]
+                repo = word[2:].removeprefix("=")  # -Ro/r or -R=o/r
             elif word == "--match-head-commit":
                 head = rest.pop(0) if rest else ""
             elif word.startswith("--match-head-commit="):
