@@ -373,41 +373,39 @@ def held(run: Path, seat: str, session: str) -> str | None:
     return f"{stop.get('text')} (stopped by {stop['by']}; {who} ends it with `board release {seat}`)"
 
 
-def named_repo(words: list[str]) -> str | None:
-    """owner/name of the repo a gh command's words name with -R or --repo, or None."""
-    found = None
-    for before, word in zip(["", *words], words):
-        if before in ("-R", "--repo"):
-            found = word
-        elif word.startswith("--repo="):
-            found = word.partition("=")[2]
-        elif word.startswith("-R") and word != "-R":
-            found = word[2:]
-    return "/".join(found.lower().split("/")[-2:]) if found else None  # past a HOST/
-
-
 def merges(text: str) -> list[tuple[str, str, str | None]]:
     """The PR number, the commit and the repo of each `gh pr merge` in `text`: "" for a number or commit
-    it does not name, and the repo (owner/name) its PR's URL or --repo names, else None."""
+    it does not name, and the repo (owner/name) its PR's URL or -R/--repo names, else None. Words are
+    read once, as gh reads them: an option's value (a --subject of `--repo=o/r`, say) is not an option."""
     out = []
     for w, _ in simple_commands(text):
-        words = no_repo(w[1:])
-        if Path(w[0]).name != "gh" or words[:2] != ["pr", "merge"]:
+        if Path(w[0]).name != "gh":
             continue
-        pr, head, repo, rest = "", "", named_repo(w[1:]), words[2:]
+        verb, pr, head, repo, rest = [], "", "", None, list(w[1:])
         while rest:
             word = rest.pop(0)
-            if word == "--match-head-commit":
+            if word in ("-R", "--repo"):
+                repo = rest.pop(0) if rest else ""
+            elif word.startswith("--repo="):
+                repo = word.partition("=")[2]
+            elif word in MERGE_VALUES:
+                rest = rest[1:]
+            elif word.startswith("-R"):
+                repo = word[2:]
+            elif word == "--match-head-commit":
                 head = rest.pop(0) if rest else ""
             elif word.startswith("--match-head-commit="):
                 head = word.partition("=")[2]
-            elif word in MERGE_VALUES:
-                rest = rest[1:]
-            elif not word.startswith("-"):
+            elif word.startswith("-"):
+                continue
+            elif len(verb) < 2:
+                verb.append(word)
+            else:
                 pr = word.rstrip("/").rpartition("/")[2]
                 if "/pull/" in word:  # a PR's URL names its repo
-                    repo = "/".join(word.lower().partition("/pull/")[0].split("/")[-2:])
-        out.append((pr, head, repo))
+                    repo = word.partition("/pull/")[0]
+        if verb == ["pr", "merge"]:
+            out.append((pr, head, "/".join(repo.lower().split("/")[-2:]) if repo else None))  # past a HOST/
     return out
 
 
