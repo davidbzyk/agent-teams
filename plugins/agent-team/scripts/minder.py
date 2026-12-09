@@ -39,17 +39,21 @@ import pg
 
 EVERY = 60  # seconds between reads
 NAG = 600  # seconds between messages about a server left running
-ROUND = 1200  # seconds a new thread waits for the bots still reviewing
+ROUND = 1200  # seconds a new thread waits for the bots still reviewing: one hung for 76 minutes (2026-12-07)
 SHOWN = 1500  # characters of a thread or comment in the message
 RED = ("FAILURE", "ERROR")
 THREAD = "review threads are open: fix every valid one in one push"
-OPEN_PRS = (  # one line: gh passes it as a field
+OPEN_PRS = (  # one line: gh passes it as a field. A list inside a list here costs 100 points, not 4
     "query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {"
     " defaultBranchRef { name target { ... on Commit { oid statusCheckRollup { state } } } }"
     " pullRequests(states: OPEN, first: 100) { nodes { number headRefOid mergeable"
     " reviewThreads(last: 100) { totalCount nodes { id isResolved } }"
     " comments(last: 20) { nodes { id viewerDidAuthor author { __typename } } }"
     " commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } } } } }"
+)
+OPENED = (
+    "query($id: ID!) { node(id: $id) { ... on PullRequestReviewThread {"
+    " comments(first: 1) { nodes { createdAt } } } } }"
 )
 WROTE = "... on Comment { body author { login } }"
 WORDS = (
@@ -91,15 +95,19 @@ def reviewed(number: int, cwd: str) -> bool:
     return not board.unreviewed(p, lambda oid: board.commit_suites(oid, cwd, None))[0]
 
 
-def in_round(new: dict[str, str], pr: dict[str, Any], cwd: str, first: dict[str, float]) -> dict[str, str]:
-    """`new` without its threads while a bot is still reviewing: a seat gets a round in one message.
-    `first` is when each thread was first seen."""
-    threads = [k for k, text in new.items() if text == THREAD]
-    now = time.monotonic()
-    waited = max((now - first.setdefault(k, now) for k in threads), default=0)
-    if not threads or waited >= ROUND or reviewed(pr["number"], cwd):
+def age(key: str, cwd: str) -> float:
+    """How many seconds ago thread `key` was opened."""
+    n = (board.gh_graphql({"id": key}, cwd, None, OPENED).get("data") or {}).get("node") or {}
+    said = (n.get("comments") or {}).get("nodes")
+    return (datetime.now(UTC) - datetime.fromisoformat(said[0]["createdAt"])).total_seconds() if said else 0
+
+
+def in_round(new: dict[str, str], pr: dict[str, Any], cwd: str) -> dict[str, str]:
+    """`new` without its threads while a bot is still reviewing: a seat gets a round in one message."""
+    threads = [k for k, text in new.items() if text == THREAD]  # the oldest first
+    if not threads or age(threads[0], cwd) >= ROUND or reviewed(pr["number"], cwd):
         return new
-    return {k: text for k, text in new.items() if k not in threads}
+    return {k: text for k, text in new.items() if text != THREAD}
 
 
 def words(key: str, cwd: str) -> str:
@@ -135,28 +143,29 @@ def record(run: Path, op: str, text: str, **fields: Any) -> None:
 
 
 def repos(run: Path, tickets: list[dict[str, Any]]) -> dict[str, tuple[str, list[dict[str, Any]]]]:
-    """Each repo those tickets' PRs are in: its remote -> a folder in it, and its tickets. A ticket
-    whose worktree is gone is in the repo the run was started in."""
+    """The repo the run was started in, and each repo a ticket's PR is in: its remote -> a folder in
+    it, and its tickets whose PR is not merged. A ticket whose worktree is gone is in the first."""
     home = str(board.roster_file(run).get("dir") or "")
-    out: dict[str, tuple[str, list[dict[str, Any]]]] = {}
+    of: dict[str, list[dict[str, Any]]] = {home: []} if home else {}  # folder -> its tickets
     for t in tickets:
-        cwd = board.workdir(t) or home
-        remote = board.git(cwd, "remote", "get-url", "origin") if cwd else None
-        if remote:
-            out.setdefault(remote, (cwd, []))[1].append(t)
+        if t["pr"] and (cwd := board.workdir(t) or home):
+            of.setdefault(cwd, []).append(t)
+    out: dict[str, tuple[str, list[dict[str, Any]]]] = {}
+    for cwd, mine in of.items():
+        if remote := board.git(cwd, "remote", "get-url", "origin"):
+            out.setdefault(remote, (cwd, []))[1].extend(t for t in mine if board.unmerged(t))
     return out
 
 
-def look(run: Path, first: dict[str, float]) -> None:
-    """Read every open PR of the run once, and tell the seats what is new. `first` is in_round's."""
+def look(run: Path) -> None:
+    """Read every open PR of the run once, and tell the seats what is new."""
     events = board.read_events(run)[0]
     seats = board.roster(run)
     tabs, _ = board.live_reading(run)
     if tabs is not None and not set(tabs) & set(seats):  # nobody is there to tell
         return
     told = {str(k) for e in events if e["op"] == "pr" for k in e.get("keys") or []}
-    tickets = [t for t in board.fold(events).values() if board.unmerged(t)]
-    for remote, (cwd, mine) in repos(run, tickets).items():
+    for remote, (cwd, mine) in repos(run, list(board.fold(events).values())).items():
         repo = (board.gh_graphql({}, cwd, None, OPEN_PRS).get("data") or {}).get("repository") or {}
         open_ = {str(p["number"]): p for p in (repo.get("pullRequests") or {}).get("nodes") or []}
         trunk(run, remote, repo.get("defaultBranchRef") or {}, events)
@@ -167,7 +176,7 @@ def look(run: Path, first: dict[str, float]) -> None:
             if pr["reviewThreads"]["totalCount"] > 100:
                 ids = board.open_threads(pr["number"], cwd)
                 pr["reviewThreads"]["nodes"] = [{"id": i, "isResolved": False} for i in ids]
-            new = in_round(news(pr, told), pr, cwd, first)
+            new = in_round(news(pr, told), pr, cwd)
             ready, norun = f"ready {pr['headRefOid']}", f"norun {pr['headRefOid']}"
             if not new and quiet(pr):
                 if not t["ran"] and t["class"] not in board.NOT_RUN:
@@ -238,12 +247,11 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{run.name}: already minded")
             return 0
         nagged = time.monotonic()
-        first: dict[str, float] = {}
         while run.is_dir():
             try:
                 if board.live_reading(run)[1]:
                     break
-                look(run, first)
+                look(run)
                 if time.monotonic() - nagged >= NAG:
                     nag(run)
                     nagged = time.monotonic()

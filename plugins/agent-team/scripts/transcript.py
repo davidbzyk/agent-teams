@@ -1,7 +1,7 @@
 """transcript: what a seat was told, said, ran and got back, from its CLI's own session file.
 
 Claude Code, Codex, Pi, Antigravity and Grok each save a session as one JSON object a line, in five
-shapes. `read` turns any of them into the same list of entries.
+shapes. `read` turns any of them into the same list of entries, with the secrets in them hidden.
 """
 
 from __future__ import annotations
@@ -10,6 +10,8 @@ import json
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
+
+from secrets_hidden import hide
 
 # how much of an entry is kept, from each end: a test run's result is at the end of its output
 KEPT = {"told": 2000, "said": 2000, "ran": 1500, "got": 700}
@@ -94,5 +96,6 @@ def read(path: Path, start: int = 0) -> tuple[list[tuple[str, str]], int]:
             except ValueError:
                 continue
             if isinstance(row, dict):
-                out += [(w, clip(w, t.strip())) for w, t in entries(row) if t.strip()]
+                # hidden before the cut, which could leave half a secret
+                out += [(w, clip(w, hide(t.strip()))) for w, t in entries(row) if t.strip()]
     return out, start

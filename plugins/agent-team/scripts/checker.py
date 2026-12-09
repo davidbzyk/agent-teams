@@ -6,8 +6,9 @@
 
 The plugin's hooks start the first form when a seat ends its turn, pushes or opens a PR. It runs in the
 background, so the seat never waits. Haiku, through the `claude` CLI's own login and with no tools,
-gets the part of the session nobody has checked yet, the seat's ticket, its past mistakes, and the
-list in skills/mistakes.toml. A mistake it names counts only when the line it quotes is in the session.
+gets the part of the session nobody has checked yet (a long one in pieces), the seat's ticket, its past
+mistakes, and the list in skills/mistakes.toml. A mistake it names counts only when the line it quotes
+is in the session.
 
 Each one is a `mistake` event in the run's record, so it shows under "Needs attention" on the board and on the
 seat's report card. The seat is told at once. The first of a kind is a warning; the same kind again
@@ -40,7 +41,7 @@ import roles
 import transcript
 
 MODEL = "haiku"
-PART = 240_000  # characters of a session in one reading: what Haiku takes, with room for the rest
+PART = 240_000  # characters of a session in one reading, what Haiku takes; a longer part is several
 BEFORE = 60_000  # characters of the part already checked, for what its claims rest on
 SETTLE = 3  # seconds a CLI gets to save a turn's last message, which is where the claims are
 LABEL = {"told": "TOLD", "said": "SAID", "ran": "RAN", "got": "RESULT"}
@@ -75,7 +76,7 @@ def prompt(before: str, new: str, ticket: str, past: list[str]) -> str:
     said = "\n".join(f"- {p}" for p in past) or "none"
     return (
         f"{ASK}\n# The mistakes to look for\n{listed}\n\n# The seat's ticket\n{ticket or 'none'}\n\n"
-        f"# What it was already told it got wrong\n{said}\n\n# EARLIER\n{before[-BEFORE:] or 'none'}\n\n# NEW\n{new[-PART:]}\n"
+        f"# What it was already told it got wrong\n{said}\n\n# EARLIER\n{before[-BEFORE:] or 'none'}\n\n# NEW\n{new}\n"
     )
 
 
@@ -151,20 +152,24 @@ def check(run: Path, seat: str, session: str, path: Path) -> None:
         t = taken[0] if taken else board.in_review(tickets).get(seat)
         past = [str(e["text"]) for e in board.mistakes(run, events) if e["for_seat"] == seat]
         about = f"{t['id']}: {t['title']} (PR {t['pr'] or 'none yet'})" if t else ""
-        got = found(before, shown(part), about, past)
+        got: dict[str, dict[str, str]] = {}  # one of a kind
+        for piece in map(shown, parts(part)):
+            for m in found(before, piece, about, past):
+                got.setdefault(m["kind"], m)
+            before = f"{before}\n{piece}"
         text = f"checked: {board.plural(len(got), 'mistake')}"
         e = board.event("checker", "check", board.NO_TICKET, for_seat=seat, session=session, to=end, text=text)
         board.change(run, lambda _: [e])
-        for m in got:
+        for m in got.values():
             call_out(run, seat, m, t["id"] if t else None)
 
 
 def parts(whole: list[tuple[str, str]]) -> list[list[tuple[str, str]]]:
-    """A whole session in pieces one reading takes, each from a message to the seat on."""
+    """A session in pieces one reading takes, each from a message to the seat on where it can."""
     out: list[list[tuple[str, str]]] = [[]]
     size = 0
     for what, text in whole:
-        if size > PART / 4 and what == "told":
+        if out[-1] and (size + len(text) > PART or size > PART / 4 and what == "told"):
             out.append([])
             size = 0
         out[-1].append((what, text))

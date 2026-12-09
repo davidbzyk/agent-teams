@@ -466,9 +466,10 @@ def second(run, monkeypatch, tmp_path):
     told, asked = [], []
     monkeypatch.setattr(minder, "send", lambda run, seat, text, by: told.append((seat, text)) or True)
 
-    def call(*said: dict, seat: str = "agent2") -> list:
+    def call(*said: dict, seat: str = "agent2", rows: tuple = ()) -> list:
         with session.open("a") as f:
-            f.write(json.dumps(row) + "\n")
+            for line in rows or (row,):
+                f.write(json.dumps(line) + "\n")
         monkeypatch.setattr(checker, "ask", lambda text: asked.append(text) or list(said))
         told.clear()
         checker.check(run, seat, f"s-{seat}", session)
@@ -526,6 +527,23 @@ def test_a_quote_that_is_not_there_is_no_mistake_and_nothing_is_read_twice(run, 
     assert second.asked[-1].split("# NEW")[1].count("All tests pass.") == 1
 
 
+def test_a_long_turn_is_read_to_its_start(run, second, monkeypatch):
+    started(run)
+    monkeypatch.setattr(checker, "PART", 100)
+    said = [{"type": "assistant", "message": {"role": "assistant", "content": f"line {i} {'x' * 60}"}} for i in range(4)]
+    second(rows=said)
+    new = [a.split("# NEW")[1] for a in second.asked]
+    assert [sum(f"line {i} " in n for n in new) for i in range(4)] == [1, 1, 1, 1]
+
+
+def test_the_second_ai_is_sent_no_secret(run, second):
+    started(run)
+    got = [{"type": "tool_result", "content": f"{'x' * 680} {KEY} {'z' * 2000}"}]  # cut in the middle of the key
+    second(rows=({"message": {"role": "user", "content": got}}, {"message": {"role": "assistant", "content": "ok"}}))
+    second()  # and from the part already checked
+    assert len(second.asked) == 2 and all("[secret hidden]" in a and KEY[:12] not in a for a in second.asked)
+
+
 def test_the_orchestrator_is_told_and_never_held(run, second):
     assert second(wrong(), seat="orchestrator") and second(wrong(), seat="orchestrator")
     assert held(run) == {}
@@ -543,22 +561,24 @@ def look(run, monkeypatch):
     ref = {"name": "main", "target": {"oid": "f" * 40, "statusCheckRollup": {"state": "SUCCESS"}}}
     repo = {"defaultBranchRef": ref, "pullRequests": {"nodes": [pr]}}
     started(run, pr=7)
-    monkeypatch.setattr(minder, "repos", lambda run, tickets: {"origin": ("/", tickets)})
+    monkeypatch.setattr(board, "git", lambda cwd, *args: "origin")
+    monkeypatch.setattr(board, "roster_file", lambda run: {"dir": "/"})
     monkeypatch.setattr(board, "roster", lambda run: {"agent2": {}, "orchestrator": {}})
     monkeypatch.setattr(board, "live_reading", lambda run: (None, False))
     monkeypatch.setattr(board, "gh_graphql", lambda *a: {"data": {"repository": json.loads(json.dumps(repo))}})
     monkeypatch.setattr(minder, "words", lambda key, cwd: f"what {key} says")
     monkeypatch.setattr(minder, "passes", lambda run, number, cwd: True)
     monkeypatch.setattr(minder, "reviewed", lambda number, cwd: call.reviewed)
+    monkeypatch.setattr(minder, "age", lambda key, cwd: call.age)
     monkeypatch.setattr(minder, "send", lambda run, seat, text: sent.append((seat, text)) or call.works)
 
     def call(**change) -> list:
         pr.update(change)
         sent.clear()
-        minder.look(run, call.first)
+        minder.look(run)
         return list(sent)
 
-    call.works, call.reviewed, call.first, call.ref = True, True, {}, ref
+    call.works, call.reviewed, call.age, call.ref = True, True, 60, ref
     return call
 
 
@@ -586,7 +606,7 @@ def test_a_seat_hears_what_is_new_on_its_pr_once(look):
 def test_a_bot_that_never_finishes_holds_a_round_up_only_so_long(look):
     look.reviewed = False
     assert look(reviewThreads=OPEN_THREAD) == []
-    look.first["T_a"] -= minder.ROUND
+    look.age = minder.ROUND
     assert look()
 
 
@@ -607,6 +627,14 @@ def test_the_orchestrator_hears_that_a_pr_passes_ready_and_that_main_broke(run, 
     ((seat, text),) = look()
     assert seat == "orchestrator" and "main is failing its checks" in text
     assert look() == []
+
+
+def test_main_is_watched_after_the_last_pr_merged(run, look):
+    b(run, "norun", "T1", "a comment", *ORCH)
+    assert b(run, "done", "T1", *ORCH) == 0
+    look.ref["target"]["statusCheckRollup"]["state"] = "FAILURE"
+    ((_, text),) = look()
+    assert "main is failing its checks" in text
 
 
 def test_the_orchestrator_hears_for_a_seat_that_is_gone(look, monkeypatch):
