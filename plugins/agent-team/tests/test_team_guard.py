@@ -161,7 +161,8 @@ def test_nor_may_the_search_tools(run, checkout):
     "ssh -i ~/.ssh/id_ed25519 host", "cat ~/.ssh/id_ed25519.pub ~/.ssh/config", "dd if=/dev/zero of=/dev/null",
     "echo 'rm -rf ~'", "cat < ~/.ssh/id_ed25519.pub", "git push --all origin", "scp -i ~/.ssh/id_rsa x host:",
     "dd if=/dev/disk2 of=x.img", "make 2>&1 >/dev/null &> /dev/stderr", "cp /dev/sda disk.img", "ls -la ~/.ssh",
-    "git push --force origin 'refs/heads/fix-*:refs/heads/fix-*'", "git push --prune origin fix-main",
+    "git push --force origin 'refs/heads/fix-*:refs/heads/fix-*'", "git push --prune origin fix-main", "git push --prune origin main",
+    "git push --prune origin HEAD",
 ])  # fmt: skip
 def test_ordinary_work_is_not(run, command):
     assert guard(bash(command, str(Path.home() / "work")), run) is None

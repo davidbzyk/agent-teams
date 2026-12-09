@@ -155,12 +155,12 @@ def secret(path: Path) -> bool:
 def overwrites_main(args: list[str], at: Path) -> bool:
     """Whether `git push` with these arguments in `at` rewrites or deletes main or master."""
     short = "".join(a[1:] for a in args if a.startswith("-") and not a.startswith("--"))
-    pruned = "--prune" in args  # deletes each remote branch with no local one
-    forced = bool(set(short) & set("fd")) or pruned or any(a.startswith(("--force", "--delete", "--mirror")) for a in args)
+    pruned = "--prune" in args  # deletes each remote branch a pattern names that has no local one
+    forced = bool(set(short) & set("fd")) or any(a.startswith(("--force", "--delete", "--mirror")) for a in args)
     named = [a for a in args if not a.startswith("-")][1:]  # the first is the remote
-    if forced and ({"--all", "--branches", "--mirror"} & set(args) or (pruned and not named)):
+    if (forced or pruned) and ({"--all", "--branches", "--mirror"} & set(args) or (pruned and not named)):
         return True  # with no refspec, a prune goes by the remote's configured ones
-    refs = [r for r in named if forced or r.startswith(("+", ":"))]
+    refs = [r for r in named if forced or r.startswith(("+", ":")) or (pruned and "*" in r)]
     ends = {r.rpartition(":")[2].lstrip("+").removeprefix("refs/heads/") for r in refs}
     if ends & {"HEAD", "@"} or (forced and not named):
         ends |= current(at)
