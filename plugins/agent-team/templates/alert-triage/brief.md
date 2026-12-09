@@ -29,7 +29,7 @@ Your work comes from the board, one ticket at a time.
 - `board put <id> --pr <n>` when the PR is up and its checks are green; then `board take` the next one. `board put <id> --done` when there is no PR.
 - `board drop <id> "<why>"` if you must stop; `board block <id> "<why>"` if you are stuck, with `--human` for a question only the user can answer.
 - `board add "<title>"` for new work you find. Don't start it.
-- Never edit `tickets.jsonl`, `board.md` or `board.html`.
+- Never change the board's record except with `board`.
 
 ## Read first
 

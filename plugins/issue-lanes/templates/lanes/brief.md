@@ -22,7 +22,7 @@ The repo you work in may have its own rules for agents, and your CLI may have lo
 - `board handoff <id> "<state; what's left; next step>"` before you are cleared, held or moved.
 - `board put <id> --pr <n>` once the PR is ready to merge (below); `board put <id> --done` when there is no PR; a QA ticket closes only on pass.
 - `board block <id> "<question; the options; your recommendation>" --human` for a decision that is the user's. `board drop <id> "<why>"` if you must stop. `board add "<title>"` for new work you find; don't start it. On a Linear run (ticket ids like `ENG-42`), tell the orchestrator instead (`team send orchestrator "new work: <what and why>"`): it makes the Linear issue first, and the ticket takes that id.
-- Never edit `tickets.jsonl`, `board.md` or `board.html`.
+- Never change the board's record except with `board`.
 
 ## QA tickets
 

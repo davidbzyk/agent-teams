@@ -290,6 +290,18 @@ def run_ids(dsn: str) -> set[str]:
     return {r["id"] for r in pg.rows(dsn, "select id from runs")}
 
 
+def run_for_lanes(dsn: str, team: str, title: str) -> Path | None:
+    """The scratch folder of the team's newest run of the lanes workspace with this title. Only a
+    folder that still holds its store.json counts."""
+    got = pg.rows(
+        dsn,
+        "select scratch from runs where team = :'team' and roster->>'lanes_workspace' = :'title' "
+        "order by started desc, id desc",
+        team=team, title=title,
+    )
+    return next((p for r in got if ((p := Path(r["scratch"])) / STORE_FILE).is_file()), None)
+
+
 def team_has_runs(dsn: str, team: str) -> bool:
     return bool(pg.rows(dsn, "select 1 as x from runs where team = :'team' limit 1", team=team))
 

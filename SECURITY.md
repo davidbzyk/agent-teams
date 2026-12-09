@@ -25,7 +25,7 @@ Every seat's `command` lives in its roster file (`plugins/*/lineups/*-roster.jso
 
 - On the Mac, the board server binds to `127.0.0.1` unless the lineup's `board_bind` says otherwise.
 - On the Linux server, it binds to the server's Tailscale IPv4 address.
-- Issue lanes and alert triage serve their **whole run folder** read-only on the Mac's Tailscale address while the board session runs (`python3 -m http.server --directory <run>`). Briefs, plans, messages and logs in that folder can be read by anyone your tailnet lets reach the Mac. That server does not check the `Host` header, so a web page open in a browser on one of your tailnet devices could use DNS rebinding to read the folder too. Keep secrets out of run folders.
+- For issue lanes and alert triage, it binds to the Mac's Tailscale IPv4 address, or `127.0.0.1` without Tailscale. With `store` taken out of their lineup they have no board server: they serve their **whole run folder** read-only on the Tailscale address while the board session runs (`python3 -m http.server --directory <run>`). Briefs, plans, messages and logs in that folder can be read by anyone your tailnet lets reach the Mac. That server does not check the `Host` header, so a web page open in a browser on one of your tailnet devices could use DNS rebinding to read the folder too. Keep secrets out of run folders.
 
 The board server (`board_server.py`) answers only requests whose `Host` is its own address or tailnet name, which blocks DNS rebinding. A comment is accepted only when:
 

@@ -18,6 +18,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 | A new session made the old mistakes again | It starts with a list of what the team has already got wrong, your own corrections included |
 | A seat with prompts off could delete any folder | It deletes folders only in a git worktree |
 | A seat could slow the machine with a search of the whole disk | It is told to search its worktree |
+| Issue lanes and alert triage kept their record in files, with no comments on their board | Every team's record is in Postgres |
 | Seats spent tokens watching PRs | A script watches them all, and messages a seat only when its PR has news |
 | A seat could end its turn with its PR broken | It is sent back to finish |
 | A seat could merge anything | Its `gh pr merge` needs a commit that passed `board ready` |
@@ -36,6 +37,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 - A second AI (`scripts/checker.py`) checks what a seat said against what it ran, in the background, when it ships something or ends its turn. Each mistake is recorded, shown in red under "Needs attention", counted on the seat's card and sent to the seat, which is sent back, once, when it ends a turn (after the one the check started in) before it runs `board.py answer <n> "<what it did>"`; the same kind again goes to the orchestrator too. `board.py wrong <n> "<why>"` strikes a wrong call. Haiku finds them and Sonnet doubts each one, on the user's own Claude login, with the list in `skills/mistakes.toml`.
 - The second AI also records each time the person or the orchestrator had to correct a seat. A session that starts, or is cleared or compacted, is told what the team has got wrong, in this run or (with Postgres) an earlier one: a line for each kind.
 - In a team run a hook refuses, in every CLI, deleting a folder that is not in a git worktree; a forced push to main or master, or deleting it; writing over a disk; reading a private key; and a search of the home folder or above, or with `grep -r` or `find` of a checkout that has worktrees in it.
+- Issue lanes and alert triage keep their record in Postgres, in the Mac team's database (`launch/mac --setup-db` makes it), so what is flagged there is kept, and their board is the live one, with comments, at `/` instead of `/board.html`. Their whole run folder is no longer served. A run already on files is left as it is: `--fresh` starts one on Postgres.
 - `scripts/minder.py` watches the run's PRs, with no AI: one GitHub query a minute, and a message to the seat whose PR has news. A review round is one message, once every bot has finished. Only words from the repo's people and its installed bots are passed on. No seat watches PRs any more; the lanes' `watch` seat keeps the machine and the board.
 - A seat about to end its turn is sent back, once, while its PR has open threads, a conflict or failing checks, or a server of its own is up on a ticket in review.
 - `gh pr merge` is refused unless `board.py ready` passed at the commit named with `--match-head-commit`.

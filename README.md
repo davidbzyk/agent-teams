@@ -155,7 +155,7 @@ Settings are plain environment variables, all optional. [.env.example](.env.exam
 ## Before you run it
 
 - **The shipped rosters start every agent CLI with its permission prompts off** (`claude --dangerously-skip-permissions`, `codex --dangerously-bypass-approvals-and-sandbox`, `agy --dangerously-skip-permissions`, `cursor-agent --yolo`). Each seat's `command` in the roster is yours to change. Agents run as you, with your credentials, in the repo you point them at.
-- **The board listens on the network.** On the Mac it binds to 127.0.0.1 unless the lineup's `board_bind` changes it. The Linux server and the issue lanes serve on the machine's Tailscale address. Anyone your tailnet lets reach that machine can read the board, and for issue lanes the whole run folder. Only devices of the tailnet user running the board can post comments. See [SECURITY.md](SECURITY.md).
+- **The board listens on the network.** On the Mac it binds to 127.0.0.1 unless the lineup's `board_bind` changes it. The Linux server and the issue lanes serve on the machine's Tailscale address. Anyone your tailnet lets reach that machine can read the board. Only devices of the tailnet user running the board can post comments. See [SECURITY.md](SECURITY.md).
 
 ## Repository layout
 

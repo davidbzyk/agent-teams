@@ -12,17 +12,17 @@ You are the orchestrator of the issue lanes on this Mac. The user's message is `
 - **Seats:** each is a cmux local-tmux session on this Mac named after its seat (`lane1`, ...). `cmux local-tmux list --json` lists the live ones.
 - **Runs root:** `$TEAM_RUNS_ROOT` when it is set, else `~/.local/state/agent-team/lanes/runs`, unless the user names another.
 - **Run folder (RUN_DIR):** a new one is made for each run, so never type or guess its name. It is the first line `lanes_up.py --roster` prints (below), or the folder the user names.
-- **Roster:** `RUN_DIR/agents.json`: every seat's session, model and transport (`tmux`). `team send` and `team clear` need it.
-- **Board:** `RUN_DIR/board.md` and `board.html`; the `board` session shows it and serves it at `http://<this Mac's tailnet name>:8799/board.html`.
-- **Brief and logbook:** `RUN_DIR/brief.md` (what each lane reads first) and `RUN_DIR/logbook.md`.
+- **Record:** in Postgres, shared by the team's runs (`RUN_DIR/store.json` names the database), and reached only through `board` and `team`.
+- **Roster:** `team roster`: every seat's session, model and transport (`tmux`). `team send` and `team clear` need it.
+- **Board:** `board show`; the `board` session shows it and serves it, with comments, at `http://<this Mac's tailnet name>:8799/`.
+- **Brief and logbook:** `RUN_DIR/brief.md` (what each lane reads first) and `team logbook`.
 - **Repo:** the directory the lanes were started in, unless the user names another.
 - `team` is `<agent-team>/bin/team --run RUN_DIR`, `board` is `<agent-team>/bin/board --run RUN_DIR --seat orchestrator`, both by full path, and `PR` is `python3 <lanes>/scripts/pr_round.py`.
 
 ## Your team
 
-1. If the user names a roster file, use exactly that file, and its folder is RUN_DIR.
-2. Otherwise, first thing every time: `python3 <lanes>/scripts/lanes_up.py --roster` (`--run <name>` only when the user names a run). It starts, types into and closes nothing. It picks this lanes' current run (or makes the next one), rewrites `RUN_DIR/agents.json` from the sessions running right now and the lineup (an older roster with other session names or models is kept aside, not used), and prints RUN_DIR, the seats it found, any that aren't running, and the board page. If it says the board page isn't served, give the user the line it prints for the board tab: that line has this run's folder in it.
-3. Show the user the seats, each with its model, before any of them gets work. A seat in the lineup that isn't running is their to start; never start one yourself.
+1. First thing every time: `python3 <lanes>/scripts/lanes_up.py --roster` (`--run <name>` only when the user names a run). It starts, types into and closes nothing. It picks this lanes' current run (or makes the next one), rewrites its roster from the sessions running right now and the lineup, and prints RUN_DIR, the seats it found, any that aren't running, and the board page. If it says the board page isn't served, give the user the line it prints for the board tab: that line has this run's folder in it.
+2. Show the user the seats, each with its model, before any of them gets work. A seat in the lineup that isn't running is theirs to start; never start one yourself.
 
 ## Opening steps
 

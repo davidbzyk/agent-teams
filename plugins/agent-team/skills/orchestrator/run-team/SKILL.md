@@ -15,7 +15,7 @@ You are the orchestrator. Seats are other agent sessions in cmux surfaces of one
 
 `orchestra.py up` (the `orchestra` skill) or `team.py team` creates it from `templates/team-run/`:
 
-- The record is the run's store, reached only through `board` and `team`. With a `store.json` in the folder (the Mac's and the server's runs) it is the team's Postgres database, shared by its runs: the roster, board, comments, logbook, ledger and messages are rows, and the folder holds only the files below. Without one it is the folder's own `agents.json`, `tickets.jsonl` (with the views `board.md` and `board.html`), `logbook.md`, `ledger.jsonl` and `messages.jsonl`.
+- The record is the run's store, reached only through `board` and `team`. With a `store.json` in the folder (every lineup here) it is the team's Postgres database, shared by its runs: the roster, board, comments, logbook, ledger and messages are rows, and the folder holds only the files below. Without one it is the folder's own `agents.json`, `tickets.jsonl` (with the views `board.md` and `board.html`), `logbook.md`, `ledger.jsonl` and `messages.jsonl`.
 - The roster (`team roster`): `orchestra.py up` writes it when it starts the tabs; `discover` writes it from a workspace you started by hand.
 - `brief.md`: the lane rules every seat reads before every task, with the real paths filled in.
 - The board: seats take and put tickets with `board`, and nobody edits the record or its views. The `orchestra` skill has the commands, and how the user's comments reach you.
