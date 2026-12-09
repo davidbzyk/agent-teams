@@ -66,7 +66,7 @@ On each Mac that runs a team:
    ```
    To skip the clone, start a team from Claude Code instead: `/agent-team:orchestra` or `/issue-lanes:lanes`.
 
-To update, pull the clone and update both plugins (`/plugin`, or `claude plugin marketplace update agent-teams` then `claude plugin update agent-team@agent-teams` and `claude plugin update issue-lanes@agent-teams`). Seats load the plugins when they start, so start the team again afterwards. A Linux server needs the same, on the server; see [the server guide](plugins/agent-team/docs/server.md#updating-the-server).
+To update, pull the clone and update both plugins (`/plugin`, or `claude plugin marketplace update agent-teams` then `claude plugin update agent-team@agent-teams` and `claude plugin update issue-lanes@agent-teams`). Seats load the plugins when they start and the launchers start only missing seats, so stop the running team first, then start it again. A Linux server needs the same, on the server; see [the server guide](plugins/agent-team/docs/server.md#updating-the-server).
 
 ## Start a team
 

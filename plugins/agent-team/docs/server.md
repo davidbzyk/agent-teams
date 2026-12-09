@@ -61,7 +61,7 @@ The Mac runs the plugin's scripts from the clone on the server over ssh. It need
 
 - **An ssh route.** The Mac connects to the ssh host named by `ssh_host` in `lineups/server.json` (default `server`) with `BatchMode`, so key login must work without a prompt. A `Host server` block in `~/.ssh/config` is the simplest way.
 - **The clone on the server** at `host_repo` (default `~/Projects/agent-teams`), with Tailscale on both machines for the board.
-- **The plugins installed in Claude Code on the server.** Claude Code and Grok seats take the team's hooks (the guard against subagents, headless CLIs and pushes from a stopped branch) and its skills from the installed plugin, not from the clone. Install them once on the server, from the clone:
+- **The plugins installed in Claude Code on the server.** Claude Code and Grok seats take the team's hooks (the guard against subagents, headless CLIs and pushes from a stopped branch) and its skills from the installed plugin, not from the clone. Install them once on the server, from the clone at `host_repo` (here the default):
   ```
   claude plugin marketplace add ~/Projects/agent-teams
   claude plugin install agent-team@agent-teams
@@ -69,24 +69,27 @@ The Mac runs the plugin's scripts from the clone on the server over ssh. It need
   ```
   Codex, Pi and Antigravity seats take their hooks from the clone, so they need nothing installed.
 
-### Updating the server
-
-A new version reaches the server's seats in two steps. Pulling the clone alone updates the scripts but leaves Claude Code and Grok seats on the old hooks and skills.
-
-```
-cd ~/Projects/agent-teams && git pull --ff-only
-claude plugin marketplace update agent-teams
-claude plugin update agent-team@agent-teams
-claude plugin update issue-lanes@agent-teams
-```
-
-A seat already running keeps the version it started with, so start the team again afterwards. `claude plugin list` shows the installed versions; they should match `version` in the clone's `plugins/*/.claude-plugin/plugin.json`.
 
 `--check` tests the ssh route, prints how many seats the server's lineup has and the board URL, and starts nothing on either machine.
 
 Without `--check`, the Mac opens a cmux workspace titled `Orchestra` with one tab per seat. Each tab runs `ssh -tt <ssh_host>` and attaches to that seat's tmux session; the board opens in a browser pane beside them. `--directory` is a path on the server: new seats start there, and a running seat with no window in that directory gets one. Each run opens a new `Orchestra` workspace, so close the old one first.
 
 To keep your own settings out of the shipped file, point `AGENT_TEAM_SERVER_LINEUP` on the Mac at a copy. The Mac reads only `ssh_host`, `host_repo`, `host_lineup`, `lineup` and `workspace` from it. `host_lineup` names a lineup file on the server (a `~` there expands on the server), which the server's scripts then use in place of their own `lineups/server.json`.
+
+### Updating the server
+
+A new version reaches the server's seats in three steps, run on the server. Pulling the clone alone updates the scripts but leaves Claude Code and Grok seats on the old hooks and skills.
+
+1. Pull the clone at `host_repo` (here the default) and update the plugins installed from it:
+   ```
+   cd ~/Projects/agent-teams && git pull --ff-only
+   claude plugin marketplace update agent-teams
+   claude plugin update agent-team@agent-teams
+   claude plugin update issue-lanes@agent-teams
+   ```
+   `claude plugin list` shows the installed versions; they should match `version` in the clone's `plugins/*/.claude-plugin/plugin.json`.
+2. End the running seats ([Stop](#stop)). A seat keeps the hooks and skills it started with, whatever its CLI, and the launcher starts only the seats that are missing, so a seat left running stays on the old version.
+3. Run the launcher again.
 
 ## Two teams on one server
 
