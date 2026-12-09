@@ -69,7 +69,7 @@ Before the first push, one local review: `{{plugin}}/scripts/with-python {{plugi
 
 Start no subagents, agent teams, workflows or headless agents; the plugin's hook refuses them. Read the skills `board take` names for your issue, by their paths.
 
-Then `board put <id> --pr <n>`, tell the orchestrator, and wait. Never merge, never deploy.
+Then `board put <id> --pr <n>`, tell the orchestrator, and wait. If the bots finish after your turn ends with nothing for you, a script tells the orchestrator the PR is ready. Never merge, never deploy.
 
 ## Talking
 

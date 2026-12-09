@@ -345,6 +345,7 @@ def test_a_seat_whose_cli_loads_no_plugin_gets_the_hooks_on_its_command_line():
         return orchestra.seat_command(command, "r", "agent1")
 
     assert line("codex --model x") == f"{PLUGIN}/hooks/codex codex --model x"
+    assert line('"/a b/codex" --model x') == f'{PLUGIN}/hooks/codex "/a b/codex" --model x'
     assert line("pi --model x") == f"pi --model x -e {PLUGIN}/hooks/pi.ts"
     assert line("agy --model x") == f"agy --model x --add-dir {PLUGIN}/hooks/antigravity"
     for command in ("claude --model x", "cursor-agent"):  # they load the plugin
@@ -735,7 +736,7 @@ def look(run, monkeypatch):
     """One read of PR 7, agent2's: the messages it sent."""
     sent = []
     pr = {"number": 7, "headRefOid": "abc", "mergeable": "MERGEABLE", "reviewThreads": {"totalCount": 0, "nodes": []},
-          "comments": {"nodes": []}, "reviews": {"nodes": []}, "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "PENDING"}}}]}}  # fmt: skip
+          "comments": {"nodes": []}, "reviews": {"nodes": []}, "commits": checks("PENDING")}  # fmt: skip
     ref = {"name": "main", "target": {"oid": "f" * 40, "statusCheckRollup": {"state": "SUCCESS"}}}
     repo = {"defaultBranchRef": ref, "pullRequests": {"nodes": [pr]}}
     started(run, pr=7)
@@ -764,7 +765,7 @@ OPEN_THREAD = {"totalCount": 1, "nodes": [{"id": "T_a", "isResolved": False}]}
 
 
 def checks(state):
-    return {"nodes": [{"commit": {"statusCheckRollup": {"state": state}}}]}
+    return {"nodes": [{"commit": {"committedDate": board.now(), "statusCheckRollup": {"state": state}}}]}
 
 
 def test_a_seat_hears_what_is_new_on_its_pr_once(look):
@@ -797,6 +798,27 @@ def test_a_bot_that_never_finishes_holds_a_round_up_only_so_long(look):
     assert look(reviewThreads=OPEN_THREAD) == []
     look.age = minder.ROUND
     assert look()
+
+
+def test_the_orchestrator_hears_of_a_bot_that_never_finishes_with_no_thread_open(look):
+    look.reviewed = False
+    assert look() == []
+    old = {"committedDate": "2026-01-01T00:00:00Z", "statusCheckRollup": {"state": "PENDING"}}
+    assert look(commits={"nodes": [{"commit": old}]}, reviewThreads=OPEN_THREAD) == []
+    ((seat, text),) = look(reviewThreads={"totalCount": 0, "nodes": []})
+    assert seat == "orchestrator" and "a review bot has not finished" in text and "`board ready 7`" in text
+    assert look() == []
+    look.reviewed = True
+    assert look(headRefOid="def") == []
+
+
+def test_the_watcher_reads_the_repo_of_the_folder_it_asks_in(run, monkeypatch):
+    monkeypatch.setenv("GH_REPO", "o/home")
+    monkeypatch.setattr(board, "live_reading", lambda run: (None, False))
+    asked = []
+    monkeypatch.setattr(minder, "look", lambda run: asked.append(os.environ.get("GH_REPO")))
+    assert minder.main(["--run", str(run), "--once"]) == 0
+    assert asked == [None]
 
 
 def test_a_message_that_did_not_go_is_sent_again(look):

@@ -10,7 +10,8 @@ watching CI and reading PR threads.
 
 1. **A message that changes nothing gets no reply.** No "got it", no "still running".
 2. **You don't watch CI or a PR, and no seat does.** A script tells each seat about its own, and you
-   when one passes `board ready` or has lost its seat, or the default branch breaks. Send the work and end your turn.
+   when one passes `board ready`, waits on a bot that never finishes or has lost its seat, or the
+   default branch breaks. Send the work and end your turn.
 3. **Read a diff once, file by file.** After a new push, read only what changed.
 4. **One question, one message.** Put it on the board and leave it there.
 5. **Clear a seat between tickets.** One that keeps compacting on a single ticket writes its handoff and

@@ -441,7 +441,7 @@ def pick_run(
 def named(command: str, run: str, tab: str) -> str:
     """A seat's command with its session named after the run: two runs use the same seat names, and
     a resume list shows both. Claude alone takes a name."""
-    words = command.split()
+    words = shlex.split(command)
     if not words or Path(words[0]).name != "claude" or {"-n", "--name"} & set(words):
         return command
     return f"{command} --name {shlex.quote(f'{run}-{tab}')}"
@@ -450,7 +450,7 @@ def named(command: str, run: str, tab: str) -> str:
 def guarded(command: str) -> str:
     """A seat's command with the plugin's hooks on it, for a CLI that loads no Claude Code plugin.
     Claude Code and Grok (`cursor-agent`) do, so theirs is left alone."""
-    words = command.split()
+    words = shlex.split(command)
     hooks = Path(__file__).resolve().parents[1] / "hooks"
     cli = Path(words[0]).name if words else ""
     if cli == "codex":

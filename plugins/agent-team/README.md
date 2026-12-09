@@ -253,7 +253,7 @@ Each CLI gets them its own way, and the launchers do it. Nothing is installed.
 
 They have been tried in real Claude Code and Codex sessions. For Grok, Antigravity and Pi they are written from each CLI's documentation and not yet tried.
 
-A secret is recognised by the form its issuer gives it (Anthropic, OpenAI, GitHub, AWS, Google, Slack, Stripe and others), as the password in a connection string (not a placeholder there, such as `{password}`), as the value in `SOME_TOKEN=value`, or as the value of one of the machine's own variables named `..._KEY`, `..._TOKEN`, `..._SECRET` or `..._PASSWORD`. Any other password looks like any other word, and is not hidden.
+A secret is recognised by the form its issuer gives it (Anthropic, OpenAI, GitHub, AWS, Google, Slack, Stripe and others), as the password in a connection string (not a placeholder there, such as `{password}`), as the value in `SOME_TOKEN=value`, or as the value of one of the machine's own variables named `..._KEY`, `..._TOKEN`, `..._SECRET` or `..._PASSWORD`. In those last two it has at least 16 characters: a shorter one could be part of an ordinary word. Any other password looks like any other word, and is not hidden.
 
 ### The second AI
 
@@ -265,7 +265,7 @@ It can be wrong. `board wrong <number> "<why>"` (the orchestrator or the person)
 
 ### Watching PRs
 
-No seat watches a PR. `scripts/minder.py`, a script with no AI in it, reads all the run's open PRs from GitHub once a minute and messages the seat whose PR has news: a review round, all its threads in one message once every bot has finished; a comment or review by one of the repo's people; failed checks; a conflict. It passes on what a reviewer wrote only when that is a bot installed on the repo or one of its people (owner, member or collaborator), because what reaches a seat instructs it, and anyone can comment on a public repo. A comment from your own GitHub account is not passed on: the seats share it. The orchestrator hears when a PR passes `board ready`, when the default branch breaks, and about a PR whose seat is gone. So a seat pushes and ends its turn, and the message wakes it. Each launcher starts it; its log is the run's `locks/minder.log`.
+No seat watches a PR. `scripts/minder.py`, a script with no AI in it, reads all the run's open PRs from GitHub once a minute and messages the seat whose PR has news: a review round, all its threads in one message once every bot has finished; a comment or review by one of the repo's people; failed checks; a conflict. It passes on what a reviewer wrote only when that is a bot installed on the repo or one of its people (owner, member or collaborator), because what reaches a seat instructs it, and anyone can comment on a public repo. A comment from your own GitHub account is not passed on: the seats share it. The orchestrator hears when a PR passes `board ready`, when one waits on a review bot that has not finished after twenty minutes, when the default branch breaks, and about a PR whose seat is gone. So a seat pushes and ends its turn, and the message wakes it. Each launcher starts it; its log is the run's `locks/minder.log`.
 
 ### Holds
 

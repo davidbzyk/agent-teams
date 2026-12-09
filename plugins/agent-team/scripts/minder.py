@@ -18,8 +18,9 @@ few more. No model runs. It messages the seat whose PR it is, once for each:
 It also tells a seat a mistake the second AI (checker.py) called out and could not tell it.
 
 So a seat that has pushed ends its turn, and the message wakes it. The orchestrator hears when a PR
-passes `board ready`, gets the news of one whose seat is gone, hears when the default branch breaks,
-and hears every ten minutes about a server a seat left running, until it is down.
+passes `board ready`, or has a review bot that has not finished twenty minutes after the head was
+committed; gets the news of one whose seat is gone; hears when the default branch breaks; and hears
+every ten minutes about a server a seat left running, until it is down.
 
 What was told is a `pr` event in the run's record, written once the message has gone: a seat that
 could not take it is tried again a minute later. A read GitHub refuses is asked again too.
@@ -30,6 +31,7 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import os
 import re
 import subprocess
 import sys
@@ -46,7 +48,7 @@ import team
 
 EVERY = 60  # seconds between reads
 NAG = 600  # seconds between messages about a server left running
-ROUND = 1200  # seconds a new thread waits for the bots still reviewing: one hung for 76 minutes (2026-12-07)
+ROUND = 1200  # seconds to wait for the bots still reviewing: one hung for 76 minutes (2026-12-07)
 SHOWN = 1500  # characters of a thread or comment in the message
 RED = ("FAILURE", "ERROR")
 THREAD = "review threads are open: fix every valid one in one push"
@@ -59,7 +61,7 @@ OPEN_PRS = (  # one line: gh passes it as a field. A list inside a list here cos
     " reviewThreads(last: 100) { totalCount nodes { id isResolved } }"
     " comments(last: 20) { nodes { id body viewerDidAuthor authorAssociation author { __typename } } }"
     " reviews(last: 20) { nodes { id body viewerDidAuthor authorAssociation author { __typename } } }"
-    " commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } } } } }"
+    " commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state } } } } } } } }"
 )
 OPENED = (
     "query($id: ID!) { node(id: $id) { ... on PullRequestReviewThread {"
@@ -109,6 +111,19 @@ def quiet(pr: dict[str, Any]) -> bool:
     )
 
 
+def since(when: str) -> float:
+    """How many seconds ago `when` was."""
+    return (datetime.now(UTC) - datetime.fromisoformat(when)).total_seconds()
+
+
+def stuck(pr: dict[str, Any], cwd: str) -> bool:
+    """Whether all that has been missing for a while is a bot's review: no thread brings it to a seat."""
+    if not pr["commits"]["nodes"] or any(not t["isResolved"] for t in pr["reviewThreads"]["nodes"]):
+        return False
+    tip = pr["commits"]["nodes"][0]["commit"]
+    return since(tip["committedDate"]) >= ROUND and not reviewed(pr["number"], cwd)
+
+
 def reviewed(number: int, cwd: str) -> bool:
     """Whether every review bot has finished at PR `number`'s head."""
     _, p, _ = board.whole_pr(number, cwd, None)
@@ -119,7 +134,7 @@ def age(key: str, cwd: str) -> float:
     """How many seconds ago thread `key` was opened."""
     n = (board.gh_graphql({"id": key}, cwd, None, OPENED).get("data") or {}).get("node") or {}
     said = (n.get("comments") or {}).get("nodes")
-    return (datetime.now(UTC) - datetime.fromisoformat(said[0]["createdAt"])).total_seconds() if said else 0
+    return since(said[0]["createdAt"]) if said else 0
 
 
 def in_round(new: dict[str, str], pr: dict[str, Any], cwd: str) -> dict[str, str]:
@@ -227,7 +242,7 @@ def look_in(
             ids = board.open_threads(pr["number"], cwd)
             pr["reviewThreads"]["nodes"] = [{"id": i, "isResolved": False} for i in ids]
         new = in_round(news(pr, told), pr, cwd)
-        ready, norun = f"ready {pr['headRefOid']}", f"norun {pr['headRefOid']}"
+        ready, norun, bots = (f"{what} {pr['headRefOid']}" for what in ("ready", "norun", "bots"))
         if not new and quiet(pr):
             if not t["ran"] and t["class"] not in board.NOT_RUN:
                 if norun not in told:
@@ -235,10 +250,13 @@ def look_in(
                     new = {norun: f"it is clean, and no real run of it is recorded: run what it changed with {how}"}
             elif ready not in told and passes(run, pr["number"], repo):
                 new = {ready: "it passes `board ready`"}
+        if not new and not {ready, bots} & told and stuck(pr, cwd):
+            how = f"`board ready {t['pr']}` names it, and takes `--without BOT` for one that cannot review"
+            new = {bots: f"a review bot has not finished on it: {how}"}
         if not new:
             continue
         owner = t["seat"] or t["owner"]
-        to = owner if owner in here and ready not in new else "orchestrator"
+        to = owner if owner in here and not {ready, bots} & set(new) else "orchestrator"
         whose = "" if to == owner else f" ({owner}'s)"
         text = f"PR {t['pr']} ({t['id']}){whose}: {'; '.join(dict.fromkeys(new.values()))}."
         written = [words(k.partition("@")[0], cwd) for k in new if " " not in k]
@@ -319,6 +337,7 @@ def main(argv: list[str] | None = None) -> int:
     if not run.is_dir():
         print(f"minder: run folder {run} is missing", file=sys.stderr)
         return 2
+    os.environ.pop("GH_REPO", None)  # gh would read that repo's PRs, whichever folder it is asked in
     (run / "locks").mkdir(exist_ok=True)
     with (run / "locks" / "minder.lock").open("a") as lock:
         try:
