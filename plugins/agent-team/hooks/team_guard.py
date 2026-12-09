@@ -155,11 +155,12 @@ def secret(path: Path) -> bool:
 def overwrites_main(args: list[str], at: Path) -> bool:
     """Whether `git push` with these arguments in `at` rewrites or deletes main or master."""
     short = "".join(a[1:] for a in args if a.startswith("-") and not a.startswith("--"))
+    pruned = "--prune" in args  # deletes each remote branch a pattern names that has no local one
     forced = bool(set(short) & set("fd")) or any(a.startswith(("--force", "--delete", "--mirror")) for a in args)
-    if forced and {"--all", "--branches", "--mirror"} & set(args):
-        return True
     named = [a for a in args if not a.startswith("-")][1:]  # the first is the remote
-    refs = [r for r in named if forced or r.startswith(("+", ":"))]
+    if (forced or pruned) and ({"--all", "--branches", "--mirror"} & set(args) or (pruned and not named)):
+        return True  # with no refspec, a prune goes by the remote's configured ones
+    refs = [r for r in named if forced or r.startswith(("+", ":")) or (pruned and "*" in r)]
     ends = {r.rpartition(":")[2].lstrip("+").removeprefix("refs/heads/") for r in refs}
     if ends & {"HEAD", "@"} or (forced and not named):
         ends |= current(at)
@@ -206,11 +207,21 @@ def in_worktree(path: Path) -> bool:
     return mark is not None and mark.is_file() and real != mark
 
 
+def spot(word: str, at: Path) -> Path:
+    """The folder a search of `word` in `at` takes in: with a glob (`*`, `?`, `[`, `{`) in it, the
+    folder above its first globbed part, all of which the shell may fill it in with."""
+    path = place(word, at)
+    for i, part in enumerate(path.parts):
+        if any(c in part for c in "*?[{"):
+            return Path(*path.parts[:i]).resolve()
+    return path
+
+
 def searched(w: list[str], at: Path) -> list[Path]:
     """The folders a command searches all of."""
     name, args = Path(w[0]).name, w[1:]
     if name == "find":
-        return [] if "-maxdepth" in args else [place(a, at) for a in starts(args)]
+        return [] if "-maxdepth" in args else [spot(a, at) for a in starts(args)]
     if not (name in SEARCHES or (name in GREPS and deep(args))):
         return []
     if name == "fd":
@@ -219,7 +230,7 @@ def searched(w: list[str], at: Path) -> list[Path]:
     words = [a for before, a in zip(["", *args], args) if not a.startswith("-") and before not in (*given, *valued)]
     if not {*given, "--files"} & set(args):
         words = words[1:]  # the first is what it looks for
-    return [p for a in words if a and (p := place(a, at)).exists()] if words else [at]
+    return [p for a in words if a and (p := spot(a, at)).exists()] if words else [at]
 
 
 def fd_searched(args: list[str], at: Path) -> list[Path]:
@@ -255,10 +266,10 @@ def fd_searched(args: list[str], at: Path) -> list[Path]:
                     break
         i += 1
     if bases:
-        at = place(bases[-1], at)
+        at = spot(bases[-1], at)
     if paths:
-        return [place(p, at) for p in paths]
-    return [p for a in words[1:] if a and (p := place(a, at)).exists()] if words[1:] else [at]
+        return [spot(p, at) for p in paths]
+    return [p for a in words[1:] if a and (p := spot(a, at)).exists()] if words[1:] else [at]
 
 
 def too_wide(path: Path, copies: bool) -> bool:

@@ -14,7 +14,8 @@ function hook(script: string, ctx: any, more: object = {}): any {
     cwd: ctx.cwd,
     ...more,
   });
-  const ran = spawnSync(RUN, [script], { input, encoding: "utf8", timeout: 30000 });
+  // no output limit: past Node's 1 MiB the hook is killed, and Pi keeps a result whose secrets it would hide
+  const ran = spawnSync(RUN, [script], { input, encoding: "utf8", timeout: 30000, maxBuffer: Infinity });
   if (ran.status !== 0) throw new Error(`${script} did not run: ${ran.error ?? ran.stderr}`); // Pi then blocks the tool
   return ran.stdout ? JSON.parse(ran.stdout) : {}; // or it had nothing to say
 }

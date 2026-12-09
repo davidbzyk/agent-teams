@@ -23,9 +23,9 @@ TOKENS = re.compile(
     r"|(?:sk|rk)_live_[A-Za-z0-9]{16,}"  # Stripe
     r"|lin_api_[A-Za-z0-9]{30,}|hf_[A-Za-z0-9]{30,}|npm_[A-Za-z0-9]{30,}"  # Linear, Hugging Face, npm
     r"|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})"  # JWT
-    # a private key, or the start of one that was cut off
+    # a private key, or the start of one that was cut off, with any Proc-Type and DEK-Info lines
     r"|-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----"
-    r"(?:.*?-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|(?:\\n|[A-Za-z0-9+/=\s]){60,})"
+    r"(?:.*?-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|(?:\\n|[A-Za-z0-9+/=\s,:-]){60,})"
     r"|(?i:(?<=secret_access_key)|(?<=secretaccesskey))(?P<is>[\"']?\s*[=:]\s*[\"']?)[A-Za-z0-9/+=]{40}"
     # SOME_TOKEN=value, as `env` and `ps` print it; a real one has a digit, and a place for one does not
     r"|(?:(?<=KEY)|(?<=TOKEN)|(?<=SECRET)|(?<=PASSWORD)|(?<=PASSWD))(?P<eq>=[\"']?)(?=[^\s\"']*\d)[A-Za-z0-9+/=_.~-]{16,}",
@@ -59,12 +59,3 @@ def hide(value: Any) -> Any:
     if isinstance(value, dict):
         return {hide(k): hide(v) for k, v in value.items()}
     return value
-
-
-def text(value: Any) -> str:
-    """The text in a result."""
-    if isinstance(value, dict):
-        return "\n".join(filter(None, (text(v) for v in value.values())))
-    if isinstance(value, list):
-        return "\n".join(filter(None, (text(v) for v in value)))
-    return value if isinstance(value, str) else ""

@@ -7,6 +7,17 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 - **The orchestrator gets the whole of a review, from people who can push.** Review text was cut at 1500 characters, only the last three comments of a thread were passed on (so in a long thread the original finding never arrived), and text from any member or collaborator of the repo went through, though either can be read-only on an organization's repo. The text now goes through whole, every comment of the thread in order, and only from bots and from people with admin, maintain or write access (one permission read per author per message; a read GitHub refuses counts as no).
 
 - **The PR queue reads its repo again at each round.** The watcher found the repo once at its start and kept it for its whole life, so a run whose folder moved kept watching the old repo. It is found again every minute, and a repo it cannot find is reported in the log and tried again, not fatal.
+- **A search of the whole disk or home folder through a shell glob is refused.** `grep -rn x /[a-z]*`, `rg x ~/?*` or `rg x /{usr,etc}` got past the team guard, which looked for a folder of that literal name and found none. A search path with `*`, `?`, `[` or `{` in it now counts as the folder above its first globbed part, so `/[a-z]*` is `/` and refused, and `src/*` is `src` and passes.
+
+- **`git push --prune` counts as a deletion.** With `--all`, with no refspec, or with a refspec pattern that takes in main, it could delete the remote's main branch and the guard let it through; now it is refused there as a forced push to main is.
+
+- **`<>` counts as a write.** `printf x <> /dev/sda` opens the disk to write, but the guard read `<>` as a read and let it through; it is now refused like `>`.
+
+- **A cut-off encrypted private key is hidden.** A PEM key whose start has `Proc-Type:` and `DEK-Info:` lines, cut off before its END line, was shown to the model whole; it is now hidden like any other cut-off key.
+
+- **A Codex seat's hidden tool result keeps its other fields.** Codex gets a result with a secret in it as a message, and that message kept only the result's text, dropping its exit code, `isError` and the rest. A result that is not plain text is now sent as JSON, secrets still hidden.
+
+- **A large tool result no longer stops a Pi seat's secrets hook.** Pi ran each hook with Node's 1 MiB output limit, so a result past it killed the hook and Pi kept the result with its secrets in it. The hook's output now has no limit.
 
 - **A team's PR queue watches only its own tickets' PRs.** Teams that share a repo each read every PR in it, so each orchestrator was told about the other teams' PRs, marked "on no ticket", from its first minute. A PR is watched once its number is on one of the run's tickets, and still after the ticket's worktree is removed: a ticket now records its worktree's repo, and then that repo and the ticket's branch must be the PR's. A ticket recorded before this has no repo, so its PR goes unwatched once its worktree is removed, as before.
 
