@@ -4,7 +4,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
-- **A team's PR queue watches only its own tickets' PRs.** Teams that share a repo each read every PR in it, so each orchestrator was told about the other teams' PRs, marked "on no ticket", from its first minute. A PR is watched once its number is on one of the run's tickets.
+- **A team's PR queue watches only its own tickets' PRs.** Teams that share a repo each read every PR in it, so each orchestrator was told about the other teams' PRs, marked "on no ticket", from its first minute. A PR is watched once its number is on one of the run's tickets, and still after the ticket's worktree is removed: then the ticket's branch must be the PR's head branch.
 
 - **The server guide says to install and update the plugins on the server.** Claude Code and Grok seats there take their hooks and skills from the installed plugin, so pulling the clone alone left them on an older guard.
 

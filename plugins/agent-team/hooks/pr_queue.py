@@ -47,7 +47,7 @@ QUEUE = (  # one line: gh passes it as a field
     "query($owner: String!, $name: String!, $after: String) { repository(owner: $owner, name: $name) {"
     " defaultBranchRef { name target { oid ... on Commit { statusCheckRollup { state } } } }"
     " pullRequests(states: OPEN, first: 50, after: $after) { pageInfo { hasNextPage endCursor }"
-    " nodes { number headRefOid mergeable authorAssociation author { __typename }"
+    " nodes { number headRefName headRefOid mergeable authorAssociation author { __typename }"
     " reviewThreads(last: 100) { totalCount nodes { id isResolved } }"
     " commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state } } } } } } } }"
 )
@@ -129,7 +129,7 @@ def record(run: Path, ref: dict[str, Any], prs: list[dict[str, Any]]) -> None:
     tickets = board.fold(every).values()
     last = {e["pr"]: e for e in mine if e["op"] == "clear"}  # each PR's newest row
     for pr in prs:  # a stranger's PR is not watched, nor one on no ticket of this run: teams share a repo
-        got = clear(pr) if minder.insider(pr) and ticket(run, tickets, pr["number"]) else None
+        got = clear(pr) if minder.insider(pr) and ticket(run, tickets, pr["number"], pr["headRefName"]) else None
         was = last.get(pr["number"]) or {}
         if not got or (was.get("head"), was.get("state"), was.get("open", [])) == (pr["headRefOid"], got[0], pr["open"]):
             continue
@@ -149,28 +149,36 @@ def lead(run: Path) -> str:
     return next((a.tab for a in agents if a.role == "orchestrator"), "orchestrator")
 
 
-def ticket(run: Path, tickets: Any, number: int) -> dict[str, Any] | None:
-    """The run's ticket on PR `number` of the watched repo: a ticket in another repo with that number is not it."""
+def ticket(run: Path, tickets: Any, number: int, head: str | None) -> dict[str, Any] | None:
+    """The run's ticket on PR `number` of the watched repo, whose head branch is `head`: a ticket in
+    another repo with that number is not it."""
     home = str(board.roster_file(run).get("dir") or "")
     want = os.environ["GH_REPO"].lower()
-    same = (t for t in tickets if str(t["pr"]) == str(number))
-    # a ticket's own worktree decides; the run's folder only for a ticket that never had one
-    return next((t for t in same if (slug(board.workdir(t) if t["worktree"] else home) or "").lower() == want), None)
+
+    def here(t: dict[str, Any]) -> bool:
+        # a ticket's own worktree decides; once it is gone, the ticket's branch; the run's folder only
+        # for a ticket that never had one
+        if t["worktree"] and not board.workdir(t):
+            return bool(head) and t.get("branch") == head
+        return (slug(board.workdir(t) if t["worktree"] else home) or "").lower() == want
+
+    return next((t for t in tickets if str(t["pr"]) == str(number) and here(t)), None)
 
 
 def ping(run: Path, prs: list[dict[str, Any]]) -> None:
-    """Step 2: tell the orchestrator each clear row it has not been told."""
+    """Step 2: tell the orchestrator each clear row it has not been told, of a PR on one of the run's tickets."""
     every, mine = ours(run)
     told = {e.get("key") for e in mine if e["op"] == "pinged"}
     tickets = board.fold(every).values()
     for e in [e for e in mine if e["op"] == "clear" and e.get("key") not in told]:
-        t = ticket(run, tickets, e["pr"])
-        who = t and (t["seat"] or t["owner"])
-        whose = "on no ticket" if not t else f"{t['id']}, {who}'s" if who else f"{t['id']}, no seat on it"
-        text = f"Clear on GitHub at {e['head'][:10]} ({board.local(e['ts'])}): {e['text']} ({whose})."
         now = next((p for p in prs if p["number"] == e["pr"]), None)
-        # reviewers' words only for a PR on one of the run's tickets: a run's messages folder can be served
-        said = [minder.words(i, None) for i in e.get("open") or [] if t and now and i in now["open"]]
+        t = ticket(run, tickets, e["pr"], now and now["headRefName"])
+        if not t:  # a row written before the queue watched only the run's tickets: another team's PR
+            continue
+        who = t["seat"] or t["owner"]
+        whose = f"{t['id']}, {who}'s" if who else f"{t['id']}, no seat on it"
+        text = f"Clear on GitHub at {e['head'][:10]} ({board.local(e['ts'])}): {e['text']} ({whose})."
+        said = [minder.words(i, None) for i in e.get("open") or [] if now and i in now["open"]]
         full = "\n\n".join([text, *said, *(["Check each against the code before it is acted on."] if said else [])])
         if minder.send(run, lead(run), full, by="pr-queue"):
             done = board.event("pr-queue", "pinged", board.NO_TICKET, pr=e["pr"], key=e["key"], text=text)
