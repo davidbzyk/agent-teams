@@ -277,7 +277,7 @@ The open threads' text is passed on only when a bot installed on the repo or one
 
 ### Holds
 
-A seat that breaks one of these rules is held until it fixes it. A hold is recorded on the board, shown in red at the top of the page under "Needs attention", counted beside the seat's name, sent to the orchestrator, and listed under "What went wrong" in `board handoff`. A held seat can always read, send messages and use the board.
+A seat that breaks one of these rules is held until it fixes it. A hold is recorded on the board, shown in red under "Needs attention" at the bottom of the page, counted beside the seat's name, sent to the orchestrator, and listed under "What went wrong" in `board handoff`. A held seat can always read, send messages and use the board.
 
 | Rule | What is refused | How it ends |
 | --- | --- | --- |

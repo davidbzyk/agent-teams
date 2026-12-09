@@ -198,12 +198,19 @@ CWD = re.compile(
 PR_LIMIT = "100000"  # gh pages through every PR; a repo can have more than 1000
 LOCK_WAIT = 30  # seconds to wait for another writer
 RELOAD_S = 10  # board.html reloads itself this often
-ALERTS_SHOWN = 5  # Needs attention shows this many rows; the rest scroll inside it
-# sizes Needs attention to its first rows, and keeps where it was scrolled across the page's reloads
+# Needs attention shows this many rows and the rest scroll inside it: on 2026-12-09 a real run's
+# list held 50 rows and filled the page's first screen, above the report cards
+ALERTS_SHOWN = 5
+# sizes Needs attention to its first rows (again when the width or the font changes how they
+# wrap, keeping the scroll), and keeps where it was scrolled across the page's reloads
 ALERTS_JS = (
     "const al=document.getElementById('alerts');"
-    f"if(al){{const li=al.children;if(li.length>{ALERTS_SHOWN})"
-    f"al.style.maxHeight=(li[{ALERTS_SHOWN - 1}].offsetTop+li[{ALERTS_SHOWN - 1}].offsetHeight)+'px';"
+    "if(al){const li=al.children;"
+    # the scrollbar the cap brings narrows the rows, so they may wrap taller: measure until it holds
+    f"const size=()=>{{if(li.length<={ALERTS_SHOWN})return;const y=al.scrollTop;"
+    f"for(let i=0;i<3;i++){{const h=(li[{ALERTS_SHOWN - 1}].offsetTop+li[{ALERTS_SHOWN - 1}].offsetHeight)+'px';"
+    "if(al.style.maxHeight===h)break;al.style.maxHeight=h}al.scrollTop=y};"
+    "size();addEventListener('resize',size);if(document.fonts)document.fonts.ready.then(size);"
     "try{const t=sessionStorage.getItem('board-al');if(t)al.scrollTop=+t}catch(e){}"
     "al.addEventListener('scroll',()=>{try{sessionStorage.setItem('board-al',String(al.scrollTop))}catch(e){}})}"
 )
