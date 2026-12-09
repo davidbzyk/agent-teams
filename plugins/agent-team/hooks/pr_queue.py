@@ -54,7 +54,10 @@ QUEUE = (  # one line: gh passes it as a field
 def repo_of(run: Path, given: str | None) -> str:
     """--repo, else $TEAM_REPO, else OWNER/NAME of the folder the run was started in."""
     if given or os.environ.get("TEAM_REPO"):
-        return str(given or os.environ["TEAM_REPO"])
+        repo = str(given or os.environ["TEAM_REPO"])
+        if not board.REPO.match(repo):
+            raise board.BoardError(f"{repo!r} is not OWNER/NAME")
+        return repo
     home = str(board.roster_file(run).get("dir") or "")
     url = board.git(home, "remote", "get-url", "origin") if home else None
     if not url:
@@ -74,10 +77,10 @@ def queue() -> tuple[dict[str, Any], list[dict[str, Any]]]:
         if not info.get("hasNextPage"):
             break
         after = {"after": info["endCursor"]}
-    for pr in prs:
+    for pr in prs:  # a stranger's PR is not watched, so its threads are not read past the first page
         t = pr["reviewThreads"]
         pr["open"] = sorted(
-            board.open_threads(pr["number"], None) if t["totalCount"] > 100 else [n["id"] for n in t["nodes"] if not n["isResolved"]]
+            board.open_threads(pr["number"], None) if t["totalCount"] > 100 and minder.insider(pr) else [n["id"] for n in t["nodes"] if not n["isResolved"]]
         )  # fmt: skip
     return got.get("defaultBranchRef") or {}, prs
 
@@ -93,8 +96,12 @@ def clear(pr: dict[str, Any]) -> tuple[str, str] | None:
         return "failed", f"a check failed: `gh pr checks {pr['number']}` names it"
     if checks in ("PENDING", "EXPECTED") or (checks == "none" and pushed < NO_CHECKS):
         return None
-    if pr["mergeable"] == "UNKNOWN" or (pushed < minder.ROUND and not minder.reviewed(pr["number"], None)):
+    if pr["mergeable"] == "UNKNOWN":
         return None
+    if pushed < minder.ROUND:
+        if not minder.reviewed(pr["number"], None):
+            return None
+        pr["open"] = sorted(board.open_threads(pr["number"], None))  # read after the bots were seen done
     if pr["open"]:
         return "threads", f"{board.plural(len(pr['open']), 'review thread')} open: fix every valid one in one push"
     return "clean", f"no open threads and checks done: run `board ready {pr['number']}`"
@@ -124,6 +131,12 @@ def record(run: Path, ref: dict[str, Any], prs: list[dict[str, Any]]) -> None:
         board.change(run, lambda _, e=e: [e])
 
 
+def lead(run: Path) -> str:
+    """The roster's orchestrator: a lineup may give it another tab name."""
+    agents = board.roster_file(run).get("agents") or {}
+    return next((n for n, a in agents.items() if a.get("role") == "orchestrator"), "orchestrator")
+
+
 def ping(run: Path, prs: list[dict[str, Any]]) -> None:
     """Step 2: tell the orchestrator each clear row it has not been told."""
     every, mine = ours(run)
@@ -131,12 +144,13 @@ def ping(run: Path, prs: list[dict[str, Any]]) -> None:
     tickets = board.fold(every).values()
     for e in [e for e in mine if e["op"] == "clear" and e.get("key") not in told]:
         t = next((t for t in tickets if str(t["pr"]) == str(e["pr"])), None)
-        whose = f"{t['id']}, {t['seat'] or t['owner']}'s" if t else "on no ticket"
+        who = t and (t["seat"] or t["owner"])
+        whose = "on no ticket" if not t else f"{t['id']}, {who}'s" if who else f"{t['id']}, no seat on it"
         text = f"Clear on GitHub at {e['head'][:10]} ({board.local(e['ts'])}): {e['text']} ({whose})."
         now = next((p for p in prs if p["number"] == e["pr"]), None)
         said = [minder.words(i, None) for i in e.get("open") or [] if now and i in now["open"]]
         full = "\n\n".join([text, *said, *(["Check each against the code before it is acted on."] if said else [])])
-        if minder.send(run, "orchestrator", full, by="pr-queue"):
+        if minder.send(run, lead(run), full, by="pr-queue"):
             done = board.event("pr-queue", "pinged", board.NO_TICKET, pr=e["pr"], key=e["key"], text=text)
             board.change(run, lambda _, done=done: [done])
 
