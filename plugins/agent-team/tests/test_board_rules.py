@@ -472,7 +472,7 @@ def ready_github(
             "name": "main",
             "target": {"oid": "def", "statusCheckRollup": {"state": main}},
         }
-        return {"data": {"repository": {"defaultBranchRef": base, "pullRequest": pr}}}  # fmt: skip
+        return {"data": {"repository": {"nameWithOwner": "O/R", "defaultBranchRef": base, "pullRequest": pr}}}  # fmt: skip
 
     monkeypatch.setattr(board, "ready_page", fake)
     return calls
@@ -649,6 +649,79 @@ def test_ready_refuses_a_pr_held_by_an_unfinished_regression_audit(run, monkeypa
     b(run, "put", "T3", "--done", "--seat", "agent1")
     b(run, "norun", "T2", "a comment", "--seat", "orchestrator")
     assert b(run, "ready", "7") == 0
+
+
+def passed(run: Path, repo: str = "o/r") -> bool:
+    return board.was_ready(board.read_events(run)[0], "7", "abc123", repo)
+
+
+def test_a_ready_counts_for_its_repo_and_a_later_failure_at_that_head_takes_it_back(run, monkeypatch):
+    ready_github(monkeypatch, [True], "SUCCESS", "SUCCESS")
+    assert b(run, "ready", "7") == 0 and passed(run)
+    assert not passed(run, "other/x")  # PR 7 of another repo
+    ready_github(monkeypatch, [True, False], "SUCCESS", "SUCCESS")  # a thread opened, the head did not move
+    assert b(run, "ready", "7") == 1 and not passed(run)
+    ready_github(monkeypatch, [True, True], "SUCCESS", "SUCCESS")
+    assert b(run, "ready", "7") == 0 and passed(run)
+    old = board.event("orchestrator", "ready", board.NO_TICKET, pr=8, head="abc123")  # recorded with no repo
+    board.change(run, lambda _: [old])
+    assert not board.was_ready(board.read_events(run)[0], "8", "abc123", "o/r")
+    assert board.was_ready(board.read_events(run)[0], "8", "abc123", None)  # a merge that names no repo
+
+
+def test_a_check_that_fails_while_the_ticket_is_stopped_still_takes_back_its_pass(run, monkeypatch, capsys):
+    b(run, "add", "guard", "--pr", "7", "--seat", "orchestrator")
+    b(run, "norun", "T1", "a comment", "--seat", "orchestrator")
+    ready_github(monkeypatch, [True], "SUCCESS", "SUCCESS")
+    assert b(run, "ready", "7") == 0 and passed(run)
+    ready_github(monkeypatch, [True, False], "SUCCESS", "SUCCESS")
+    read = board.ready_page
+
+    def stopped_meanwhile(*args):  # T1 is stopped while a check that finds a thread reads GitHub
+        if not tickets(run)["T1"]["stop"]:
+            b(run, "finding", "T1", "quoting", "--seat", "agent2")
+            b(run, "finding", "T1", "quoting", "--seat", "agent2")
+        return read(*args)
+
+    monkeypatch.setattr(board, "ready_page", stopped_meanwhile)
+    assert b(run, "ready", "7") == 1 and tickets(run)["T1"]["stop"]
+    b(run, "ruling", "T1", "redesign", "track quoted values", "--seat", "orchestrator")
+    assert not tickets(run)["T1"]["stop"] and not passed(run)  # the stop is lifted, the thread is still open
+
+
+def test_ready_acts_as_the_seat_it_is_given(run, monkeypatch):
+    b(run, "add", "one", "--class", "build", "--seat", "orchestrator")
+    b(run, "take", "T1", "--seat", "agent1")
+    b(run, "put", "T1", "--pr", "7", "--seat", "agent1")
+    ready_github(monkeypatch, [], "SUCCESS", "SUCCESS")
+    assert b(run, "--seat", board.human.seat(), "ready", "7") == 0  # the person is not refused
+    assert board.holds_now(run, board.read_events(run)[0]) == {}
+    assert board.read_events(run)[0][-1]["by"] == board.human.seat()
+    assert b(run, "ready", "7") == 1  # the orchestrator is: no run recorded
+    assert "agent1" in board.holds_now(run, board.read_events(run)[0])
+
+
+def test_a_regression_audit_takes_back_an_earlier_pass_while_it_is_open(run, monkeypatch):
+    monkeypatch.setattr(board, "pr_facts", lambda pr, cwd, repo: {"merged": True, "rounds": 1, "lines": 40})  # fmt: skip
+    b(run, "add", "base", "--class", "build", "--seat", "orchestrator")
+    b(run, "add", "on top", "--class", "build", "--needs", "T1", "--seat", "orchestrator")
+    b(run, "take", "T1", "--seat", "agent2")
+    b(run, "put", "T1", "--pr", "6", "--seat", "agent2")
+    b(run, "outcome", "T1", "--seat", "orchestrator")
+    b(run, "done", "T1", "--seat", "orchestrator")
+    b(run, "take", "T2", "--seat", "agent2")
+    b(run, "put", "T2", "--pr", "7", "--seat", "agent2")
+    b(run, "norun", "T2", "a comment", "--seat", "orchestrator")
+    ready_github(monkeypatch, [], "SUCCESS", "SUCCESS")
+    assert b(run, "ready", "7") == 0 and passed(run)
+    assert b(run, "regression", "T1", "sign-in fails since the merge", "--seat", "agent2") == 0
+    assert tickets(run)["T2"]["held_by"] == "T3" and not passed(run)  # the head did not move
+    b(run, "take", "T3", "--seat", "agent1")
+    b(run, "put", "T3", "--done", "--seat", "agent1")
+    assert passed(run)  # the audit is done: the pass at that head stands again
+    b(run, "finding", "T2", "quoting", "--seat", "agent2")
+    b(run, "finding", "T2", "quoting", "--seat", "agent2")
+    assert tickets(run)["T2"]["stop"] and not passed(run)  # the defect-class stop
 
 
 @pytest.mark.parametrize(

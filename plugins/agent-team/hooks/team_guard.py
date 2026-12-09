@@ -10,7 +10,9 @@ There it refuses:
     so a script file that starts one is not seen;
   - a `git push` from a branch whose ticket is held by the defect-class stop (`board.py finding`),
     until the orchestrator records `board.py ruling <id> redesign`;
-  - `gh pr merge` of a PR that did not pass `board ready` at the commit the command merges;
+  - `gh pr merge` of a PR whose last `board ready` at the commit the command merges (in the repo the
+    command names, when it names one) did not pass, or whose ticket is stopped or held by a regression
+    audit since;
   - deleting a folder that is not in a git worktree, a main checkout's included, or one only a variable
     names; a forced push to main or master, or deleting it; writing over a disk; reading a private key;
   - searching the home folder, one above it or one right in it that is no repo, and, with `grep -r` or
@@ -371,14 +373,28 @@ def held(run: Path, seat: str, session: str) -> str | None:
     return f"{stop.get('text')} (stopped by {stop['by']}; {who} ends it with `board release {seat}`)"
 
 
-def merges(text: str) -> list[tuple[str, str]]:
-    """The PR number and the commit of each `gh pr merge` in `text`, "" for one it does not name."""
+def named_repo(words: list[str]) -> str | None:
+    """owner/name of the repo a gh command's words name with -R or --repo, or None."""
+    found = None
+    for before, word in zip(["", *words], words):
+        if before in ("-R", "--repo"):
+            found = word
+        elif word.startswith("--repo="):
+            found = word.partition("=")[2]
+        elif word.startswith("-R") and word != "-R":
+            found = word[2:]
+    return "/".join(found.lower().split("/")[-2:]) if found else None  # past a HOST/
+
+
+def merges(text: str) -> list[tuple[str, str, str | None]]:
+    """The PR number, the commit and the repo of each `gh pr merge` in `text`: "" for a number or commit
+    it does not name, and the repo (owner/name) its PR's URL or --repo names, else None."""
     out = []
     for w, _ in simple_commands(text):
         words = no_repo(w[1:])
         if Path(w[0]).name != "gh" or words[:2] != ["pr", "merge"]:
             continue
-        pr, head, rest = "", "", words[2:]
+        pr, head, repo, rest = "", "", named_repo(w[1:]), words[2:]
         while rest:
             word = rest.pop(0)
             if word == "--match-head-commit":
@@ -389,18 +405,23 @@ def merges(text: str) -> list[tuple[str, str]]:
                 rest = rest[1:]
             elif not word.startswith("-"):
                 pr = word.rstrip("/").rpartition("/")[2]
-        out.append((pr, head))
+                if "/pull/" in word:  # a PR's URL names its repo
+                    repo = "/".join(word.lower().partition("/pull/")[0].split("/")[-2:])
+        out.append((pr, head, repo))
     return out
 
 
 def not_ready(run: Path, text: str) -> str | None:
-    """Why a merge in `text` is refused; None when there is none, or it passed."""
-    for pr, head in merges(text):
-        if not pr.isdigit() or not board.was_ready(board.read_events(run)[0], pr, head):
+    """Why a merge in `text` is refused; None when there is none, or it passed. A merge that names no
+    repo is not placed in one: gh picks it from GH_REPO, `gh repo set-default` or a remote, which no
+    reading of the line can be sure of, and the commit it must match is the same code in any repo."""
+    for pr, head, repo in merges(text):
+        if not pr.isdigit() or not board.was_ready(board.read_events(run)[0], pr, head, repo):
             n = pr if pr.isdigit() else "<n>"
+            of = f" of {repo}" if repo else ""
             return (
-                f"merge refused: PR {n} has not passed `board ready` at {head or 'a commit you name'}. Run `board ready "
-                f"{n}`, then `gh pr merge {n} --squash --match-head-commit <the head it prints>`"
+                f"merge refused: PR {n}{of} has not passed `board ready` at {head or 'a commit you name'}. Run `board ready "
+                f"{n}{f' --repo {repo}' if repo else ''}`, then `gh pr merge {n} --squash --match-head-commit <the head it prints>`"
             )
     return None
 
