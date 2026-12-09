@@ -52,6 +52,12 @@ QUEUE = (  # one line: gh passes it as a field
 )
 
 
+def slug(cwd: str | None) -> str | None:
+    """OWNER/NAME of the repo a folder is in (its URL can hold a login), or None."""
+    url = board.git(cwd, "remote", "get-url", "origin") if cwd else None
+    return "/".join(re.split("[:/]", url.removesuffix(".git"))[-2:]) if url else None
+
+
 def repo_of(run: Path, given: str | None) -> str:
     """--repo, else $TEAM_REPO, else OWNER/NAME of the folder the run was started in."""
     if given or os.environ.get("TEAM_REPO"):
@@ -59,11 +65,10 @@ def repo_of(run: Path, given: str | None) -> str:
         if not board.REPO.match(repo):
             raise board.BoardError(f"{repo!r} is not OWNER/NAME")
         return repo
-    home = str(board.roster_file(run).get("dir") or "")
-    url = board.git(home, "remote", "get-url", "origin") if home else None
-    if not url:
+    repo = slug(str(board.roster_file(run).get("dir") or ""))
+    if not repo:
         raise board.BoardError("no repo to watch: pass --repo or set TEAM_REPO=OWNER/NAME")
-    return "/".join(re.split("[:/]", url.removesuffix(".git"))[-2:])
+    return repo
 
 
 def queue() -> tuple[dict[str, Any], list[dict[str, Any]]]:
@@ -135,10 +140,18 @@ def record(run: Path, ref: dict[str, Any], prs: list[dict[str, Any]]) -> None:
 def lead(run: Path) -> str:
     """The roster's orchestrator tab, read as `team send` reads the roster: a lineup may name it otherwise."""
     try:
-        agents = team.parse_roster(board.store.store_for(run).roster_data()).agents
-    except team.TeamError:
+        agents = team.run_roster(run).agents
+    except (team.TeamError, OSError):
         return "orchestrator"
     return next((a.tab for a in agents if a.role == "orchestrator"), "orchestrator")
+
+
+def ticket(run: Path, tickets: Any, number: int) -> dict[str, Any] | None:
+    """The run's ticket on PR `number` of the watched repo: a ticket in another repo with that number is not it."""
+    home = str(board.roster_file(run).get("dir") or "")
+    want = os.environ["GH_REPO"].lower()
+    same = (t for t in tickets if str(t["pr"]) == str(number))
+    return next((t for t in same if (slug(board.workdir(t) or home) or "").lower() == want), None)
 
 
 def ping(run: Path, prs: list[dict[str, Any]]) -> None:
@@ -147,12 +160,13 @@ def ping(run: Path, prs: list[dict[str, Any]]) -> None:
     told = {e.get("key") for e in mine if e["op"] == "pinged"}
     tickets = board.fold(every).values()
     for e in [e for e in mine if e["op"] == "clear" and e.get("key") not in told]:
-        t = next((t for t in tickets if str(t["pr"]) == str(e["pr"])), None)
+        t = ticket(run, tickets, e["pr"])
         who = t and (t["seat"] or t["owner"])
         whose = "on no ticket" if not t else f"{t['id']}, {who}'s" if who else f"{t['id']}, no seat on it"
         text = f"Clear on GitHub at {e['head'][:10]} ({board.local(e['ts'])}): {e['text']} ({whose})."
         now = next((p for p in prs if p["number"] == e["pr"]), None)
-        said = [minder.words(i, None) for i in e.get("open") or [] if now and i in now["open"]]
+        # reviewers' words only for a PR on one of the run's tickets: a run's messages folder can be served
+        said = [minder.words(i, None) for i in e.get("open") or [] if t and now and i in now["open"]]
         full = "\n\n".join([text, *said, *(["Check each against the code before it is acted on."] if said else [])])
         if minder.send(run, lead(run), full, by="pr-queue"):
             done = board.event("pr-queue", "pinged", board.NO_TICKET, pr=e["pr"], key=e["key"], text=text)
