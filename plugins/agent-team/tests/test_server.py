@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import runpy
 import subprocess
 import sys
 from pathlib import Path
@@ -17,6 +18,8 @@ START = PLUGIN / "server" / "cmux-orchestra-start-agents"
 ROSTER = json.loads((PLUGIN / "lineups" / "server-roster.json").read_text())
 sys.path.insert(0, str(PLUGIN / "scripts"))
 import orchestra  # noqa: E402
+import store  # noqa: E402
+import teamrun  # noqa: E402
 
 # the roster writes {model} and {reasoning}; what starts is each seat with them filled in
 FILLED = [orchestra.fill(s) for s in ROSTER["seats"]]
@@ -35,6 +38,8 @@ elif cmd == "new-session":
     name = argv[argv.index("-s") + 1]
     st["sessions"][name] = {"window": "@%d" % (len(st["sessions"]) + 1), "argv": argv}
     print(st["sessions"][name]["window"])
+elif cmd == "show-options":  # a session's @team-run
+    print(st["sessions"].get(argv[2].strip("=:"), {}).get("@team-run", ""))
 elif cmd == "list-windows":
     pass  # no window of this session is in the asked directory
 elif cmd == "new-window":
@@ -175,6 +180,53 @@ def test_missing_only_leaves_a_running_seat_alone(env):
     assert r.returncode == 0, r.stderr
     started = [c for c in state(env)["calls"] if c[0] == "new-session"]
     assert [c[c.index("-s") + 1] for c in started] == [SEATS[-1]]
+
+
+@pytest.fixture
+def reconnect(env, monkeypatch, tmp_path):
+    """Run cmux-orchestra-start-agents here, every seat live in a run whose record has the repo
+    folder as its `dir` and $HOME as the default directory: the rosters it writes."""
+    lineup = json.loads(env["lineup"].read_text())
+    lineup["store"] = "postgresql:///fake"
+    env["lineup"].write_text(json.dumps(lineup))
+    run = tmp_path / "runs" / "12-05-26"
+    run.mkdir(parents=True)
+    (run / store.STORE_FILE).write_text("{}")
+    st = state(env)
+    st["sessions"] = {name: {"window": f"@{i}", "argv": [], "@team-run": str(run)} for i, name in enumerate(SEATS)}
+    env["state"].write_text(json.dumps(st))
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))  # the default directory, as the Mac's reconnect uses
+    written = []
+
+    class Kept:  # the run's record, which the PR queue reads the repo from
+        def roster_data(self):
+            return {"dir": str(env["work"])}
+
+        def write_roster(self, data):
+            written.append(data)
+
+    monkeypatch.setattr(store, "store_for", lambda r: Kept())
+    monkeypatch.setattr(teamrun, "tailnet", lambda: "no tailnet in a test")
+    monkeypatch.setattr(orchestra, "start_minder", lambda run: None)
+
+    def start_here(*args):
+        monkeypatch.setattr(sys, "argv", [str(START), "--lineup", str(env["lineup"]), *args])
+        runpy.run_path(str(START), run_name="__main__")
+        return written[-1]
+
+    return start_here
+
+
+def test_a_reconnect_with_no_directory_keeps_the_runs_repo_folder(env, reconnect):
+    assert reconnect("--missing-only", "--refresh-routing")["dir"] == str(env["work"])
+
+
+def test_a_directory_given_is_the_runs_repo_folder_from_then_on(reconnect, tmp_path):
+    other = tmp_path / "other"
+    other.mkdir()
+    assert reconnect("--missing-only", "--refresh-routing", str(other))["dir"] == str(other.resolve())
 
 
 def second_team(env, **extra) -> None:

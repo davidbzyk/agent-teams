@@ -25,7 +25,8 @@ When the lineup names a `store` (a Postgres DSN), the team keeps its record ther
   into that same run. A live seat with no @team-run was started outside the plugin: it is
   reported and left alone, never adopted.
 Each seat starts with TEAM_SEAT and TEAM_RUN set. --refresh-routing also writes the run's seats
-to the store, and the tmux session `<prefix>board` serves the live board on the tailnet (board_port).
+to the store, with `directory` as the run's repo (`dir`, which the PR queue watches); without a
+`directory` given, a reconnected run keeps the `dir` it has. The tmux session `<prefix>board` serves the live board on the tailnet (board_port).
 --board-url prints that URL, or exits 1 saying why there is none.
 """
 import argparse
@@ -63,7 +64,7 @@ parser.add_argument(
         or plugin / "lineups/server.json"
     ),
 )
-parser.add_argument("directory", nargs="?", type=Path, default=home)
+parser.add_argument("directory", nargs="?", type=Path)
 options = parser.parse_args()
 
 try:
@@ -103,7 +104,7 @@ if options.board_url:
     print(url)
     sys.exit(0)
 
-directory = options.directory.resolve(strict=True)
+directory = (options.directory or home).resolve(strict=True)
 if not directory.is_dir():
     sys.exit(f"Not a directory: {directory}")
 
@@ -281,9 +282,14 @@ with (runtime / f"cmux-orchestra-agents-{team}.lock").open("w") as lock:
         if team_run:
             registry.update(run=team_run.name, scratch=str(team_run), transport="tmux",
                             tmux_socket="default")
-            store.store_for(team_run).write_roster({
+            # the roster's `dir` is the run's repo, which the PR queue watches: without a
+            # directory given, a run keeps the one it has
+            st = store.store_for(team_run)
+            old = None if options.directory else st.roster_data()
+            kept = old.get("dir") if isinstance(old, dict) else None
+            st.write_roster({
                 "transport": "tmux", "tmux_socket": "default", "run": team_run.name,
-                "dir": str(options.directory.resolve()),
+                "dir": kept or str(directory),
                 "agents": {name: entries[name] for name in ours},
             })
         updated = json.dumps(registry, indent=2) + "\n"

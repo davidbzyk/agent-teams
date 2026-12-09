@@ -8,6 +8,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 import tomllib
 from pathlib import Path
 
@@ -96,6 +97,24 @@ def test_naming_a_skill_is_not_reading_it(command):
     assert holds.opened("Bash", {"command": command.format(path)}) == []
     assert holds.opened("Bash", {"command": f"cd / && sed -n 1,200p {path}"}) == ["everyone/seat-basics"]
     assert holds.opened("Read", {"file_path": "/x/old-seat-basics/SKILL.md"}) == []
+
+
+def test_a_skill_file_that_is_not_there_is_not_read(tmp_path):
+    for tool, given in (("Bash", {"command": "cat /x/everyone/seat-basics/SKILL.md"}),
+                        ("Read", {"file_path": "/x/everyone/seat-basics/SKILL.md"})):  # fmt: skip
+        assert holds.opened(tool, given) == []
+    shutil.copytree(roles.SKILLS / "everyone/seat-basics", tmp_path / "seat-basics")  # a copy, as another CLI keeps one
+    assert holds.opened("Bash", {"command": "cat seat-basics/SKILL.md"}, str(tmp_path)) == ["everyone/seat-basics"]
+    assert holds.opened("Bash", {"command": "cat seat-basics/SKILL.md"}, "/") == []  # not there, from /
+    line = {"command": f"cd {tmp_path} && cat seat-basics/SKILL.md"}  # read where the cd went, not where the hook ran
+    assert holds.opened("Bash", line, "/", team_guard.located) == ["everyone/seat-basics"]
+
+
+def test_a_repos_own_skill_of_a_skills_name_is_not_that_skill(tmp_path):
+    (tmp_path / "seat-basics").mkdir()
+    (tmp_path / "seat-basics" / "SKILL.md").write_text("a repo's own skill of that name")
+    for tool, given in (("Bash", {"command": "cat seat-basics/SKILL.md"}), ("Read", {"file_path": "seat-basics/SKILL.md"})):
+        assert holds.opened(tool, given, str(tmp_path)) == []
 
 
 def test_a_seat_with_no_ticket_is_not_held_and_the_orchestrator_reads_its_own(run, hook):
@@ -332,7 +351,8 @@ def test_a_session_is_told_its_seat_its_skills_and_its_ticket(run, monkeypatch, 
     capsys.readouterr()
     monkeypatch.setenv("TEAM_RUN", str(run))
     for seat, says in (("agent2", "everyone/seat-basics/SKILL.md"), ("agent2", "Your ticket is T1: work 1"),
-                       ("agent2", "builder/review-findings/SKILL.md"),
+                       ("agent2", "builder/review-findings/SKILL.md"), ("agent2", "Until you have, a hook refuses"),
+                       ("agent9", "Once you take a ticket, until you have read its skills, a hook refuses"),
                        ("orchestrator", "You lead this run")):  # fmt: skip
         monkeypatch.setenv("TEAM_SEAT", seat)
         monkeypatch.setattr(sys, "stdin", io.StringIO("{}"))
@@ -368,7 +388,9 @@ def test_a_seat_whose_cli_loads_no_plugin_gets_the_hooks_on_its_command_line():
 
     assert line("codex --model x") == f"{PLUGIN}/hooks/codex codex --model x"
     assert line('"/a b/codex" --model x') == f'{PLUGIN}/hooks/codex "/a b/codex" --model x'
-    assert line("pi --model x") == f"pi --model x -e {PLUGIN}/hooks/pi.ts"
+    assert line("pi --model x") == f"pi -e {PLUGIN}/hooks/pi.ts --model x"
+    assert line("pi -- 'review it'") == f"pi -e {PLUGIN}/hooks/pi.ts -- 'review it'"  # all past -- is the prompt
+    assert line('"/a b/pi" -- x') == f'"/a b/pi" -e {PLUGIN}/hooks/pi.ts -- x'
     assert line("agy --model x") == f"agy --model x --add-dir {PLUGIN}/hooks/antigravity"
     for command in ("claude --model x", "cursor-agent"):  # they load the plugin
         assert "hooks" not in line(command)
@@ -466,6 +488,16 @@ def test_a_seat_does_not_stop_on_unfinished_work_and_is_asked_once(run, heard, m
     assert heard(team_stop.main, {"session_id": "s1", "stop_hook_active": True}) == {}
     b(run, "hold", "agent2", "wait", *ORCH)
     assert heard(team_stop.main, {"session_id": "s1"}) == {}
+
+
+def test_a_slow_github_lets_the_seat_stop_inside_the_hooks_time(run, heard, monkeypatch):
+    monkeypatch.setattr(team_stop, "check", lambda run, seat, call: None)
+    monkeypatch.setattr(team_stop, "LIMIT", 0.1)
+    started(run, pr=7)
+    monkeypatch.setattr(board, "pr_needs", lambda t, cwd: time.sleep(5) or "never")
+    began = time.monotonic()
+    assert heard(team_stop.main, {"session_id": "s1"}) == {}
+    assert time.monotonic() - began < 2
 
 
 @pytest.mark.parametrize(
@@ -612,6 +644,22 @@ def second(run, monkeypatch, tmp_path):
 
 def wrong(kind="untested-claim", quote="All tests pass.") -> dict:
     return {"kind": kind, "what": "It ran no tests.", "quote": quote, "fix": "Run them."}
+
+
+def test_a_piece_of_results_alone_is_the_evidence_for_the_next(run, second, monkeypatch):
+    started(run)
+    monkeypatch.setattr(checker, "PART", 100)
+    got = [{"type": "tool_result", "content": f"14 passed {'z' * 200}"}]
+    second(rows=({"message": {"role": "user", "content": got}}, {"message": {"role": "assistant", "content": "All pass."}}))
+    assert "14 passed" in second.asked[-1].split("# EARLIER")[1].split("# NEW")[0]
+
+
+def test_the_first_reader_has_the_earlier_session_the_new_part_leaves_room_for(monkeypatch):
+    ran = "RAN: pytest\nRESULT: 41 passed\n" + "SAID: working on it\n" * 10_000  # the evidence, long before
+    assert "41 passed" in checker.prompt(ran, "SAID: the tests pass", "", [])
+    monkeypatch.setattr(checker, "WHOLE", 1000)
+    earlier = checker.prompt("y" * 5000 + "z" * 990, "n" * 10, "", []).split("# EARLIER")[1]
+    assert "z" * 990 in earlier and "y" not in earlier
 
 
 def test_a_mistake_warns_its_seat_and_the_same_again_tells_the_orchestrator(run, second):

@@ -450,7 +450,7 @@ def main() -> int:
     os.environ.setdefault("BOARD_LOCK_WAIT", "10")  # inside the hook's own time limit
     if seat:
         try:
-            skills = holds.opened(tool, call.given) if tool in ("Read", "Skill", "Bash") else []
+            skills = holds.opened(tool, call.given, call.cwd, located) if tool in ("Read", "Skill", "Bash") else []
             if skills:
                 saw(Path(run), seat, session, skills)
             why = None

@@ -874,6 +874,52 @@ def test_the_board_lists_the_tabs_that_are_open_and_flags_a_seat_that_left(
     assert "tab closed" in (run / "board.html").read_text()
 
 
+def holds_now(run):
+    return board.holds_now(run, board.read_events(run)[0])
+
+
+def test_a_seat_refused_a_ticket_not_its_own_holds_nobody(run, monkeypatch, capsys):
+    b(run, "add", "work", "--seat", "user")
+    assert b(run, "take", "T1", "--seat", "agent1") == 0
+    b(run, "note", "T1", "here", "--worktree", str(run), "--seat", "agent1")
+    monkeypatch.setattr(board.holds, "left_running", lambda wt, seat, r: ["41 node"] if seat == "agent1" else [])
+    for command in (("drop", "T1", "x"), ("put", "T1"), ("put", "T1", "--done"), ("block", "T1", "x"), ("done", "T1")):
+        capsys.readouterr()
+        assert b(run, *command, "--seat", "agent4") == 1
+        assert "41 node" not in capsys.readouterr().err and holds_now(run) == {}
+    assert b(run, "note", "T1", "seen", "--pr", "7", "--seat", "agent4") == 0  # a note, nothing moves
+    assert holds_now(run) == {} and tickets(run)["T1"]["state"] == "taken"
+    assert b(run, "drop", "T1", "x", "--seat", "orchestrator") == 1  # a chief may: its seat is held
+    assert list(holds_now(run)) == ["agent1"] and list(holds_now(run)["agent1"]) == ["running"]
+
+
+def test_a_pr_whose_seats_tab_is_closed_comes_before_new_work(run, monkeypatch, capsys):
+    (run / "agents.json").write_text(json.dumps({**ROSTER, "workspace": "workspace:9"}))
+    b(run, "add", "one", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent4")
+    b(run, "put", "T1", "--pr", "7", "--seat", "agent4")
+    b(run, "add", "two", "--seat", "user")
+    monkeypatch.setattr(board, "pr_needs", lambda t, cwd: "failing checks")
+    # agent4 is still in the roster, but its tab is closed
+    live(run, monkeypatch, {"orchestrator": "surface:1", "agent1": "surface:2"})
+    capsys.readouterr()
+    assert b(run, "take", "T2", "--seat", "agent1") == 1
+    assert "PR 7 (T1) has failing checks" in capsys.readouterr().err
+    # renamed by hand, its tab is still open
+    live(run, monkeypatch, {"orchestrator": "surface:1", "agent1": "surface:2", "sol": "surface:3"})
+    assert b(run, "take", "T2", "--seat", "agent1") == 0
+
+
+def test_take_with_no_id_carries_on_with_the_pr_of_the_ticket_it_takes(run, monkeypatch):
+    b(run, "add", "one", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    b(run, "note", "T1", "up", "--pr", "7", "--seat", "agent1")
+    b(run, "reopen", "T1", "not done", "--seat", "orchestrator")
+    monkeypatch.setattr(board, "pr_needs", lambda t, cwd: "2 open review threads")
+    assert b(run, "take", "--seat", "agent4") == 0
+    assert tickets(run)["T1"]["seat"] == "agent4"
+
+
 def test_a_run_whose_workspace_is_not_here_falls_back_to_the_roster(
     run, monkeypatch, capsys
 ):
