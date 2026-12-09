@@ -13,16 +13,18 @@ import pr_queue
 
 
 def rows(monkeypatch, tmp_path, reads):
-    """The rows written by one record() per read: (head, state, open thread ids) as GitHub showed them."""
+    """The rows written by one record() per read: (head, state, open thread ids) as GitHub showed them,
+    for PR 7 unless a read names another number. Only PR 7 is on one of the run's tickets."""
     log: list[dict] = []
     monkeypatch.setenv("GH_REPO", "o/r")
     monkeypatch.setattr(pr_queue, "ours", lambda run: (log, log))
     monkeypatch.setattr(pr_queue.minder, "trunk", lambda *a: None)
     monkeypatch.setattr(pr_queue.minder, "insider", lambda pr: True)
     monkeypatch.setattr(pr_queue, "clear", lambda pr: (pr["state"], "left"))
+    monkeypatch.setattr(pr_queue, "ticket", lambda run, tickets, n: {"id": "T"} if n == 7 else None)
     monkeypatch.setattr(pr_queue.board, "change", lambda run, fn: log.extend(fn(None)))
-    for head, state, open_ids in reads:
-        pr = {"number": 7, "headRefOid": head, "state": state, "open": open_ids}
+    for head, state, open_ids, *number in reads:
+        pr = {"number": number[0] if number else 7, "headRefOid": head, "state": state, "open": open_ids}
         pr_queue.record(tmp_path, {}, [pr])
     return [
         (e["head"], e["state"], e.get("open", [])) for e in log
@@ -53,6 +55,12 @@ def test_a_read_that_changes_nothing_writes_no_row(monkeypatch, tmp_path):
     assert rows(monkeypatch, tmp_path, [("a", "threads", ["t1"])] * 2) == [
         ("a", "threads", ["t1"])
     ]
+
+
+def test_a_pr_on_none_of_the_runs_tickets_writes_no_row(monkeypatch, tmp_path):
+    """Teams that share a repo each read every PR in it: a run watches only its own tickets' PRs."""
+    reads = [("a", "clean", [], 8), ("b", "threads", ["t1"])]
+    assert rows(monkeypatch, tmp_path, reads) == [("b", "threads", ["t1"])]
 
 
 def match(monkeypatch, tickets, repos):

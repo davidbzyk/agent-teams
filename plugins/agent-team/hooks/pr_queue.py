@@ -6,8 +6,9 @@
 Every minute it reads the repo's open PRs from GitHub in one query. The repo is --repo, else $TEAM_REPO
 (OWNER/NAME), else the repo the run was started in. No model runs, and nothing is decided by one:
 
-  1. A PR of the repo's own people (owner, member or collaborator: anyone can open one on a public repo,
-     and what reaches the orchestrator instructs it) is clear when GitHub is done with its head: it
+  1. A PR on one of the run's tickets (teams that share a repo each read every PR in it), of the repo's
+     own people (owner, member or collaborator: anyone can open one on a public repo, and what reaches
+     the orchestrator instructs it) is clear when GitHub is done with its head: it
      conflicts with its base, or a check failed, or every check has finished and every review bot has
      reviewed the head. A bot that never reviews holds it up for ROUND after the head was committed at
      most, and a repo with no checks for NO_CHECKS. Each clear PR is written to the board's "Clear on
@@ -121,12 +122,14 @@ def ours(run: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
 
 
 def record(run: Path, ref: dict[str, Any], prs: list[dict[str, Any]]) -> None:
-    """Step 1: write a row for each PR GitHub is done with, unless its last row says the same."""
-    mine = ours(run)[1]
+    """Step 1: write a row for each PR of the run's tickets GitHub is done with, unless its last row
+    says the same."""
+    every, mine = ours(run)
     minder.trunk(run, os.environ["GH_REPO"], ref, mine)
+    tickets = board.fold(every).values()
     last = {e["pr"]: e for e in mine if e["op"] == "clear"}  # each PR's newest row
-    for pr in prs:  # a stranger's PR is not watched
-        got = clear(pr) if minder.insider(pr) else None
+    for pr in prs:  # a stranger's PR is not watched, nor one on no ticket of this run: teams share a repo
+        got = clear(pr) if minder.insider(pr) and ticket(run, tickets, pr["number"]) else None
         was = last.get(pr["number"]) or {}
         if not got or (was.get("head"), was.get("state"), was.get("open", [])) == (pr["headRefOid"], got[0], pr["open"]):
             continue
