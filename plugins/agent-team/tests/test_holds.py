@@ -440,10 +440,15 @@ def test_a_secret_is_hidden_in_a_result_of_any_shape(monkeypatch):
     assert secrets_hidden.hide(plain) == plain
 
 
-@pytest.mark.parametrize("login", ["{user}:{password}", "u:${DB_PASSWORD}", "u:<password>", "app:app", "u:password", "%s:%s"])
+@pytest.mark.parametrize("login", ["{user}:{password}", "u:${DB_PASSWORD}", "u:<password>", "app:app", "u:password", "%s:%s", "u:$DB_PASSWORD", "u:***", "u:%(pw)s"])
 def test_a_password_that_is_no_password_is_left_alone(login):
     url = f"postgresql://{login}" + "@localhost:5432/db"
     assert secrets_hidden.hide(url) == url
+
+
+@pytest.mark.parametrize("password", ["pa$$w0rd", "a*b", "x<y>z", "a{b}c", "$ecret1", "%sure", "password1"])
+def test_a_password_with_a_placeholders_characters_is_hidden(password):
+    assert secrets_hidden.hide(f"postgres://u:{password}" + "@h/db") == "postgres://u:[secret hidden]@h/db"
 
 
 def test_an_image_digest_is_no_password():

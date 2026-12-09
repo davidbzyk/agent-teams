@@ -27,8 +27,9 @@ TOKENS = re.compile(
 )
 PASSWORD = re.compile(  # scheme://user:password@host
     r"(\b[a-z][a-z0-9+.-]*://([^\s:/@]+):)"
-    r"(?!\2@|(?:password|passwd|pass|pw|secret)@|%[s(])"  # an example, or a place for one
-    r"[^\s@/{}$<>*]+(@)(?!sha256:)",  # docker://image:tag@sha256:... is no login
+    r"(?!(?:\2|password|passwd|pass|pw|secret|\*+"  # an example, or a place for one, and nothing more
+    r"|\$?\{[^\s@{}]*\}|<[^\s@<>]*>|(?-i:\$[A-Z_][A-Z0-9_]*)|%s|%\(\w+\)s)@)"
+    r"[^\s@/]+(@)(?!sha256:)",  # docker://image:tag@sha256:... is no login
     re.IGNORECASE,
 )
 NAMED = re.compile(r"(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)$")
