@@ -13,16 +13,19 @@ import pr_queue
 
 
 def rows(monkeypatch, tmp_path, reads):
-    """The rows written by one record() per read: (head, state, open thread ids) as GitHub showed them."""
+    """The rows written by one record() per read: (head, state, open thread ids) as GitHub showed them,
+    for PR 7 unless a read names another number. Only PR 7 is on one of the run's tickets."""
     log: list[dict] = []
     monkeypatch.setenv("GH_REPO", "o/r")
     monkeypatch.setattr(pr_queue, "ours", lambda run: (log, log))
     monkeypatch.setattr(pr_queue.minder, "trunk", lambda *a: None)
     monkeypatch.setattr(pr_queue.minder, "insider", lambda pr: True)
     monkeypatch.setattr(pr_queue, "clear", lambda pr: (pr["state"], "left"))
+    monkeypatch.setattr(pr_queue, "ticket", lambda run, tickets, n, branch: {"id": "T"} if n == 7 else None)
     monkeypatch.setattr(pr_queue.board, "change", lambda run, fn: log.extend(fn(None)))
-    for head, state, open_ids in reads:
-        pr = {"number": 7, "headRefOid": head, "state": state, "open": open_ids}
+    for head, state, open_ids, *number in reads:
+        n = number[0] if number else 7
+        pr = {"number": n, "headRefName": f"b{n}", "headRefOid": head, "state": state, "open": open_ids}
         pr_queue.record(tmp_path, {}, [pr])
     return [
         (e["head"], e["state"], e.get("open", [])) for e in log
@@ -55,8 +58,29 @@ def test_a_read_that_changes_nothing_writes_no_row(monkeypatch, tmp_path):
     ]
 
 
-def match(monkeypatch, tickets, repos):
-    """The ticket ticket() picks for PR 7 of o/r, with each folder's repo as given and the run in /home."""
+def test_a_pr_on_none_of_the_runs_tickets_writes_no_row(monkeypatch, tmp_path):
+    """Teams that share a repo each read every PR in it: a run watches only its own tickets' PRs."""
+    reads = [("a", "clean", [], 8), ("b", "threads", ["t1"])]
+    assert rows(monkeypatch, tmp_path, reads) == [("b", "threads", ["t1"])]
+
+
+def test_an_unpinged_row_for_a_pr_on_no_ticket_is_not_sent(monkeypatch, tmp_path):
+    """A row written before the watcher only watched its own tickets, and not yet sent, stays unsent."""
+    row = {"op": "clear", "pr": 8, "head": "a" * 40, "ts": "2026-12-09T15:56:36+00:00", "open": [], "key": "k8", "text": "PR 8: left"}
+    sent: list[str] = []
+    monkeypatch.setattr(pr_queue, "ours", lambda run: ([row], [row]))
+    monkeypatch.setattr(pr_queue.board, "fold", lambda events: {})
+    monkeypatch.setattr(pr_queue, "ticket", lambda run, tickets, n, branch: None)
+    monkeypatch.setattr(pr_queue, "lead", lambda run: "orchestrator")
+    monkeypatch.setattr(pr_queue.minder, "send", lambda run, to, text, by: sent.append(text) or True)
+    monkeypatch.setattr(pr_queue.board, "change", lambda run, fn: None)
+    pr_queue.ping(tmp_path, [{"number": 8, "headRefName": "b8", "open": []}])
+    assert sent == []
+
+
+def match(monkeypatch, tickets, repos, head=None):
+    """The ticket ticket() picks for PR 7 of o/r, whose head branch is `head`, with each folder's repo
+    as given and the run in /home."""
     monkeypatch.setenv("GH_REPO", "o/r")
     monkeypatch.setattr(pr_queue.board, "roster_file", lambda run: {"dir": "/home"})
     monkeypatch.setattr(
@@ -65,7 +89,7 @@ def match(monkeypatch, tickets, repos):
         lambda t: t["worktree"] if t["worktree"] in repos else None,
     )
     monkeypatch.setattr(pr_queue, "slug", lambda cwd: repos.get(cwd))
-    t = pr_queue.ticket(Path("run"), tickets, 7)
+    t = pr_queue.ticket(Path("run"), tickets, 7, head)
     return t and t["id"]
 
 
@@ -83,10 +107,23 @@ def test_a_ticket_whose_worktree_is_gone_is_not_matched_through_the_run_folder(
 ):
     assert (
         match(
-            monkeypatch, [{"id": "A", "pr": 7, "worktree": "/gone"}], {"/home": "o/r"}
+            monkeypatch,
+            [{"id": "A", "pr": 7, "worktree": "/gone", "branch": "a"}],
+            {"/home": "o/r"},
         )
         is None
     )
+
+
+def test_a_ticket_whose_worktree_is_gone_is_matched_by_its_repo_and_branch(monkeypatch):
+    """A seat that cleaned up its worktree while its PR is in review still has the PR watched, and a
+    PR of another repo with the same number and branch is not it."""
+    gone = {"id": "A", "pr": 7, "worktree": "/gone", "branch": "a", "repo": "o/r"}
+    assert match(monkeypatch, [gone], {"/home": "o/r"}, head="a") == "A"
+    assert match(monkeypatch, [gone], {"/home": "o/r"}, head="b") is None
+    assert match(monkeypatch, [{**gone, "repo": "o/other"}], {"/home": "o/r"}, head="a") is None
+    # a ticket recorded before its repo was: which repo its PR is in cannot be told
+    assert match(monkeypatch, [{**gone, "repo": None}], {"/home": "o/r"}, head="a") is None
 
 
 def test_a_ticket_with_no_worktree_is_matched_through_the_run_folder(monkeypatch):

@@ -53,13 +53,14 @@ Record each round as it ends (the `report-cards` skill). A seat says a PR is rea
 `board ready <pr>`'s output pasted in; refuse one without it.
 
 **The PR queue tells you when GitHub is done.** `hooks/pr_queue.py`, started with the run, reads the repo's
-open PRs (`$TEAM_REPO`, else the run's repo) once a minute. Each PR of the repo's own people (owner,
-member or collaborator) whose head GitHub has finished with (every check done and every review bot
-reviewed, or a check failed, or a conflict) goes in the board's "Clear on GitHub" column with the time, and
-you get one message for each row, with the open threads' text. A review bot that never reviews holds a PR
-up for twenty minutes at most, a bot with no review summary whose checks at the head all ended skipped or
-neutral holds nothing up once another bot reviewed, and a repo with no checks holds it up for five. Only a
-PR on one of the run's tickets comes with the reviewers' words. A message with threads names a
+open PRs (`$TEAM_REPO`, else the run's repo) once a minute. Each PR on one of the run's tickets (other
+teams share the repo, and their PRs are not yours), opened by the repo's own people (owner, member or
+collaborator), whose head GitHub has finished with (every check done and every review bot reviewed, or a
+check failed, or a conflict) goes in the board's "Clear on GitHub" column with the time, and you get one
+message for each row, with the open threads' text. A review bot that never reviews holds a PR up for
+twenty minutes at most, a bot with no review summary whose checks at the head all ended skipped or
+neutral holds nothing up once another bot reviewed, and a repo with no checks holds it up for five. A
+PR is watched from when its number is on the ticket (`--pr`). A message with threads names a
 file in the run's `msgs/`: pass it whole with `team send <seat> - < <that file>`; a one-line message goes
 as it is. The seat has ended its turn and waits for it.
 

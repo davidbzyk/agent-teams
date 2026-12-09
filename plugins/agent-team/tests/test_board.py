@@ -107,6 +107,17 @@ def test_a_drop_keeps_the_place_and_the_next_seat_sees_the_history(run, capsys):
     assert "agent4: red test written" in out and "agent4: out of context" in out
 
 
+def test_a_tickets_worktree_records_its_repo_which_outlives_the_folder(run, tmp_path):
+    """The PR queue matches a ticket whose worktree is gone by its repo and branch."""
+    b(run, "add", "slow page", "--seat", "user")
+    wt = tmp_path / "wt"
+    git(tmp_path, "init", "-q", "-b", "main", str(wt))
+    git(wt, "remote", "add", "origin", "https://user@github.com/o/r.git")
+    b(run, "note", "T1", "pushed", "--worktree", str(wt), "--seat", "agent4")
+    subprocess.run(["rm", "-rf", str(wt)], check=True)
+    assert tickets(run)["T1"]["repo"] == "o/r"
+
+
 def test_block_and_waiting_on_the_user_free_the_seat(run):
     b(run, "add", "a", "--seat", "user")
     b(run, "add", "b", "--seat", "user")
