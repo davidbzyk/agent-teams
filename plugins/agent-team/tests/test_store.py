@@ -25,6 +25,16 @@ def test_a_run_the_database_will_not_take_leaves_no_folder(tmp_path, pg_dsn):
     assert not (tmp_path / "again").exists()
 
 
+def test_a_run_whose_folder_cannot_be_made_leaves_no_row(tmp_path, pg_dsn, monkeypatch):
+    def full(*_a, **_k):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(store, "write_atomic", full)
+    with pytest.raises(OSError):
+        make(tmp_path, pg_dsn, "r1")
+    assert "r1" not in store.run_ids(pg_dsn) and not (tmp_path / "r1").exists()
+
+
 def test_comments_are_kept_in_order_per_ticket(tmp_path, pg_dsn):
     s = make(tmp_path, pg_dsn, "r1")
     s.append_comment("T1", "user", "Use the newest-first sort")

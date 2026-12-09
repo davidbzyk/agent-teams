@@ -317,7 +317,7 @@ Seats read their skills by path, whatever their CLI. The skills are sorted by wh
 | Issue lanes | `http://<Mac's tailnet name>:8799/`, or `http://127.0.0.1:8799/` without Tailscale, and `board.py show` in the `board` tab | devices on your tailnet, or this Mac alone | yes |
 | Alert triage | the same, on port 8798 | the same | yes |
 
-Issue lanes or alert triage with `store` taken out of their lineup keep their board in the run folder: it is at `/board.html` on the same address, with no comments.
+Issue lanes or alert triage with `store` taken out of their lineup keep their board in the run folder, with no comments. With Tailscale it is at `/board.html` on the tailnet address, served with the whole run folder ([SECURITY.md](../../SECURITY.md)); without Tailscale nothing is served, and the `board` tab shows it with `board.py show`.
 
 The board shows tickets by state (Taken, Waiting on <your name>, Blocked, Ready to take, In review, Not ready yet, Done), each seat's ticket and how long it has been quiet, report cards per seat and per model, and each PR's review rounds. It reloads every 10 seconds, and restarts itself when the plugin's scripts change. In a terminal: `board.py --run <run folder> show` and `board.py --run <run folder> cards`.
 
