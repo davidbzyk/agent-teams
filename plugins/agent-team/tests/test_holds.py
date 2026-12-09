@@ -361,7 +361,8 @@ def test_codex_runs_the_hooks_whatever_folder_the_plugin_is_in(tmp_path):
     (folder / "run").chmod(0o755)
     said = subprocess.run(["bash", str(folder / "codex"), "printf", "%s\\n"], capture_output=True, text=True, check=True)
     lines = [x for x in said.stdout.splitlines() if x != "-c"]
-    hooks = tomllib.loads("\n".join(lines))["hooks"]
+    assert "plugins.chrome@openai-bundled.enabled=false" in lines  # the user's browser is not a seat's
+    hooks = tomllib.loads("\n".join(x for x in lines if x.startswith("hooks.")))["hooks"]
     command = hooks["Stop"][0]["hooks"][0]["command"]
     assert subprocess.run(["sh", "-c", command], capture_output=True, text=True).stdout == "ran team_stop.py\n"
 
