@@ -70,7 +70,7 @@ def opened(tool: str, given: dict[str, Any], cwd: str = "", located: Located | N
         line = str(given.get("command") or "")
         commands = located(line, cwd) if located else ((w, Path(cwd)) for w, _ in simple_commands(line))
         files = [(f, at) for w, at in commands if Path(w[0]).name in READERS for f in w[1:]]
-    paths = [at / os.path.expanduser(f) for f, at in files if f]
+    paths = [at / os.path.expanduser(os.path.expandvars(f)) for f, at in files if f]  # as the shell reads it
     return [
         s
         for s in roles.every()

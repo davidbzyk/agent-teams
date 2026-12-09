@@ -229,6 +229,32 @@ def test_a_directory_given_is_the_runs_repo_folder_from_then_on(reconnect, tmp_p
     assert reconnect("--missing-only", "--refresh-routing", str(other))["dir"] == str(other.resolve())
 
 
+@pytest.mark.parametrize("wrapper", [["tmux-orchestra"], ["cmux-orchestra", "--headless"]])
+def test_a_launcher_given_no_folder_names_none_so_a_reconnect_keeps_its_repo(tmp_path, wrapper):
+    server, bin_, log = tmp_path / "server", tmp_path / "bin", tmp_path / "routed"
+    server.mkdir()
+    bin_.mkdir()
+    (server / wrapper[0]).write_bytes((PLUGIN / "server" / wrapper[0]).read_bytes())
+    # the seats' script beside it: records the routing call and stops the launcher there
+    (server / START.name).write_text(
+        '#!/bin/sh\ncase "$*" in *--refresh-routing*) printf "%s\\n" "$@" > "$LOG"; exit 3 ;; esac\n'
+        '[ "$1" = --names ] && echo orchestrator\nexit 0\n'
+    )
+    for tool in ("flock", "ptyxis", "busctl", "systemctl", "systemd-run", "npx", "tmux"):
+        (bin_ / tool).write_text("#!/bin/sh\nexit 0\n")
+    for f in [*bin_.iterdir(), *server.iterdir()]:
+        f.chmod(0o755)
+    env = {**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}", "LOG": str(log), "XDG_RUNTIME_DIR": str(tmp_path)}
+
+    def routed(*folder: str) -> list[str]:
+        r = subprocess.run([server / wrapper[0], *wrapper[1:], *folder], env=env, capture_output=True, text=True)
+        assert r.returncode == 3, r.stderr
+        return log.read_text().split()
+
+    assert routed()[-1] == "--refresh-routing"  # the run's repo stays as recorded
+    assert routed(str(tmp_path))[-1] == str(tmp_path.resolve())
+
+
 def second_team(env, **extra) -> None:
     """The env's lineup turned into a second team on the same server."""
     lineup = json.loads(env["lineup"].read_text())

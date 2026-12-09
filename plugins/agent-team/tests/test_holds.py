@@ -110,6 +110,15 @@ def test_a_skill_file_that_is_not_there_is_not_read(tmp_path):
     assert holds.opened("Bash", line, "/", team_guard.located) == ["everyone/seat-basics"]
 
 
+def test_a_skill_read_through_the_plugins_variable_is_read(monkeypatch):
+    monkeypatch.setenv("CLAUDE_PLUGIN_ROOT", str(roles.SKILLS.parent))
+    for line in ('cat "$CLAUDE_PLUGIN_ROOT/skills/everyone/seat-basics/SKILL.md"',
+                 "cat ${CLAUDE_PLUGIN_ROOT}/skills/everyone/seat-basics/SKILL.md"):  # fmt: skip
+        assert holds.opened("Bash", {"command": line}, "/") == ["everyone/seat-basics"]
+    monkeypatch.delenv("CLAUDE_PLUGIN_ROOT")
+    assert holds.opened("Bash", {"command": line}, "/") == []  # unset, the shell reads no such file
+
+
 def test_a_repos_own_skill_of_a_skills_name_is_not_that_skill(tmp_path):
     (tmp_path / "seat-basics").mkdir()
     (tmp_path / "seat-basics" / "SKILL.md").write_text("a repo's own skill of that name")
