@@ -282,14 +282,17 @@ def new_run(scratch: Path, dsn: str, team: str, run_id: str, lock: Path,
         "insert into runs (id, team, scratch, roster) values (:'run', :'team', :'scratch', :'top'::jsonb);",
         scratch=str(scratch), top=json.dumps(roster_top or {}),
     )
+    made = False
     try:
-        scratch.mkdir(parents=True)
+        scratch.mkdir(parents=True)  # fails if another process made it meanwhile, which is then not ours
+        made = True
         (scratch / "msgs").mkdir()
         write_atomic(scratch / STORE_FILE, json.dumps(
             {"store": dsn, "team": team, "run": run_id, "lock": str(lock)}, indent=2) + "\n")
     except OSError:  # undone, row and folder, so the id is free and a retry starts clean
         s._run("delete from runs where id = :'run';")
-        shutil.rmtree(scratch, ignore_errors=True)
+        if made:
+            shutil.rmtree(scratch, ignore_errors=True)
         raise
     return s
 

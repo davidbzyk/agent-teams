@@ -35,6 +35,22 @@ def test_a_run_whose_folder_cannot_be_made_leaves_no_row(tmp_path, pg_dsn, monke
     assert "r1" not in store.run_ids(pg_dsn) and not (tmp_path / "r1").exists()
 
 
+def test_a_folder_another_process_made_meanwhile_is_left_alone(tmp_path, pg_dsn, monkeypatch):
+    theirs = tmp_path / "r1"
+    real_run = store.PgStore._run
+
+    def then_made(self, sql, **values):  # the folder appears between the check and the mkdir
+        real_run(self, sql, **values)
+        theirs.mkdir(exist_ok=True)
+        (theirs / "keep").write_text("theirs")
+
+    monkeypatch.setattr(store.PgStore, "_run", then_made)
+    with pytest.raises(FileExistsError):
+        make(tmp_path, pg_dsn, "r1")
+    assert (theirs / "keep").read_text() == "theirs"
+    assert "r1" not in store.run_ids(pg_dsn)
+
+
 def test_comments_are_kept_in_order_per_ticket(tmp_path, pg_dsn):
     s = make(tmp_path, pg_dsn, "r1")
     s.append_comment("T1", "user", "Use the newest-first sort")
