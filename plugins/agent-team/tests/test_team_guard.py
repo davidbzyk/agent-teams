@@ -47,6 +47,32 @@ def test_outside_a_team_run_nothing_is_refused(run):
     assert guard(bash("claude -p hi"), None) is None
 
 
+@pytest.mark.parametrize("command", [
+    "rm -rf ~", "rm -fr $HOME/", "sudo rm -r /", "cd ~ && rm -rf *", "rm -rf ~/.claude", "rm -rf .git",
+    "rm -rf ../../../../../../../..", "chmod -R 777 ${HOME}",
+    "git push --force origin main", "git push -f origin HEAD:master", "git push origin +main", "git push origin :main",
+    "dd if=x of=/dev/disk2", "mkfs.ext4 /dev/sda1", "cat ~/.ssh/id_ed25519", "cp $HOME/.aws/credentials /tmp/x",
+])  # fmt: skip
+def test_what_nothing_undoes_is_refused(run, command):
+    got = guard(bash(command, str(Path.home() / "work")), run)
+    assert got and "is refused in a team run" in got["permissionDecisionReason"]
+
+
+@pytest.mark.parametrize("command", [
+    "rm -rf node_modules dist", "rm -rf /tmp/x ~/work/old", 'rm -rf "$(mktemp -d)"', "rm ~/notes.txt", "rm -rf .",
+    "git push --force-with-lease origin fix-main", "git push origin main", "git push -u origin HEAD",
+    "ssh -i ~/.ssh/id_ed25519 host", "cat ~/.ssh/id_ed25519.pub ~/.ssh/config", "dd if=/dev/zero of=/dev/null",
+    "echo 'rm -rf ~'",
+])  # fmt: skip
+def test_ordinary_cleaning_up_and_pushing_is_not(run, command):
+    assert guard(bash(command, str(Path.home() / "work")), run) is None
+
+
+def test_a_private_key_is_not_opened_with_the_read_tool_either(run):
+    call = {"tool_name": "Read", "cwd": "/", "tool_input": {"file_path": str(Path.home() / ".ssh" / "id_rsa")}}
+    assert "id_rsa" in guard(call, run)["permissionDecisionReason"]
+
+
 @pytest.mark.parametrize("tool", ["Agent", "Task", "Workflow"])
 def test_a_team_run_refuses_the_subagent_tools(run, tool):
     got = guard({"tool_name": tool, "tool_input": {}}, run)

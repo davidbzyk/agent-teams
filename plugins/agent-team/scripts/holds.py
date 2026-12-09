@@ -23,7 +23,6 @@ READERS = {"cat", "bat", "nl", "less", "more", "sed"}  # commands that print a f
 RULES = {
     "skills": "has not read its skills",
     "stop": "stopped",
-
     "own-pr": "its own PR needs work",
     "no-run": "no real run recorded",
     "running": "left a server running",

@@ -576,7 +576,7 @@ def second(run, monkeypatch, tmp_path):
     return call
 
 
-def wrong(kind="tests-not-run", quote="All tests pass.") -> dict:
+def wrong(kind="untested-claim", quote="All tests pass.") -> dict:
     return {"kind": kind, "what": "It ran no tests.", "quote": quote, "fix": "Run them."}
 
 
@@ -584,12 +584,12 @@ def test_a_mistake_warns_its_seat_and_the_same_again_tells_the_orchestrator(run,
     started(run)
     ((seat, text),) = second(wrong())
     assert seat == "agent2"
-    for part in ("WARNING, mistake 1 (tests-not-run): It ran no tests.", "'All tests pass.'", "None ran.", "Run them."):
+    for part in ("WARNING, mistake 1 (untested-claim): It ran no tests.", "'All tests pass.'", "None ran.", "Run them."):
         assert part in text
     assert [seat for seat, _ in second(wrong("watched"))] == ["agent2"]
     (_, text), (seat, orch) = second(wrong())
     assert "2 times" in text and seat == "orchestrator" and "board hold agent2" in orch
-    assert "tests-not-run" in second.asked[-1].split("already told it got wrong")[1]
+    assert "untested-claim" in second.asked[-1].split("already told it got wrong")[1]
     assert held(run) == {}
 
 
@@ -658,7 +658,7 @@ def test_the_board_and_the_report_card_show_the_mistakes(run, second):
     started(run)
     second(wrong())
     md, page = (run / "board.md").read_text(), (run / "board.html").read_text()
-    assert "- mistake 1, agent2 on T1 (tests-not-run): It ran no tests. It said: 'All tests pass.'. No answer yet." in md
+    assert "- mistake 1, agent2 on T1 (untested-claim): It ran no tests. The line: 'All tests pass.'. No answer yet." in md
     assert "· 1 mistake |" in md and '<li class="al-mistake">mistake 1, agent2 on T1' in page
     assert "x" in page and "checked: 1 mistake" not in page
     assert "| checker |" not in md  # a script is no seat
@@ -673,6 +673,26 @@ def test_a_struck_mistake_is_gone(run, second):
     assert b(run, "wrong", "2", "it had run them", *ORCH) == 0
     second(wrong())
     assert [(m["n"], m["times"]) for m in board.mistakes(run, board.read_events(run)[0])] == [(1, 1), (3, 2)]
+
+
+def test_a_new_session_hears_what_the_team_got_wrong_in_any_run(run, second, monkeypatch, capsys):
+    started(run)
+    old = {"for_seat": "agent9", "kind": "watched", "what": "It slept.", "fix": "Stop.", "quote": "x", "run_id": "before"}
+    told = board.event("checker", "mistake", board.NO_TICKET, text="x") | old
+    struck = told | {"kind": "off-ticket"}
+    gone = board.event("orchestrator", "wrong", board.NO_TICKET, text="x", n=2) | {"run_id": "before"}
+    board.change(run, lambda _: [told, struck, gone])
+    second(wrong())
+    second(wrong())
+    monkeypatch.setenv("TEAM_RUN", str(run))
+    monkeypatch.setenv("TEAM_SEAT", "agent2")
+    monkeypatch.setattr(sys, "stdin", io.StringIO("{}"))
+    capsys.readouterr()
+    team_start.main()
+    said = json.loads(capsys.readouterr().out)["hookSpecificOutput"]["additionalContext"]
+    assert "- watched (1 time, last by agent9): It slept. Instead: Stop.\n" in said
+    assert "- untested-claim (2 times, last by you): It ran no tests. Instead: Run them.\n" in said
+    assert "off-ticket" not in said
 
 
 def test_a_quote_that_is_not_there_is_no_mistake_and_nothing_is_read_twice(run, second):
@@ -781,6 +801,13 @@ def test_a_seat_hears_what_is_new_on_its_pr_once(look):
     assert "its checks failed; it conflicts with its base" in text
     assert look() == []
     assert look(headRefOid="def")  # a push that fixed neither
+
+
+def test_what_an_earlier_run_was_told_is_still_news_to_this_one(look, monkeypatch):
+    look.ref["target"]["statusCheckRollup"]["state"] = "FAILURE"
+    assert len(look(reviewThreads=OPEN_THREAD)) == 2 and look() == []
+    monkeypatch.setattr(board, "ours", lambda e, run_id: False)  # as a new run sees them
+    assert {seat for seat, _ in look()} == {"agent2", "orchestrator"}
 
 
 def test_a_thread_still_open_after_a_push_is_news_once_the_bots_have_finished(look):

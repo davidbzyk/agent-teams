@@ -1601,20 +1601,43 @@ def cmd_release(run: Path, args: argparse.Namespace) -> int:
     return 0
 
 
-def mistakes(run: Path, events: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The mistakes the second AI (checker.py) called out in this run and nobody struck. Each one's
-    `n` is its place among all of them, so striking one renumbers none; `told` is whether its seat has
-    heard of it, `answer` what the seat said, and `times` how often it has now made one of the kind."""
-    mine = [e for e in events if ours(e, store.store_for(run).run_id)]
-    struck, told = ({e.get("n") for e in mine if e["op"] == op} for op in ("wrong", "told"))
-    answers = {e.get("n"): e["text"] for e in mine if e["op"] == "answer"}
-    out, made = [], Counter()
-    for n, e in enumerate((e for e in mine if e["op"] == "mistake"), 1):
-        if n not in struck:
-            made[e["for_seat"], e["kind"]] += 1
-            times = made[e["for_seat"], e["kind"]]
-            out.append(e | {"n": n, "told": n in told, "answer": answers.get(n), "times": times})
+def every_mistake(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The mistakes the second AI (checker.py) called out in all the team's runs and nobody struck.
+    Each one's `n` is its place among its run's, so striking one renumbers none; `told` is whether its
+    seat has heard of it, `answer` what the seat said, and `times` how often it had then made one of
+    the kind in that run."""
+
+    def at(op: str) -> dict[tuple[Any, Any], Any]:
+        return {(e.get("run_id"), e.get("n")): e["text"] for e in events if e["op"] == op}
+
+    struck, told, answers = at("wrong"), at("told"), at("answer")
+    out, count, made = [], Counter(), Counter()
+    for e in (e for e in events if e["op"] == "mistake"):
+        of = e.get("run_id")
+        count[of] += 1
+        key = (of, n := count[of])
+        if key not in struck:
+            made[kind := (of, e["for_seat"], e["kind"])] += 1
+            out.append(e | {"n": n, "told": key in told, "answer": answers.get(key), "times": made[kind]})
     return out
+
+
+def mistakes(run: Path, events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Those of one run."""
+    return [m for m in every_mistake(events) if ours(m, store.store_for(run).run_id)]
+
+
+def lessons(events: list[dict[str, Any]], seat: str) -> list[str]:
+    """What the team has got wrong in all its runs, for a session of `seat` that starts: a line a kind,
+    with the last of it."""
+    called = every_mistake(events)
+    times = Counter(m["kind"] for m in called)
+    last = {m["kind"]: m for m in called}
+    return [
+        f"{kind} ({plural(times[kind], 'time')}, last by {'you' if m['for_seat'] == seat else m['for_seat']}): "
+        + " ".join(f"{m['what']} Instead: {m['fix']}".split())
+        for kind, m in last.items()
+    ]
 
 
 def mistake(run: Path, n: int) -> dict[str, Any]:
@@ -3249,7 +3272,7 @@ def alerts(v: dict[str, Any]) -> list[tuple[str, str, str | None]]:
             on = f" on {t['id']}" if t else ""
             again = f", time {m['times']}" if m["times"] > 1 else ""
             said = f"It answered: {m['answer']}" if m["answer"] else "No answer yet."
-            text = f"mistake {m['n']}, {m['for_seat']}{on} ({m['kind']}{again}): {m['what']} It said: {m['quote']!r}. {said}"
+            text = f"mistake {m['n']}, {m['for_seat']}{on} ({m['kind']}{again}): {m['what']} The line: {m['quote']!r}. {said}"
             out.append(("answered" if m["answer"] else "mistake", " ".join(text.split()), m["ts"]))
     for t in v["cols"]["waiting"]:
         out.append(("ask", f"{t['id']} waits on {human.name()}: {t['last']['text']}", t["last"]["ts"]))

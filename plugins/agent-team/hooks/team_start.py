@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """team_start: the agent-team plugin's SessionStart hook. In a team run (TEAM_RUN and TEAM_SEAT set)
 it tells the session which seat it is, who leads, which skills to read before it changes anything,
-and, after a compaction, which ticket it was on. Anywhere else it says nothing."""
+which ticket it is on, and what the team has got wrong before: a session that was cleared or
+compacted has forgotten. Anywhere else it says nothing."""
 
 from __future__ import annotations
 
@@ -16,12 +17,15 @@ import pg
 import roles
 
 
-def ticket(run: Path, seat: str) -> dict[str, Any] | None:
-    """The seat's ticket: a session that was compacted forgets it."""
+def recorded(run: Path) -> list[dict[str, Any]]:
     try:
-        tickets = board.tickets_now(run)
+        return board.read_events(run)[0]
     except (board.BoardError, pg.PgError, OSError, ValueError):  # the board cannot be read
-        return None
+        return []
+
+
+def ticket(events: list[dict[str, Any]], seat: str) -> dict[str, Any] | None:
+    tickets = board.fold(events)
     taken = [t for t in tickets.values() if t["state"] == "taken" and t["seat"] == seat]
     return taken[0] if taken else board.in_review(tickets).get(seat)
 
@@ -31,7 +35,8 @@ def main() -> int:
     run, seat = os.environ.get("TEAM_RUN"), os.environ.get("TEAM_SEAT")
     if call is None or not run or not seat:
         return 0
-    t, more = ticket(Path(run), seat), ""
+    events = recorded(Path(run))
+    t, more = ticket(events, seat), ""
     if seat == "orchestrator":
         lead, wanted = "You lead this run.", roles.orchestrator()
     else:
@@ -39,6 +44,7 @@ def main() -> int:
         wanted = roles.skills(t["class"]) if t else roles.table()["workers"]["everyone"]
         more = "" if t else " `board take` names the rest for your ticket."
     files = "\n".join(f"- {roles.SKILLS / s / 'SKILL.md'}" for s in wanted)
+    wrong = "\n".join(f"- {line}" for line in board.lessons(events, seat))
     return calls.tell(
         call,
         f"You are seat {seat} of team run {Path(run).name}. {lead} The brief is {run}/brief.md; on how "
@@ -47,7 +53,8 @@ def main() -> int:
         f"Until you have, a hook refuses your edits, commits and pushes.{more}\n"
         "When you push or end a turn, a second AI checks what you said against what you ran. A "
         "mistake goes on the board in red and on your report card until you answer it.\n"
-        "Nobody watches a PR: push, end your turn, and a message comes when yours needs you."
+        + (f"What this team has already got wrong. Do not repeat it:\n{wrong}\n" if wrong else "")
+        + "Nobody watches a PR: push, end your turn, and a message comes when yours needs you."
         + (f"\nYour ticket is {t['id']}: {t['title']}." if t else ""),
     )
 

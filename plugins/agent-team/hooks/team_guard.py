@@ -11,6 +11,8 @@ There it refuses:
   - a `git push` from a branch whose ticket is held by the defect-class stop (`board.py finding`),
     until the orchestrator records `board.py ruling <id> redesign`;
   - `gh pr merge` of a PR that did not pass `board ready` at the commit the command merges;
+  - what nothing undoes: deleting the home folder, one above it, `.claude` or a repo's `.git`; a forced
+    push to main or master, or deleting it; writing over a disk; and reading a private key;
   - everything a held seat could ship (scripts/holds.py): an edit, a commit, a push, a PR opened or
     merged, a ticket assigned. A seat is held until it has opened the skills for its ticket in this
     session, which this hook sees it do, and while the orchestrator or the person has it stopped.
@@ -25,6 +27,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 import calls
@@ -50,6 +53,7 @@ HEADLESS = {
 
 # git's options, before its verb, that take a value
 GIT_VALUES = ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--attr-source")
+DISKS = ("of=/dev/disk", "of=/dev/rdisk", "of=/dev/sd", "of=/dev/nvme")
 # `gh pr merge`'s options that take a value
 MERGE_VALUES = ("-b", "--body", "-F", "--body-file", "-t", "--subject", "-A", "--author-email")
 
@@ -81,31 +85,78 @@ def git(words: list[str]) -> tuple[list[str], list[str]]:
     return rest, dirs
 
 
-def push_dirs(text: str, cwd: str) -> list[str]:
-    """The directory each `git push` in `text` runs in: `cwd`, moved by every `cd` or `pushd`
-    before it in the same shell (a subshell's `cd` ends with it) and by the push's own `git -C`. A
-    `cd -` is not followed."""
+def located(text: str, cwd: str) -> Iterator[tuple[list[str], Path]]:
+    """Each command in `text` but `cd` and `pushd`, and the directory it runs in: `cwd`, moved by every
+    one of those before it in the same shell (a subshell's `cd` ends with it). A `cd -` is not followed."""
     here: dict[Scope, Path] = {(): Path(cwd)}
-    out = []
     for w, scope in simple_commands(text):
         for n in range(1, len(scope) + 1):  # a subshell starts where the shell around it is
             here.setdefault(scope[:n], here[scope[: n - 1]])
-        name = Path(w[0]).name
-        if name in ("cd", "pushd"):
-            if len(w) == 1:
-                here[scope] = Path.home()
-            elif w[1] != "-":
-                here[scope] = here[scope] / Path(w[1]).expanduser()
-            continue
-        if name != "git":
-            continue
-        rest, dirs = git(w)
-        at = here[scope]
+        if Path(w[0]).name not in ("cd", "pushd"):
+            yield w, here[scope]
+        elif len(w) == 1:
+            here[scope] = Path.home()
+        elif w[1] != "-":
+            here[scope] = place(w[1], here[scope])
+
+
+def place(word: str, at: Path) -> Path:
+    """The path a command's `word` names in the directory `at`, or the folder whose whole content it does."""
+    for home in ("${HOME}", "$HOME"):
+        word = word.replace(home, str(Path.home()))
+    path = os.path.normpath(at / os.path.expanduser(word))
+    return Path(path).parent if Path(path).name in ("*", ".*") else Path(path)
+
+
+def push_dirs(text: str, cwd: str) -> list[str]:
+    """The directory each `git push` in `text` runs in, which its own `git -C` moves too."""
+    out = []
+    for w, at in located(text, cwd):
+        rest, dirs = git(w) if Path(w[0]).name == "git" else ([], [])
         for d in dirs:
-            at = at / Path(d).expanduser()
+            at = place(d, at)
         if rest[:1] == ["push"]:
             out.append(str(at))
     return out
+
+
+def secret(path: Path) -> bool:
+    """Whether a file is a private key or the machine's own credentials."""
+    home = Path.home()
+    key = path.parent == home / ".ssh" and path.name.startswith("id_") and path.suffix != ".pub"
+    return key or path in (home / ".aws" / "credentials", home / ".claude" / ".env")
+
+
+def overwrites_main(args: list[str]) -> bool:
+    """Whether `git push` with these arguments rewrites or deletes main or master."""
+    short = "".join(a[1:] for a in args if a.startswith("-") and not a.startswith("--"))
+    forced = bool(set(short) & set("fd")) or any(a.startswith(("--force", "--delete")) for a in args)
+    refs = [a for a in args if not a.startswith("-")][1:]  # the first is the remote
+    refs = [r for r in refs if forced or r.startswith(("+", ":"))]
+    ends = {r.rpartition(":")[2].lstrip("+").removeprefix("refs/heads/") for r in refs}
+    return bool(ends & {"main", "master"})
+
+
+def ruins(text: str, cwd: str) -> str | None:
+    """What a command line would do that nothing undoes; None when it would do nothing like it."""
+    home = Path.home()
+    for w, at in located(text, cwd):
+        name, args = Path(w[0]).name, w[1:]
+        paths = [place(a, at) for a in args if a and not a.startswith("-")]
+        deep = any(a == "--recursive" or (a[:1] == "-" and a[1:2] != "-" and "r" in a.lower()) for a in args)
+        if name in ("rm", "chmod", "chown") and deep:
+            for p in paths:
+                if home.is_relative_to(p) or p == home / ".claude" or p.name == ".git":
+                    return f"`{name}` on all of {p}"
+        if name == "git" and (words := git(w)[0])[:1] == ["push"] and overwrites_main(words[1:]):
+            return "a forced push to the main branch"
+        if name.startswith("mkfs") or (name == "dd" and any(a.startswith(DISKS) for a in args)):
+            return "writing over a disk"
+        if name not in ("ls", "stat", "ssh", "ssh-add", "ssh-keygen", "scp", "sftp", "rsync"):
+            for p in paths:
+                if secret(p):
+                    return f"reading {p}"
+    return None
 
 
 def no_repo(words: list[str]) -> list[str]:
@@ -227,6 +278,12 @@ def main() -> int:
             "through the orchestrator, or do it in this session.",
         )
     text = str(call.given.get("command") or "") if tool == "Bash" else ""
+    never = ruins(text, call.cwd)
+    if tool in EDIT_TOOLS or tool == "Read":
+        path = place(str(call.given.get("file_path") or ""), Path(call.cwd))
+        never = f"opening {path}" if secret(path) else None
+    if never:
+        return calls.deny(call, f"{never} is refused in a team run. If the work needs it, ask {board.human.name()}.")
     seat = os.environ.get("TEAM_SEAT")
     os.environ.setdefault("BOARD_LOCK_WAIT", "10")  # inside the hook's own time limit
     if seat:
