@@ -1,13 +1,24 @@
 {
-  "description": "Inside a team run (TEAM_RUN set): refuses the Agent, Task and Workflow tools, Bash commands that start a headless agent CLI (the one local review per ticket goes through scripts/review.py), and a git push from a branch whose ticket is held by the defect-class stop. Outside a team run it does nothing.",
+  "description": "Inside a team run (TEAM_RUN set): tells each session its seat and its skills; refuses the Agent, Task and Workflow tools, Bash commands that start a headless agent CLI (the one local review per ticket goes through scripts/review.py), a git push from a branch whose ticket is held by the defect-class stop, and everything a held seat could ship. Outside a team run it does nothing.",
   "hooks": {
-    "PreToolUse": [
+    "SessionStart": [
       {
-        "matcher": "Agent|Task|Workflow|Bash",
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/team_guard.py\"",
+            "command": "[ -z \"$TEAM_RUN\" ] || \"${CLAUDE_PLUGIN_ROOT}/hooks/run\" team_start.py",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Agent|Task|Workflow|Bash|Read|Skill|Edit|MultiEdit|Write|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -z \"$TEAM_RUN\" ] || \"${CLAUDE_PLUGIN_ROOT}/hooks/run\" team_guard.py",
             "timeout": 30
           }
         ]

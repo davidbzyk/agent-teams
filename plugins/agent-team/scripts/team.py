@@ -895,6 +895,7 @@ def cmd_assign(
         t = board.may_take(
             run, agent.tab, args.id, board.tickets_now(run), args.outside_merged
         )
+        board.before_take(run, agent.tab, t)
     except board.Refused as e:
         raise Refused(str(e))
     except board.BoardError as e:

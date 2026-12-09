@@ -10,6 +10,9 @@ skill wins where it is stricter.
 
 ## Each time you wake, in this order
 
+The board's "Needs attention" lists most of it. A held seat fixes its own hold; you step in when it
+doesn't, or stop one yourself (`board hold <seat> "<why>"`, then `board release`).
+
 1. **What waits on the user.** Ask once, with your recommendation, then work on something else. A
    question from the user is not a yes.
 2. **What's ready to merge.** Read the whole diff and run `board ready <pr>`. If it refuses, don't merge.
@@ -25,8 +28,8 @@ a second assignment of a ticket someone still holds.
 ## Assigning
 
 By rung, then by card (`docs/tiering.md`). Never give a seat a class it has an F in while a better one is
-free. Nothing is planned before the research it needs is back. `team assign` checks what `board take`
-would, shows the class and the rung, clears the seat and sends it everything it needs in one message.
+free. Nothing is planned before the research it needs is back. A seat's own PR comes first, and so does one
+nobody is on: `board reassign` it, or block it. `team assign` checks what `board take` would, shows the class and the rung, clears the seat and sends it everything it needs in one message.
 
 A seat that asks to hand a ticket up is answered before any other message to it.
 

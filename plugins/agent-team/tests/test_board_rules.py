@@ -645,6 +645,7 @@ def test_ready_refuses_a_pr_held_by_an_unfinished_regression_audit(run, monkeypa
     assert "T2 is held by regression audit T3" in capsys.readouterr().err
     b(run, "take", "T3", "--seat", "agent1")
     b(run, "put", "T3", "--done", "--seat", "agent1")
+    b(run, "norun", "T2", "a comment", "--seat", "orchestrator")
     assert b(run, "ready", "7") == 0
 
 

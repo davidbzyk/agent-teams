@@ -228,7 +228,23 @@ Seats are named by `model_window`. The orchestrator assigns each ticket to a sea
 
 Every roster starts its seats without a tool that starts other agents: Claude seats run with `--disallowedTools Agent,Workflow` and Codex seats with `-c agents.enabled=false`. Antigravity (`agy`) has no such switch, so for its seats the no-subagents rule in the brief is the only guard.
 
-The plugin's hook (`hooks/hooks.json`) acts only in a session with `TEAM_RUN` set, which the launchers export in every seat. There it refuses the Agent, Task and Workflow tools, a Bash command that starts a headless agent CLI (`claude -p`, `codex exec` and the like), and a `git push` from a branch whose ticket is held by the defect-class stop. Outside a team run it does nothing. The one local review per ticket is `scripts/review.py <id>`. When the run's `team.toml` sets `review_command` (a shell command; only the orchestrator writes that file), review.py runs it in the ticket's worktree in place of the built-in Sonnet review, so a repo whose pre-push hook wants the receipt its own review command writes gets it. The command is sent no diff and reads its own; `--base` only feeds review.py's empty-diff check. `review_commands` names one per CLI (`codex = "..."`), which comes first.
+The plugin's hook (`hooks/hooks.json`) acts only in a session with `TEAM_RUN` set, which the launchers export in every seat. There it refuses the Agent, Task and Workflow tools, a Bash command that starts a headless agent CLI (`claude -p`, `codex exec` and the like), and a `git push` from a branch whose ticket is held by the defect-class stop. Outside a team run it does nothing. It also holds seats (below). The one local review per ticket is `scripts/review.py <id>`. When the run's `team.toml` sets `review_command` (a shell command; only the orchestrator writes that file), review.py runs it in the ticket's worktree in place of the built-in Sonnet review, so a repo whose pre-push hook wants the receipt its own review command writes gets it. The command is sent no diff and reads its own; `--base` only feeds review.py's empty-diff check. `review_commands` names one per CLI (`codex = "..."`), which comes first.
+
+### Holds
+
+A seat that breaks one of these rules is held until it fixes it. A hold is recorded on the board, shown in red at the top of the page under "Needs attention", counted beside the seat's name, sent to the orchestrator, and listed under "What went wrong" in `board handoff`. A held seat can always read, send messages and use the board.
+
+| Rule | What is refused | How it ends |
+| --- | --- | --- |
+| Read your skills | edits, commits, pushes, opening or merging a PR, `team assign` | the hook sees the seat open each skill its ticket names, in this session |
+| Stopped by the orchestrator or the person (`board hold <seat> "<why>"`) | the same | `board release <seat> "<why>"`; only the person releases the orchestrator |
+| Finish your own PR | a new ticket, while a PR of the seat's in review has open threads, a conflict or failing checks | the PR is clean, or its ticket is blocked |
+| Done means run | `done`, `put --done` and `ready` on a ticket with a PR and no real run | `board ran <id> <command>` works, or the orchestrator records `board norun <id> "<why>"` |
+| No servers left up | `put`, `drop` and `done`, while a server the seat started listens in the ticket's worktree | it is stopped |
+
+A PR that needs work and has no seat on it also comes before any new ticket.
+
+Claude seats get the hook with the plugin, and Codex seats on their launch line. Antigravity, pi and `cursor-agent` seats have no hook, so for them only the rules the board's own commands check apply (the last three). The hook reads commands and edit tools: a file changed by a shell command is not refused, but its commit and push are. A board or a GitHub that cannot be read refuses nothing.
 
 ### Assigning, handing off and reopening
 
@@ -295,7 +311,7 @@ To stop a team: close the `Mac Orchestra` workspace. For the lanes, closing a ta
 | `bin/board`, `bin/team`, `scripts/with-python` | `board.py` and `team.py` on Python 3.14 or newer |
 | `scripts/board.py` | the board: add, take, note, put, block, done, reopen, handoff, round, outcome, regression, backfill, grade, finding, ruling, reassign, size, ready, comment, show, cards, recover |
 | `scripts/review.py` | the one local review of a ticket's diff before its first push (built-in Sonnet, or the run's `review_command` or `review_commands`) |
-| `hooks/`, `scripts/shell_commands.py` | the team-run hook: no subagents, no headless agents, no push past a defect-class stop |
+| `hooks/`, `scripts/shell_commands.py` | the team-run hooks: each session told its seat and skills, held seats stopped, no subagents, no headless agents, no push past a defect-class stop |
 | `scripts/team.py` | the seats: roster, status, assign, send, clear, peek, inbox, log, ledger |
 | `scripts/epic.py` | an epic's specs: list, check, questions, status |
 | `scripts/board_server.py` | the live board and its comment box |

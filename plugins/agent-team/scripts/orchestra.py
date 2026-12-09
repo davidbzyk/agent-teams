@@ -447,8 +447,31 @@ def named(command: str, run: str, tab: str) -> str:
     return f"{command} --name {shlex.quote(f'{run}-{tab}')}"
 
 
+def guarded(command: str) -> str:
+    """A Codex seat's command with the plugin's hooks on it: Codex loads no Claude Code plugin, and
+    it runs a hook from its own command line without asking the user to trust it first."""
+    words = command.split()
+    if not words or Path(words[0]).name != "codex":
+        return command
+    runner = Path(__file__).resolve().parents[1] / "hooks" / "run"
+    for event, script, matcher in (
+        ("SessionStart", "team_start.py", ""),
+        ("PreToolUse", "team_guard.py", "Bash|apply_patch"),
+    ):
+        run = json.dumps(shlex.join([str(runner), script]))
+        hook = f'{{type="command",command={run},timeout=30}}'
+        value = f"hooks.{event}=[{{matcher={json.dumps(matcher)},hooks=[{hook}]}}]"
+        command += f" -c {shlex.quote(value)}"
+    return command
+
+
+def seat_command(command: str, run: str, tab: str) -> str:
+    """A seat's command as a team run starts it."""
+    return guarded(named(command, run, tab))
+
+
 def launch_line(seat: dict[str, Any], run: Path) -> str:
-    command = named(seat["command"], run.name, seat["tab"])
+    command = seat_command(seat["command"], run.name, seat["tab"])
     return f"export TEAM_SEAT={shlex.quote(seat['tab'])} TEAM_RUN={shlex.quote(str(run))}; {command}"
 
 

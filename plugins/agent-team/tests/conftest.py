@@ -10,6 +10,7 @@ import os
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import uuid
 from pathlib import Path
@@ -42,6 +43,17 @@ def no_apps_cmux(monkeypatch):
     """The suite runs inside cmux, which sets CMUX_BUNDLED_CLI_PATH for every surface: a test's
     own fake `cmux` must be the one that runs, so a test that wants the variable sets it."""
     monkeypatch.delenv("CMUX_BUNDLED_CLI_PATH", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def no_real_github(monkeypatch):
+    """`board take` asks GitHub about a seat's open PRs; in a test each one is clean unless the test
+    says otherwise. Nor does a held seat message a real orchestrator."""
+    sys.path.insert(0, str(SCRIPTS))
+    import board
+
+    monkeypatch.setattr(board, "pr_needs", lambda t: None)
+    monkeypatch.setattr(board, "tell_orchestrator", lambda run, seat, text: None)
 
 
 @pytest.fixture(scope="session")

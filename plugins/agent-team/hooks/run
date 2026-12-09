@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Run one of this folder's hooks: run HOOK.py. One short path, because a seat's launch line is typed
+# into a terminal, and macOS cuts a typed line at 1,024 characters.
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+exec "$here/../scripts/with-python" "$here/$1"
