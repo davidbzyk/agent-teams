@@ -1351,6 +1351,18 @@ def page(run: Path, **kw) -> str:
     return board.views(run, board.read_events(run)[0], **kw)[1]
 
 
+def test_needs_attention_is_last_and_counts_its_rows(run):
+    for n in range(7):
+        b(run, "add", f"t{n}", "--seat", "user")
+        b(run, "take", f"T{n + 1}", "--seat", "agent1")
+        b(run, "block", f"T{n + 1}", "needs a ruling", "--human", "--seat", "agent1")
+    html = page(run)
+    assert "<h2>Needs attention <span>7</span></h2>" in html
+    assert html.index("<h2>Report cards") < html.index("<h2>Activity") < html.index("<h2>Needs attention")
+    box = html[html.index('<ul class="alerts" id="alerts">') :]
+    assert box[: box.index("</ul>")].count("<li ") == 7
+
+
 def test_the_file_view_has_no_comment_box(run):
     b(run, "add", "one", "--seat", "user")
     html = page(run)
