@@ -34,7 +34,7 @@ def open_holds(events: Iterable[dict[str, Any]]) -> dict[str, dict[str, dict[str
     held: dict[str, dict[str, dict[str, Any]]] = {}
     for e in events:
         rules = held.setdefault(str(e.get("for_seat")), {})
-        if e["op"] == "hold" and e.get("rule") in RULES:
+        if e["op"] == "hold" and isinstance(e.get("rule"), str) and e["rule"] in RULES:
             rules[str(e["rule"])] = e
         elif e["op"] == "release" and e.get("rule"):
             rules.pop(str(e["rule"]), None)

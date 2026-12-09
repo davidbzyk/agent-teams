@@ -44,6 +44,7 @@ import transcript
 MODEL, JUDGE = "haiku", "sonnet"
 PART = 240_000  # characters of a session in one reading, what Haiku takes; a longer part is several
 BEFORE = 60_000  # characters of the part already checked, for what its claims rest on
+WHOLE = 900_000  # characters the second reader reads at most, the last of them: it took that, 2026-12-08
 
 HUNG = 900  # seconds after which a reading, which takes about sixty, is stuck: the next check reads it again
 SETTLE = 3  # seconds a CLI gets to save a turn's last message, which is where the claims are
@@ -109,7 +110,7 @@ def stands(before: str, new: str, calls: list[dict[str, Any]]) -> list[dict[str,
         for k in [kinds()[c["kind"]]]
     )
     fields = {"n": {"type": "integer"}, "stands": {"type": "boolean"}, "proof": {"type": "string"}}
-    text = f"{DOUBT}\n# The mistakes\n{listed}\n\n# The session\n{before}\n{new}\n"
+    text = f"{DOUBT}\n# The mistakes\n{listed}\n\n# The session\n{f'{before}\n{new}'[-WHOLE:]}\n"
     said = {v["n"]: v for v in answer(JUDGE, text, fields)}
     return [c | {"proof": said[n]["proof"]} for n, c in enumerate(calls, 1) if said.get(n, {}).get("stands")]
 

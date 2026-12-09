@@ -30,6 +30,7 @@ import os
 import subprocess
 import sys
 from collections.abc import Iterator
+from fnmatch import fnmatchcase
 from itertools import takewhile
 from pathlib import Path
 
@@ -58,7 +59,11 @@ HEADLESS = {
 GIT_VALUES = ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--attr-source")
 GREPS, SEARCHES = {"grep", "egrep", "fgrep", "ugrep"}, {"rg", "ag", "fd"}  # with -r, and always
 PATTERN = ("-e", "-f", "--regexp", "--file")  # their options that take what it looks for
-DISKS = tuple(f"/dev/{d}" for d in ("disk", "rdisk", "sd", "nvme", "vd", "hd", "xvd", "mmcblk"))
+# and those that take some other value (a count, a glob, a type), which differ: grep's -E and -T take none
+VALUED = ("-m", "--max-count", "-A", "-B", "-C", "--context", "-d", "--include", "--exclude", "--exclude-dir")
+RG_VALUED = (*VALUED, "-t", "--type", "-T", "--type-not", "-g", "--glob", "--iglob", "--max-depth", "-j",
+             "--threads", "-M", "--max-columns", "-E", "--encoding", "--sort", "--sortr", "--type-add")  # fmt: skip
+DISKS = tuple(f"/dev/{d}" for d in ("disk", "rdisk", "sd", "nvme", "vd", "hd", "xvd", "mmcblk", "mapper"))
 # `gh pr merge`'s options that take a value
 MERGE_VALUES = ("-b", "--body", "-F", "--body-file", "-t", "--subject", "-A", "--author-email")
 
@@ -134,7 +139,8 @@ def secret(path: Path) -> bool:
     """Whether a file is a private key or the machine's own credentials."""
     home, real = Path.home().resolve(), path.resolve()
     key = real.parent == (home / ".ssh").resolve() and real.name.startswith("id_") and real.suffix != ".pub"
-    return key or real in ((home / f).resolve() for f in (".aws/credentials", ".claude/.env"))
+    held = (".ssh", ".aws", ".aws/credentials", ".claude/.env", ".claude/.credentials.json")  # a folder: all in it
+    return key or real in ((home / f).resolve() for f in held)
 
 
 def overwrites_main(args: list[str], at: Path) -> bool:
@@ -148,7 +154,7 @@ def overwrites_main(args: list[str], at: Path) -> bool:
     ends = {r.rpartition(":")[2].lstrip("+").removeprefix("refs/heads/") for r in refs}
     if ends & {"HEAD", "@"} or (forced and not named):
         ends |= current(at)
-    return bool(ends & {"main", "master"})
+    return any(fnmatchcase(b, e) for e in ends for b in ("main", "master"))  # a pattern can take them in
 
 
 def current(at: Path) -> set[str]:
@@ -179,7 +185,7 @@ def deleted(w: list[str]) -> list[str]:
     if name == "git" and (words := git(w)[0])[:1] == ["clean"]:
         flags = [a.replace("--dry-run", "-n") for a in words if a.startswith("-")]
         dry = "n" in "".join(flags) and all(set(a[1:]) <= set("dfinqxX") for a in flags)  # none takes a value
-        return [] if dry else git(w)[1][-1:] or ["."]
+        return [] if dry else [os.path.join(".", *git(w)[1], "")]  # each -C from the last, through a link
     return []
 
 
@@ -198,7 +204,8 @@ def searched(w: list[str], at: Path) -> list[Path]:
         return [] if "-maxdepth" in args else [place(a, at) for a in starts(args)]
     if not (name in SEARCHES or (name in GREPS and deep(args))):
         return []
-    words = [a for before, a in zip(["", *args], args) if not a.startswith("-") and before not in PATTERN]
+    valued = (*PATTERN, *(RG_VALUED if name in SEARCHES else VALUED))
+    words = [a for before, a in zip(["", *args], args) if not a.startswith("-") and before not in valued]
     if not {*PATTERN, "--files"} & set(args):
         words = words[1:]  # the first is what it looks for
     return [p for a in words if a and (p := place(a, at)).exists()] if words else [at]
@@ -233,12 +240,17 @@ def never(text: str, cwd: str) -> str | None:
                 repo = place(d, repo)
             if overwrites_main(words[1:], repo):
                 return "a forced push to the main branch is refused in a team run"
-        onto = [a.removeprefix("of=") for a in args if name in (">", "cp", "tee") or a.startswith("of=")]
+        onto = [a.removeprefix("of=") for a in args if name in (">", "tee") or a.startswith("of=")]
+        if name == "cp":  # where it writes: the last word, or its target folder
+            to = [a for a in args if not a.startswith("-")][-1:]
+            onto = [v for b, a in zip(["", *args], args) for v in [a.partition("=")[2] if "=" in a else a]
+                    if b in ("-t", "--target-directory") or a.startswith("--target-directory=")] or to
         if name.startswith("mkfs") or any(a.startswith(DISKS) for a in onto):
             return "writing over a disk is refused in a team run"
         if name not in ("ls", "stat", "ssh", "ssh-add", "ssh-keygen"):
             keyed = name in ("scp", "sftp")  # its `-i` names a key it signs in with
             for before, a in zip(["", *args], args):
+                a = a.partition("=")[2] if a.startswith("--") else a  # --file=VALUE
                 if a and not a.startswith("-") and not (keyed and before == "-i") and secret(place(a, at)):
                     return f"reading {place(a, at)} is refused in a team run"
     return None
