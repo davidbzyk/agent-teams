@@ -1477,12 +1477,13 @@ def cmd_ran(run: Path, args: argparse.Namespace) -> int:
     where_ = workdir(t)
     if where_ is None:  # a run in some other folder says nothing about this ticket
         raise Refused(f"{t['id']} has no worktree on this machine: `board note {t['id']} \"<line>\" --worktree <path>` first")
+    line = argv[0] if len(argv) == 1 else shlex.join(argv)  # one quoted string is a shell line
     try:
-        code = subprocess.run(argv, cwd=where_, check=False).returncode
+        code = subprocess.run(line, shell=True, cwd=where_, check=False).returncode
     except OSError as e:
         raise BoardError(f"cannot run {argv[0]}: {e.strerror}")
     head = ask(["git", "-C", where_, "rev-parse", "HEAD"])
-    text = f"ran `{' '.join(shlex.join(argv).split())}`: exit {code}"
+    text = f"ran `{' '.join(line.split())}`: exit {code}"
     e = event(seat, "ran", t["id"], text=text, code=code, head=(head or "").strip())
     change(run, lambda _: [e])
     print(f"{t['id']}: {text}", file=sys.stderr)
