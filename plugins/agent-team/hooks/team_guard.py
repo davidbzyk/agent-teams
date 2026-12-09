@@ -240,11 +240,19 @@ def fd_searched(args: list[str], at: Path) -> list[Path]:
             option, _, value = a.partition("=")
             bases += [value] if option == "--base-directory" else []
             paths += [value] if option == "--search-path" else []
-        elif a in FD_VALUED or (not a.startswith("--") and f"-{a[-1]}" in FD_VALUED):  # -He py: -e takes py
-            value = args[i + 1] if i + 1 < len(args) else ""
-            bases += [value] if a in ("--base-directory", "-C") or a[-1] == "C" else []
-            paths += [value] if a == "--search-path" else []
-            i += 1
+        elif a.startswith("--"):
+            if a in FD_VALUED:
+                value = args[i + 1] if i + 1 < len(args) else ""
+                bases += [value] if a == "--base-directory" else []
+                paths += [value] if a == "--search-path" else []
+                i += 1
+        else:  # short flags, left to right: the first that takes a value takes the rest (-tf), else the next word
+            for k, c in enumerate(a[1:], 2):
+                if f"-{c}" in FD_VALUED:
+                    value = a[k:] or (args[i + 1] if i + 1 < len(args) else "")
+                    bases += [value] if c == "C" else []
+                    i += 0 if a[k:] else 1
+                    break
         i += 1
     if bases:
         at = place(bases[-1], at)
