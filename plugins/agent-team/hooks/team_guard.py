@@ -412,16 +412,20 @@ def merges(text: str) -> list[tuple[str, str, str | None]]:
 
 
 def not_ready(run: Path, text: str) -> str | None:
-    """Why a merge in `text` is refused; None when there is none, or it passed. A merge that names no
-    repo is not placed in one: gh picks it from GH_REPO, `gh repo set-default` or a remote, which no
-    reading of the line can be sure of, and the commit it must match is the same code in any repo."""
+    """Why a merge in `text` is refused; None when there is none, or it passed. A merge must name its
+    repo: gh would pick one from GH_REPO, `gh repo set-default` or a remote, which no reading of the
+    line can be sure of, and a fork's PR of that number can be at the same commit."""
     for pr, head, repo in merges(text):
-        if not pr.isdigit() or not board.was_ready(board.read_events(run)[0], pr, head, repo):
-            n = pr if pr.isdigit() else "<n>"
-            of = f" of {repo}" if repo else ""
+        n = pr if pr.isdigit() else "<n>"
+        if not repo:
             return (
-                f"merge refused: PR {n}{of} has not passed `board ready` at {head or 'a commit you name'}. Run `board ready "
-                f"{n}{f' --repo {repo}' if repo else ''}`, then `gh pr merge {n} --squash --match-head-commit <the head it prints>`"
+                f"merge refused: name the PR's repo, as `board ready {n}` prints it: "
+                f"`gh pr merge {n} --repo OWNER/NAME --squash --match-head-commit <the head it prints>`"
+            )
+        if not pr.isdigit() or not board.was_ready(board.read_events(run)[0], pr, head, repo):
+            return (
+                f"merge refused: PR {n} of {repo} has not passed `board ready` at {head or 'a commit you name'}. Run `board ready "
+                f"{n} --repo {repo}`, then the merge it prints"
             )
     return None
 

@@ -2772,16 +2772,17 @@ def cmd_ready(run: Path, args: argparse.Namespace) -> int:
     if nots:
         raise Refused(why)
     print(f"PR {args.pr} is ready at {p['headRefOid']}")
+    print(f"merge it with: gh pr merge {args.pr} --repo {here} --squash --match-head-commit {p['headRefOid']}")
     return 0
 
 
-def was_ready(events: list[dict[str, Any]], pr: str, head: str | None, repo: str | None) -> bool:
-    """Whether the last `board ready` for PR `pr` at commit `head` passed, in `repo` (owner/name) or, with
-    None, in any: a later failed check at the same head (a thread opened since, say) takes it back, as
-    does a stop or regression audit its ticket is held by now. One recorded with no repo is in none."""
+def was_ready(events: list[dict[str, Any]], pr: str, head: str | None, repo: str) -> bool:
+    """Whether the last `board ready` for PR `pr` at commit `head` passed, in `repo` (owner/name): a later
+    failed check at the same head (a thread opened since, say) takes it back, as does a stop or
+    regression audit its ticket is held by now. One recorded with no repo is in none."""
 
     def named(r: Any) -> bool:
-        return repo is None or str(r or "").lower() == repo.lower()
+        return str(r or "").lower() == repo.lower()
 
     for t in fold(events).values():  # a ticket recorded with no repo may be in any
         if str(t["pr"]) == pr and (not t["repo"] or named(t["repo"])) and (t["stop"] or t["held_by"]):

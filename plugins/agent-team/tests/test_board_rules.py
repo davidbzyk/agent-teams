@@ -655,9 +655,10 @@ def passed(run: Path, repo: str = "o/r") -> bool:
     return board.was_ready(board.read_events(run)[0], "7", "abc123", repo)
 
 
-def test_a_ready_counts_for_its_repo_and_a_later_failure_at_that_head_takes_it_back(run, monkeypatch):
+def test_a_ready_counts_for_its_repo_and_a_later_failure_at_that_head_takes_it_back(run, monkeypatch, capsys):
     ready_github(monkeypatch, [True], "SUCCESS", "SUCCESS")
     assert b(run, "ready", "7") == 0 and passed(run)
+    assert "gh pr merge 7 --repo o/r --squash --match-head-commit abc123" in capsys.readouterr().out
     assert not passed(run, "other/x")  # PR 7 of another repo
     ready_github(monkeypatch, [True, False], "SUCCESS", "SUCCESS")  # a thread opened, the head did not move
     assert b(run, "ready", "7") == 1 and not passed(run)
@@ -666,7 +667,6 @@ def test_a_ready_counts_for_its_repo_and_a_later_failure_at_that_head_takes_it_b
     old = board.event("orchestrator", "ready", board.NO_TICKET, pr=8, head="abc123")  # recorded with no repo
     board.change(run, lambda _: [old])
     assert not board.was_ready(board.read_events(run)[0], "8", "abc123", "o/r")
-    assert board.was_ready(board.read_events(run)[0], "8", "abc123", None)  # a merge that names no repo
 
 
 def test_a_check_that_fails_while_the_ticket_is_stopped_still_takes_back_its_pass(run, monkeypatch, capsys):

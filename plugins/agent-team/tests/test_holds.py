@@ -538,7 +538,7 @@ def test_a_slow_github_lets_the_seat_stop_inside_the_hooks_time(run, heard, monk
 @pytest.mark.parametrize(
     ("command", "passes"),
     [
-        ("gh pr merge 7 --squash --match-head-commit abc", True),
+        ("gh pr merge 7 --repo o/r --squash --match-head-commit abc", True),
         ("gh pr merge --match-head-commit=abc -R o/r https://github.com/o/r/pull/7", True),
         ("gh pr merge 7 --squash", False),
         ("gh pr merge 7 --squash --match-head-commit other", False),
@@ -563,7 +563,7 @@ def test_a_merge_needs_a_passing_ready_at_the_head_it_merges(run, hook, monkeypa
 def test_a_merge_waits_on_the_latest_ready_and_on_no_stop(run, hook, monkeypatch):
     started(run, pr=7)
     b(run, "norun", "T1", "a comment", *ORCH)
-    merge = "gh pr merge 7 --squash --match-head-commit abc123"
+    merge = "gh pr merge 7 --repo o/r --squash --match-head-commit abc123"
     ready_github(monkeypatch, [True], "SUCCESS", "SUCCESS")
     assert b(run, "ready", "7") == 0 and hook("agent1", "Bash", command=merge) is None
     ready_github(monkeypatch, [True, False], "SUCCESS", "SUCCESS")  # a thread opened, the head did not move
@@ -575,35 +575,23 @@ def test_a_merge_waits_on_the_latest_ready_and_on_no_stop(run, hook, monkeypatch
     assert "board ready" in hook("agent1", "Bash", command=merge)
 
 
-def in_repo(folder: Path, repo: str) -> None:
-    """Make `folder` a checkout of GitHub's `repo`."""
-    for argv in (["init", "-q"], ["remote", "add", "origin", f"git@github.com:{repo}.git"]):
-        subprocess.run(["git", "-C", str(folder), *argv], check=True)
-
-
 @pytest.mark.parametrize(
     "command",
     [
-        "gh pr merge 7 --match-head-commit abc",  # gh's default repo is upstream, not origin
-        "GH_REPO=other/x bash -c 'gh pr merge 7 --match-head-commit abc'",  # the child shell inherits it
-        "GH_REPO=other/x gh pr merge 7 --match-head-commit abc",
-        "cd ../plain && gh pr merge 7 --match-head-commit abc",  # in no checkout
+        "gh pr merge 7 --squash --match-head-commit abc",
+        "GH_REPO=o/r gh pr merge 7 --match-head-commit abc",
+        "cd x && gh pr merge 7 --match-head-commit abc",
     ],
 )
-def test_a_merge_that_names_no_repo_counts_a_pass_at_its_commit_in_the_repo_gh_picks(run, hook, monkeypatch, command):
-    board.change(run, lambda _: [board.event("orchestrator", "ready", board.NO_TICKET, pr=7, head="abc", repo="other/x")])
-    monkeypatch.delenv("GH_REPO")
-    in_repo(run, "o/r")  # a fork, with the repo its PRs are in as gh's default
-    subprocess.run(["git", "-C", str(run), "remote", "add", "upstream", "git@github.com:other/x.git"], check=True)
-    subprocess.run(["git", "-C", str(run), "config", "remote.upstream.gh-resolved", "base"], check=True)
-    (run.parent / "plain").mkdir()
-    assert hook("agent1", "Bash", command=command) is None
-    assert "board ready" in hook("agent1", "Bash", command=command.replace("abc", "abd"))  # not the commit that passed
+def test_a_merge_that_names_no_repo_is_refused(run, hook, command):
+    """gh would pick the repo, and a fork's PR of that number can be at the commit that passed."""
+    board.change(run, lambda _: [board.event("orchestrator", "ready", board.NO_TICKET, pr=7, head="abc", repo="o/r")])
+    (run / "x").mkdir()
+    assert "gh pr merge 7 --repo OWNER/NAME" in hook("agent1", "Bash", command=command)
 
 
-def test_a_ready_recorded_with_no_repo_counts_only_for_a_merge_naming_none(run, hook):
+def test_a_ready_recorded_with_no_repo_counts_for_no_merge(run, hook):
     board.change(run, lambda _: [board.event("orchestrator", "ready", board.NO_TICKET, pr=7, head="abc")])  # from before
-    assert hook("agent1", "Bash", command="gh pr merge 7 --match-head-commit abc") is None
     got = hook("agent1", "Bash", command="gh pr merge 7 --repo o/r --match-head-commit abc")
     assert "board ready 7 --repo o/r" in got
 
