@@ -15,11 +15,14 @@ when a tab closes or cmux quits; running this again reopens the missing tabs. --
 seats' sessions and the lanes workspace first, which ends those seats, and starts the lineup in a
 new run folder (the old one is kept).
 
-The run's agents.json has transport `tmux` on that server's socket, so `team send` reaches a seat by
-its session name. --roster starts, types and closes nothing: it writes agents.json for seats that
+The record is the Postgres database the lineup's `store` names, as the Mac team's is (agent-team's
+launch/mac --setup-db makes it); a lineup without one keeps its record in the run folder's files.
+The run's roster has transport `tmux` on that server's socket, so `team send` reaches a seat by
+its session name. --roster starts, types and closes nothing: it writes the roster for seats that
 were started by hand (each a local-tmux session named after its seat), so the orchestrator knows
-its team. The board session also serves the run folder on this Mac's tailnet address, so
-http://<this Mac>:8799/board.html opens the board from your other machines on the tailnet.
+its team. The board session also serves the live board, with its comment boxes, on this Mac's
+tailnet address (127.0.0.1 without Tailscale), so http://<this Mac>:8799/ opens it from your other
+machines on the tailnet. A file run's is http://<this Mac>:8799/board.html.
 --agent-team prints the agent-team plugin folder these lanes run on, and exits.
 
 To watch the seats from another Mac, run this there, inside its cmux:
@@ -81,6 +84,7 @@ def agent_team() -> Path:
 AGENT_TEAM = agent_team()
 sys.path.insert(0, str(AGENT_TEAM / "scripts"))
 import orchestra
+import store
 import team
 
 RUNS = os.environ.get("TEAM_RUNS_ROOT") or "~/.local/state/agent-team/lanes/runs"
@@ -223,10 +227,18 @@ class Lanes:
                 raise Error(f"tmux send-keys {tab}: {why(r)}")
 
 
-def pick_run(root: Path, name: str | None, title: str, tag: str) -> Path:
-    """The named run, else the newest run of this workspace's lanes, else a new one."""
+def pick_run(root: Path, name: str | None, title: str, tag: str, opts: dict[str, Any]) -> Path:
+    """The named run, else the newest run of this workspace's lanes, else a new one. One on files is
+    found too when the lineup has a `store`, for the launcher to refuse."""
     if name:
         return root / team.safe_name(name)
+    if dsn := opts["store"]:
+        return store.run_for_lanes(dsn, opts["team"], title, root) or on_files(root, title) or new_name(root, tag, opts)
+    return on_files(root, title) or new_name(root, tag, opts)
+
+
+def on_files(root: Path, title: str) -> Path | None:
+    """The newest run of this workspace's lanes that keeps its roster in a file."""
     rosters = sorted(
         root.glob("*/agents.json"), key=lambda p: p.stat().st_mtime, reverse=True
     )
@@ -237,7 +249,21 @@ def pick_run(root: Path, name: str | None, title: str, tag: str) -> Path:
             continue
         if isinstance(data, dict) and data.get("lanes_workspace") == title:
             return p.parent
-    return orchestra.pick_run(root, None, None, tag)
+    return None
+
+
+def new_name(root: Path, tag: str, opts: dict[str, Any]) -> Path:
+    taken = store.run_ids(opts["store"]) if opts["store"] else frozenset()
+    return orchestra.pick_run(root, None, None, tag, taken=taken)
+
+
+def prepare_run(run: Path, raw: bytes, opts: dict[str, Any]) -> None:
+    """The run's folder and what belongs in it; a new run of a lineup with a `store` is a Postgres
+    run."""
+    if (dsn := opts["store"]) and not run.exists():
+        lock = orchestra.teamrun.STATE / opts["team"] / "board.lock"
+        store.new_run(run, dsn, opts["team"], run.name, lock, {"transport": "tmux", "run": run.name})
+    orchestra.prepare_run(run, raw, opts["templates"], opts["paths"])
 
 
 def cmux_tree(cm: list[str]) -> dict[str, Any]:
@@ -276,8 +302,9 @@ def lanes_workspace(cm: list[str], title: str, cwd: Path) -> tuple[str, list[str
     return str(ws["id"]), blank
 
 
-def tailnet() -> tuple[str, str] | None:
-    """This Mac's tailnet IPv4 and the name other Macs reach it by, or None without Tailscale."""
+def tailnet() -> tuple[str, ...] | None:
+    """This Mac's tailnet IPv4, the name other Macs reach it by and its `tailscale`, or None
+    without Tailscale."""
     found = os.environ.get("LANES_TAILSCALE")
     for cand in [found] if found else TAILSCALE:
         exe = shutil.which(cand) or (cand if Path(cand).exists() else None)
@@ -292,7 +319,7 @@ def tailnet() -> tuple[str, str] | None:
             continue
         ips = [ip for ip in me.get("TailscaleIPs") or [] if "." in ip]
         if ips:
-            return ips[0], (me.get("DNSName") or "").rstrip(".") or ips[0]
+            return ips[0], (me.get("DNSName") or "").rstrip(".") or ips[0], exe
     return None
 
 
@@ -318,18 +345,28 @@ def team_settings(lineup: Path, raw: bytes) -> str:
     return prefix
 
 
-def board_line(run: Path, web: tuple[str, str] | None) -> str:
-    """The board session's line: serve the run folder on the tailnet address only (so your
-    other machines on the tailnet can open board.html; it ends with the session), then
-    `board.py show` every 15 s."""
+def board_line(run: Path, web: tuple[str, ...] | None, live: bool) -> str:
+    """The board session's line: serve the board on the tailnet address only (so your other
+    machines on the tailnet can open it; it ends with the session), then `board.py show` every
+    15 s. A Postgres run's is the live board (`live`), served to this Mac alone without a tailnet;
+    a file run's is its folder."""
     show = orchestra.remote_board_line(run, [sys.executable])
-    if not web:
+    port = str(board_port())
+    if live:
+        # it asks tailscale who posts a comment, and the app's is on nobody's PATH
+        asks = ["env", f"BOARD_TAILSCALE={shlex.quote(web[2])}"] if web else []
+        server = [sys.executable, str(AGENT_TEAM / "scripts" / "board_server.py"), "--run", str(run)]
+        serve = [*asks, *server, "--bind", web[0] if web else "127.0.0.1", "--port", port]
+    elif web:
+        serve = [sys.executable, "-m", "http.server", port, "--bind", web[0], "--directory", str(run)]
+    else:
         return show
-    serve = [sys.executable, "-m", "http.server", str(board_port()), "--bind", web[0]]
-    return f"{shlex.join([*serve, '--directory', str(run)])} >/dev/null 2>&1 & {show}"
+    return f"{shlex.join(serve)} >/dev/null 2>&1 & {show}"
 
 
-def board_page(web: tuple[str, str] | None) -> str | None:
+def board_page(web: tuple[str, ...] | None, live: bool) -> str | None:
+    if live:
+        return f"http://{web[1] if web else '127.0.0.1'}:{board_port()}/"
     return f"http://{web[1]}:{board_port()}/board.html" if web else None
 
 
@@ -386,7 +423,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument(
         "--roster",
         action="store_true",
-        help="start nothing: write the run's agents.json from the seats already running",
+        help="start nothing: write the run's roster from the seats already running",
     )
     p.add_argument(
         "--agent-team",
@@ -405,7 +442,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     try:
         return view_from(a) if a.view_from else up(a)
-    except (Error, team.TeamError) as e:
+    except (Error, team.TeamError, store.pg.PgError) as e:
         print(f"lanes_up: {e}", file=sys.stderr)
         return 2
 
@@ -436,8 +473,22 @@ def up(a: argparse.Namespace) -> int:
     lanes = Lanes(cm, tabs, team_settings(lineup, raw))
     root = Path(a.runs_root).expanduser().resolve()
     have = lanes.sessions()
+    # the run first: --fresh ends no seat when the database doesn't answer or won't take the run
+    if a.fresh and not a.run:
+        run = new_name(root, host_tag(), opts)
+    else:
+        run = pick_run(root, a.run, title, host_tag(), opts)
+    live = bool(opts["store"])
+    taken = store.run_ids(opts["store"]) if live else set()  # the database answers before a seat is closed
+    if live and run.exists() and not store.store_for(run).pg:
+        raise Error(
+            f"{run.name} keeps its record in files; --fresh without --run starts one on Postgres"
+        )
+    if live and not run.exists() and run.name in taken:
+        raise Error(f"run {run.name} is already in the database; pass another --run")
     if a.fresh:
         if not a.dry_run:
+            prepare_run(run, raw, opts)  # made, in the database too, before a seat is ended
             for tab in sorted(have):  # closing a session ends its seat
                 lanes.close(tab)
             old = orchestra.find_workspace(cmux_tree(cm), title)
@@ -446,12 +497,8 @@ def up(a: argparse.Namespace) -> int:
                     [*cm, "close-workspace", "--workspace", str(old["ref"]), "--force"]
                 )
         have = set()
-    if a.fresh and not a.run:
-        run = orchestra.pick_run(root, None, None, host_tag())
-    else:
-        run = pick_run(root, a.run, title, host_tag())
     web = tailnet()
-    page = board_page(web)
+    page = board_page(web, live)
     if (
         a.roster
     ):  # records what runs now: an older roster (other names, models) is replaced
@@ -463,7 +510,12 @@ def up(a: argparse.Namespace) -> int:
         s["tab"]: orchestra.launch_line(s, run) for s in seats if s["tab"] not in have
     }
     if orchestra.BOARD_TAB not in have:
-        lines[orchestra.BOARD_TAB] = board_line(run, web)
+        lines[orchestra.BOARD_TAB] = board_line(run, web, live)
+    if live and have and not run.exists():  # its roster would take their seats from the run they are on
+        raise Error(
+            f"{len(have)} seats are running on another run: --fresh ends them and starts every seat"
+            f" on {run.name}, or pass that run's --run and --runs-root"
+        )
 
     if a.dry_run:
         print(run)
@@ -477,7 +529,7 @@ def up(a: argparse.Namespace) -> int:
             )
         return 0
 
-    orchestra.prepare_run(run, raw, opts["templates"], opts["paths"])
+    prepare_run(run, raw, opts)
     lanes.prune_dead()
     ws_id, blank = lanes_workspace(cm, title, workdir)
     for tab in tabs:
@@ -501,7 +553,7 @@ def up(a: argparse.Namespace) -> int:
     if kept:
         print(f"roster changed: the old one is kept as {kept}")
     if page:
-        print(f"board page from any Mac on the tailnet: {page}")
+        print(f"board page{' from any Mac on the tailnet' if web else ''}: {page}")
     print(
         team.table(
             ["session", "state"], [[t, "live" if t in now else "MISSING"] for t in tabs]
@@ -530,8 +582,8 @@ def view_from(a: argparse.Namespace) -> int:
     raw, seats = orchestra.load_lineup(lineup)
     host = a.view_from
     # its own name, so a rerun replaces only the view, never lanes running on this Mac
-    team = orchestra.lineup_options(lineup, raw)["workspace"] or "Lanes"
-    title = a.workspace or f"{team} ({host})"
+    opts = orchestra.lineup_options(lineup, raw)
+    title = a.workspace or f"{opts['workspace'] or 'Lanes'} ({host})"
     ssh = shlex.split(os.environ.get("LANES_SSH") or "ssh")
     remote = os.environ.get("LANES_REMOTE_CMUX") or CMUX_APP
     tabs = [s["tab"] for s in seats] + [orchestra.BOARD_TAB]
@@ -542,7 +594,8 @@ def view_from(a: argparse.Namespace) -> int:
             f"no seat of this lineup is running on {host} ({', '.join(tabs)}): "
             "start them there first"
         )
-    page = f"http://{ssh_hostname(ssh, host)}:{board_port()}/board.html"
+    name = ssh_hostname(ssh, host)
+    page = board_page((name, name), bool(opts["store"]))
     surfaces: list[dict[str, Any]] = []
     for tab in [t for t in tabs if t in have]:
         if tab == orchestra.BOARD_TAB and page_answers(page):
@@ -597,10 +650,10 @@ def write_hand_roster(
     title: str,
     seats: list[dict],
     have: set[str],
-    web: tuple[str, str] | None,
+    web: tuple[str, ...] | None,
 ) -> int:
-    """--roster: the run's agents.json for seats started by hand. No seat is started, typed into
-    or closed."""
+    """--roster: the run's roster for seats started by hand. No seat is started, typed into or
+    closed."""
     tabs = [s["tab"] for s in seats] + [orchestra.BOARD_TAB]
     if not have:
         raise Error(
@@ -612,7 +665,7 @@ def write_hand_roster(
         print(f"roster would list: {' '.join(t for t in tabs if t in have)}")
         return 0
     before = orchestra.roster_agents(run)
-    orchestra.prepare_run(run, raw, opts["templates"], opts["paths"])
+    prepare_run(run, raw, opts)
     new = roster(run, lanes, workdir, title, seats, have)
     held = []
     for tab, seat in new["agents"].items():
@@ -643,12 +696,13 @@ def write_hand_roster(
         print(f"not running, so not in the roster: {' '.join(gone)}")
     if kept:
         print(f"roster changed: the old one is kept as {kept}")
-    page = board_page(web)
+    live = bool(opts["store"])
+    page = board_page(web, live)
     if page and page_answers(page):
-        print(f"board page from any Mac on the tailnet: {page}")
+        print(f"board page{' from any Mac on the tailnet' if web else ''}: {page}")
     elif page:
         print("the board page isn't served yet; in the board tab, Ctrl-C, then run:")
-        print(f"  {board_line(run, web)}")
+        print(f"  {board_line(run, web, live)}")
     return 0
 
 

@@ -16,7 +16,7 @@ The machinery is agent-team's: the board, messages and the logbook, report cards
 Each seat runs in its own cmux local-tmux session named after its tab (`orchestrator`, `lane1`, ..., `watch`, `board`), started with `cmux local-tmux start <tab>`, which gives it a cmux tab. Nothing stops when a tab closes or cmux quits.
 
 - Use `team send` and `team clear` as usual. The roster's transport is `tmux` on local-tmux's socket: team.py types each line into the seat's session, then Enter, and a reply lands in your prompt the same way. `/issue-lanes:lanes` checks one `team clear` on the first run.
-- Don't run `team discover` or `orchestra.py roster`: they build a roster of cmux tabs, and this roster is tmux. If a seat goes missing, ask the user to run `lanes_up.py` again in a cmux terminal; it reopens the tabs and starts only what is missing. If there is no `agents.json` because the user started the seats by hand, `lanes_up.py --roster` writes it and starts nothing.
+- Don't run `team discover` or `orchestra.py roster`: they build a roster of cmux tabs, and this roster is tmux. If a seat goes missing, ask the user to run `lanes_up.py` again in a cmux terminal; it reopens the tabs and starts only what is missing. If there is no roster because the user started the seats by hand, `lanes_up.py --roster` writes it and starts nothing.
 - The board session runs `board show` every 15 s.
 
 ## The queue
@@ -28,7 +28,7 @@ Each seat runs in its own cmux local-tmux session named after its tab (`orchestr
 
 ## Lanes by rung
 
-The seats come from the lanes' own roster, `lineups/lanes-roster.json`, the same seats as the Mac team's (a lineup's `without` drops one this Mac has no CLI for): Claude, Codex, Gemini, Grok and DeepSeek seats, so the report cards compare vendors on the same kind of issue. The run's `agents.json` (`team roster`) is the record of which lane runs which model; read it before assigning, since the roster can change.
+The seats come from the lanes' own roster, `lineups/lanes-roster.json`, the same seats as the Mac team's (a lineup's `without` drops one this Mac has no CLI for): Claude, Codex, Gemini, Grok and DeepSeek seats, so the report cards compare vendors on the same kind of issue. The run's roster (`team roster`) is the record of which lane runs which model; read it before assigning, since the roster can change.
 
 Each seat sits on one rung, from the lanes lineup's `rungs` (`lineups/lanes.json`; Opus, Neon and Sol are listed on XHIGH and HIGH, and a lane started at xhigh or max sits on XHIGH), and each issue's class sets the rung it needs (agent-team's `docs/tiering.md` has the ladder and the classes). Read the issue's class before you start a lane, and record it: `board add ... --class <class>`.
 
@@ -71,7 +71,7 @@ Replacing a lane is a proposal to the user.
 
 ## Picking up
 
-"Pick up where we left off" means the work is written down, tracker included: use the `work source` the logbook already names and log no new one. Read `board show`, the end of `logbook.md` and that work source (the master-list issue, or the Linear project: list its open issues again). Then run `board recover --repo <repo> --since <the run's first day>` for worktrees a dead lane left unfinished. The 2026-11-13 run left about a dozen under `.worktrees/`. Show the user the list, and put the ones they pick on the board with `--add`.
+"Pick up where we left off" means the work is written down, tracker included: use the `work source` the logbook already names and log no new one. Read `board show`, the end of the logbook (`team logbook -n 20`) and that work source (the master-list issue, or the Linear project: list its open issues again). Then run `board recover --repo <repo> --since <the run's first day>` for worktrees a dead lane left unfinished. The 2026-11-13 run left about a dozen under `.worktrees/`. Show the user the list, and put the ones they pick on the board with `--add`.
 
 ## Never
 

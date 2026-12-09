@@ -31,16 +31,16 @@ You get the `Issue Lanes` workspace: `orchestrator`, `lane1` to `lane11`, `watch
 
 or a master-list issue URL, or `pick up where we left off`. `/issue-lanes:start-lanes` is the same command.
 
-Requirements: macOS with cmux, `tmux`, `python3` 3.14 or newer, `gh` logged in, and the CLIs in `lineups/lanes-roster.json` (`claude`, `codex`, `agy`, `cursor-agent`, `pi`). The roster starts the CLIs with their permission prompts off (`claude --dangerously-skip-permissions`, `codex --dangerously-bypass-approvals-and-sandbox`, `agy --dangerously-skip-permissions`, `cursor-agent --yolo`). Each seat's `command` is yours to edit, and the lanes run with your own credentials in the repo you give them. Changing models and restarting seats work as in [agent-team's README](../agent-team/README.md#lineups-and-rosters).
+Requirements: macOS with cmux, Postgres, `tmux`, `python3` 3.14 or newer, `gh` logged in, and the CLIs in `lineups/lanes-roster.json` (`claude`, `codex`, `agy`, `cursor-agent`, `pi`). The roster starts the CLIs with their permission prompts off (`claude --dangerously-skip-permissions`, `codex --dangerously-bypass-approvals-and-sandbox`, `agy --dangerously-skip-permissions`, `cursor-agent --yolo`). Each seat's `command` is yours to edit, and the lanes run with your own credentials in the repo you give them. Changing models and restarting seats work as in [agent-team's README](../agent-team/README.md#lineups-and-rosters).
 
 ## Runs and the board
 
-Runs live under `$TEAM_RUNS_ROOT`, else `~/.local/state/agent-team/lanes/runs`. The record is files in the run folder (`agents.json`, `tickets.jsonl`, `board.html`, the logbook), so the board has no comment box; a lane asks you a question by blocking its ticket with `--human`. The `board` tab runs `board.py show` every 15 seconds. When Tailscale is running, that session also serves the run folder at `http://<this Mac's tailnet name>:8799/board.html`, readable from any device on your tailnet.
+Runs live under `$TEAM_RUNS_ROOT`, else `~/.local/state/agent-team/lanes/runs`. The record is in Postgres, in the same database as the Mac team's (the lineup's `store`); make it once per Mac with `plugins/agent-team/launch/mac --setup-db`. A lane asks you a question by blocking its ticket with `--human`. The `board` tab runs `board.py show` every 15 seconds, and serves the live board, where you can comment on any ticket, at `http://<this Mac's tailnet name>:8799/` for any device on your tailnet, or at `http://127.0.0.1:8799/` without Tailscale. Take `store` out of the lineup to keep the record in the run folder's files instead, with no comments. Switch either way with `--fresh`: it ends the running seats and their workspace, then starts every seat on the new run. Without it, a switch to Postgres is refused when the run it would take up keeps its record in files, as is a start on a new Postgres run while seats run on another, and a switch to files leaves the seats still running on the Postgres run while the ones it starts go on the new one.
 
 | Option | What it does |
 |---|---|
 | `--fresh` | ends every seat's session and the workspace, then starts the lineup in a new run folder (the old one is kept) |
-| `--roster` | starts nothing; rewrites `agents.json` from the seats that are running, for seats you restarted by hand |
+| `--roster` | starts nothing; rewrites the roster from the seats that are running, for seats you restarted by hand |
 | `--run`, `--runs-root`, `--workspace`, `--lineup` | override the defaults |
 
 ## QA after release

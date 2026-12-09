@@ -4,6 +4,7 @@
   "how_to_change": "Each seat below is yours to edit: `model` and `reasoning` are what runs and what the board records. `command` is the line typed into the seat's session; it must start with `cli` and write the model as {model} and the effort as {reasoning}, which the launcher fills in (an agy seat puts {reasoning} in its model name instead). A seat's key is its tab name. Add or remove seats freely; a running seat keeps its model until it is restarted.",
   "workspace": "Alert Triage",
   "sessions": "triage-",
+  "store": "postgresql:///agent_team",
   "board_port": 8798,
   "templates": "../templates/alert-triage",
   "rungs": {

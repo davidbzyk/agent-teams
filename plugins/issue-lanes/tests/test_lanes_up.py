@@ -165,7 +165,21 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("LANES_TAILSCALE", str(bindir / "no-tailscale"))  # no tailnet
     work = tmp_path / "work"
     work.mkdir()
-    return {"tmp": tmp_path, "work": work, "runs": tmp_path / "runs"}
+    env = {"tmp": tmp_path, "work": work, "runs": tmp_path / "runs", "store": None}
+    read = lanes_up.orchestra.lineup_options  # on files, unless the test sets a store
+    monkeypatch.setattr(
+        lanes_up.orchestra, "lineup_options", lambda *a: {**read(*a), "store": env["store"]}
+    )
+    return env
+
+
+@pytest.fixture
+def on_pg(pg_dsn, pg_psql, env, monkeypatch):
+    """The lanes' lineup with a Postgres store."""
+    monkeypatch.setenv("AGENT_TEAM_PSQL", pg_psql)
+    monkeypatch.setattr(lanes_up.orchestra.teamrun, "STATE", env["tmp"] / "state")
+    env["store"] = pg_dsn
+    return env
 
 
 def up(env, *extra: str) -> int:
@@ -201,6 +215,106 @@ def test_one_tab_per_seat_named_after_it_and_no_blank_tab(env, capsys):
         "workspace 'Issue Lanes': started 13, 0 were running" in capsys.readouterr().out
     )
     assert tabs(env) == ALL
+
+
+def test_every_lineup_started_here_keeps_its_record_in_postgres():
+    for lineup in (lanes_up.LINEUP, TRIAGE):
+        assert json.loads(lineup.read_text())["store"] == "postgresql:///agent_team"
+
+
+def test_a_run_with_a_store_keeps_its_record_in_postgres(on_pg, capsys):
+    assert up(on_pg) == 0
+    run = Path(capsys.readouterr().out.splitlines()[0])
+    st = lanes_up.store.store_for(run)
+    assert (st.pg, st.team, st.run_id) == (True, "lanes", run.name)
+    assert list(st.roster_data()["agents"]) == SEATS
+    assert st.roster_data()["tmux_socket"] == SOCK
+    assert (run / "brief.md").exists()
+    assert not (run / "agents.json").exists() and not (run / "board.html").exists()
+    assert up(on_pg) == 0  # again: the same run
+    assert Path(capsys.readouterr().out.splitlines()[0]) == run
+    assert up(on_pg, "--fresh") == 0  # a new one
+    newest = Path(capsys.readouterr().out.splitlines()[0])
+    assert newest != run
+    before = state(on_pg)
+    elsewhere = ("--runs-root", str(on_pg["tmp"] / "elsewhere"))
+    assert up(on_pg, *elsewhere) == 2  # its seats run on another run, which keeps them
+    assert "--fresh" in capsys.readouterr().err and state(on_pg) == before
+    assert lanes_up.store.store_for(newest).roster_data()["agents"]
+    assert up(on_pg, *elsewhere, "--fresh") == 0  # another root, its own run
+    assert Path(capsys.readouterr().out.splitlines()[0]).parent == on_pg["tmp"] / "elsewhere"
+
+
+def test_its_seats_started_by_hand_are_on_record_there_too(on_pg, capsys):
+    hand_started(on_pg, ALL)
+    assert up(on_pg, "--roster") == 0
+    run = Path(capsys.readouterr().out.splitlines()[0])
+    assert list(lanes_up.store.store_for(run).roster_data()["agents"]) == SEATS
+
+
+def test_two_teams_share_a_database(on_pg, capsys):
+    triage_env(on_pg)
+    runs = []
+    for extra in ([], ["--lineup", str(TRIAGE), "--runs-root", str(on_pg["tmp"] / "other")]):
+        assert up(on_pg, *extra) == 0
+        runs.append(Path(capsys.readouterr().out.splitlines()[0]))
+    assert [lanes_up.store.store_for(r).team for r in runs] == ["lanes", "alert-triage"]
+    assert runs[0].name != runs[1].name  # a run's name is its key in the database
+
+
+def test_it_serves_the_live_board(on_pg, capsys, monkeypatch):
+    assert up(on_pg) == 0  # without a tailnet, to this Mac
+    assert "board page: http://127.0.0.1:8799/\n" in capsys.readouterr().out
+    assert "--bind 127.0.0.1 --port 8799 " in sessions(on_pg)["board"]["typed"]
+    tailnet(on_pg, monkeypatch, "8799")
+    assert up(on_pg, "--fresh") == 0
+    out = capsys.readouterr().out
+    assert "board page from any Mac on the tailnet: http://127.0.0.1:8799/\n" in out
+    typed = sessions(on_pg)["board"]["typed"]
+    assert "http.server" not in typed
+    assert f"BOARD_TAILSCALE={on_pg['tmp'] / 'bin' / 'tailscale-fake'} " in typed
+    assert f"board_server.py --run {out.splitlines()[0]} " in typed
+
+
+def test_a_run_on_files_is_not_taken_up_by_a_lineup_with_a_store(on_pg, capsys):
+    (on_pg["runs"] / "old").mkdir(parents=True)
+    (on_pg["runs"] / "old" / "agents.json").write_text(json.dumps({"lanes_workspace": "Issue Lanes"}))
+    for named in (["--run", "old"], [], ["--roster"]):  # its seats still write there
+        assert up(on_pg, *named) == 2
+        assert "old keeps its record in files" in capsys.readouterr().err
+
+
+def test_a_database_that_does_not_answer_starts_nothing(on_pg, capsys):
+    on_pg["store"] = "postgresql:///agent_team"  # the tests' guard: no server there
+    assert up(on_pg) == 2
+    assert "setup-db" in capsys.readouterr().err
+    assert not (on_pg["tmp"] / "state.json").exists() or not state(on_pg)["sessions"]
+
+
+def test_fresh_ends_no_seat_when_the_database_will_not_take_the_run(on_pg, capsys):
+    assert up(on_pg, "--run", "first") == 0
+    before = state(on_pg)
+    (on_pg["runs"] / "first").rename(on_pg["tmp"] / "moved")  # its row stays
+    assert up(on_pg, "--fresh", "--run", "first") == 2
+    assert "already in the database" in capsys.readouterr().err
+    on_pg["store"] = "postgresql:///agent_team"  # and one that doesn't answer
+    assert up(on_pg, "--fresh") == 2
+    (on_pg["tmp"] / "moved").rename(on_pg["runs"] / "first")
+    assert up(on_pg, "--fresh", "--run", "first") == 2  # its own run, which needs it too
+    assert state(on_pg) == before
+
+
+def test_fresh_ends_no_seat_when_the_database_reads_but_will_not_write(on_pg, capsys, monkeypatch):
+    assert up(on_pg) == 0
+    before = state(on_pg)
+
+    def refused(*_a, **_k):
+        raise lanes_up.store.pg.PgError("permission denied for table runs")
+
+    monkeypatch.setattr(lanes_up.store, "new_run", refused)
+    assert up(on_pg, "--fresh") == 2
+    assert "permission denied" in capsys.readouterr().err
+    assert state(on_pg) == before
 
 
 def test_the_start_line_is_typed_into_each_new_session(env, capsys):

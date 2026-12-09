@@ -8,6 +8,7 @@ resolves fail.
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import sys
 from dataclasses import dataclass
@@ -18,6 +19,14 @@ import pytest
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
+
+# agent-team's throwaway Postgres cluster, and its guard against the real one
+_path = Path(__file__).resolve().parents[2] / "agent-team" / "tests" / "conftest.py"
+_spec = importlib.util.spec_from_file_location("agent_team_conftest", _path)
+_shared = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_shared)
+no_real_postgres, pg_cluster = _shared.no_real_postgres, _shared.pg_cluster
+pg_dsn, pg_psql = _shared.pg_dsn, _shared.pg_psql
 
 FAKE_GH = """#!{python}
 import json, sys

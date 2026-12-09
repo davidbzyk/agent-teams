@@ -49,6 +49,11 @@ Each item here cost a seat a turn or more in an earlier run.
   it. Never a password, token or full connection string: notes are stored in the run and served on
   its board page.
 
+## Pages and the screen
+
+Only cmux's: its browser (`cmux browser --help`) and its computer use (the `cmux-cua` tools). Never the
+user's own browsers, and never your CLI's own browser or computer-use tools.
+
 ## Actions that need a yes
 
 Ask the orchestrator first, and wait: anything against a live system (a VM, a production or shared

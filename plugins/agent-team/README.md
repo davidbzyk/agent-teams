@@ -21,7 +21,7 @@ The deeper setup pages are [docs/mac.md](docs/mac.md) and [docs/server.md](docs/
 1. **A launcher starts the seats.** It reads a lineup (which tabs, which workspace, where the record lives) and a roster (which model and command each seat runs). It types each seat's start line and nothing else. Run again, it starts only the seats that are missing and leaves running ones alone, so the same command also brings a team back.
 2. **You kick off the orchestrator.** In the `orchestrator` tab you type a slash command with what you want done. The orchestrator turns it into tickets, hands them out by model, approves plans and diffs, and grades what comes back.
 3. **Seats work through the board.** A seat takes a ticket, writes a plan and waits for approval, builds in its own worktree, opens a PR and puts the ticket back for review. `board.py` and `team.py` know which seat and run they are in from `TEAM_SEAT` and `TEAM_RUN`, which the launcher sets in every tab.
-4. **The record stays.** On the Mac and the server the board, comments, logbook, ledger and messages live in Postgres and roll from run to run. Without Postgres they live in the run folder as files. Either way a restart loses nothing but the agents' conversations.
+4. **The record stays.** The board, comments, logbook, ledger and messages live in Postgres and roll from run to run. Without Postgres they live in the run folder as files. Either way a restart loses nothing but the agents' conversations.
 
 ## Before you run it
 
@@ -40,7 +40,7 @@ Each seat's `command` in the roster is yours to edit. The agents run with your o
 |---|---|---|
 | OS and terminal | macOS with the [cmux](https://github.com/manaflow-ai/cmux) app | Debian or Ubuntu with `tmux`; Ptyxis for the desktop view |
 | Python | `python3` 3.14 or newer on your PATH (the macOS system Python is too old) | `/usr/bin/python3` 3.14 or newer |
-| Record | Homebrew `postgresql@18` and `psql` for the Mac's default lineup, or [files](docs/mac.md#running-on-files-instead); issue lanes always use files | Postgres, installed by `launch/server --setup-db` (needs `sudo` and `apt-get`) |
+| Record | Homebrew `postgresql@18` and `psql` for every Mac lineup (issue lanes and alert triage too), or [files](docs/mac.md#running-on-files-instead) | Postgres, installed by `launch/server --setup-db` (needs `sudo` and `apt-get`) |
 | Board | served on 127.0.0.1; issue lanes serve theirs on the tailnet when Tailscale runs | Tailscale, since the board is served on the tailnet only |
 | Other tools | `git`, `gh` (logged in); `tmux` for issue lanes and alert triage, which type into their sessions with it | `git`, `gh`, `jq`, `lsof` (to see the servers a seat left up), `zsh` at `/usr/bin/zsh`; `ssh` from the Mac for the Mac view |
 | Agent CLIs | whichever the roster names: `claude`, `codex`, `agy`, `cursor-agent`, `pi` | the same |
@@ -314,10 +314,12 @@ Seats read their skills by path, whatever their CLI. The skills are sorted by wh
 |---|---|---|---|
 | Mac | `http://127.0.0.1:8797/`, the `board` tab | this Mac only (unless `board_bind` changes it) | yes |
 | Linux server | `http://<server's tailnet name>:8797/` | devices on your tailnet | yes |
-| Issue lanes | `http://<Mac's tailnet name>:8799/board.html`, and `board.py show` in the `board` tab | devices on your tailnet; the whole run folder is served | no |
-| Alert triage | the same, on port 8798 | the same | no |
+| Issue lanes | `http://<Mac's tailnet name>:8799/`, or `http://127.0.0.1:8799/` without Tailscale, and `board.py show` in the `board` tab | devices on your tailnet, or this Mac alone | yes |
+| Alert triage | the same, on port 8798 | the same | yes |
 
-The board shows tickets by state (Taken, Waiting on <your name>, Blocked, Ready to take, In review, Not ready yet, Done), each seat's ticket and how long it has been quiet, report cards per seat and per model, and each PR's review rounds. It reloads every 10 seconds, and on the Mac and the server it restarts itself when the plugin's scripts change. In a terminal: `board.py --run <run folder> show` and `board.py --run <run folder> cards`.
+Issue lanes or alert triage with `store` taken out of their lineup keep their board in the run folder, with no comments. With Tailscale it is at `/board.html` on the tailnet address, served with the whole run folder ([SECURITY.md](../../SECURITY.md)); without Tailscale nothing is served, and the `board` tab shows it with `board.py show`.
+
+The board shows tickets by state (Taken, Waiting on <your name>, Blocked, Ready to take, In review, Not ready yet, Done), each seat's ticket and how long it has been quiet, report cards per seat and per model, and each PR's review rounds. It reloads every 10 seconds, and restarts itself when the plugin's scripts change. In a terminal: `board.py --run <run folder> show` and `board.py --run <run folder> cards`.
 
 On a Postgres board, every ticket has a comment box. A comment (up to 2000 characters) is saved first, then sent as one line to the seat holding the ticket, the seat that put it in review, or else the orchestrator. If the seat cannot be messaged, the page says why and the comment stays saved. Seats see a ticket's last 10 comments when they take it.
 

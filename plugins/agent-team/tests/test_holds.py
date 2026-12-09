@@ -359,9 +359,17 @@ def test_codex_runs_the_hooks_whatever_folder_the_plugin_is_in(tmp_path):
     (folder / "codex").write_text((PLUGIN / "hooks/codex").read_text())
     (folder / "run").write_text('#!/bin/sh\necho "ran $1"\n')
     (folder / "run").chmod(0o755)
-    said = subprocess.run(["bash", str(folder / "codex"), "printf", "%s\\n"], capture_output=True, text=True, check=True)
-    lines = [x for x in said.stdout.splitlines() if x != "-c"]
-    hooks = tomllib.loads("\n".join(lines))["hooks"]
+    def said(**env):
+        argv = ["bash", str(folder / "codex"), "printf", "%s\\n"]
+        out = subprocess.run(argv, capture_output=True, text=True, check=True, env={"PATH": os.environ["PATH"], **env})
+        return [x for x in out.stdout.splitlines() if x != "-c"]
+
+    own = [f"plugins.{p}@openai-bundled.enabled=false" for p in
+           ("browser", "chrome", "computer-use", "unified-computer-use", "computer-history")]  # fmt: skip
+    lines = said(CMUX_SOCKET_PATH="/tmp/cmux.sock")
+    assert set(own) <= set(lines)  # in cmux, the user's browser is not a seat's
+    assert not set(own) & set(said())  # on a server, its own is all it has
+    hooks = tomllib.loads("\n".join(x for x in lines if x.startswith("hooks.")))["hooks"]
     command = hooks["Stop"][0]["hooks"][0]["command"]
     assert subprocess.run(["sh", "-c", command], capture_output=True, text=True).stdout == "ran team_stop.py\n"
 

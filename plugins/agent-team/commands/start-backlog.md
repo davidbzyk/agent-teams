@@ -76,7 +76,7 @@ branches and status updates go.
 2. Put the first round's tickets on the board (`board add`), carried-over tickets first. Open "Pick up
    here", one issue in the project being worked on (on GitHub, the handoff issue), or update it; then
    again at every merge, hold and stop, with a state comment on each open ticket whose work stops.
-3. Ask the user now for the sign-in and test data QA will need. The server has no user's browser, so a
+3. Ask the user now for the sign-in and test data QA will need. The server has no cmux browser, so a
    Mac seat does any QA that needs one (the `live-qa` skill).
 4. Hand each seat you will use its ticket with `team assign <seat> <ticket>`: one message with the
    brief, the ticket and, by full path, the skills for its role. With a group skill, send first its rung

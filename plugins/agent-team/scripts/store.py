@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -271,23 +272,47 @@ def store_for(run: Path) -> FileStore | PgStore:
 
 def new_run(scratch: Path, dsn: str, team: str, run_id: str, lock: Path,
             roster_top: dict[str, Any] | None = None) -> PgStore:
-    """Make a Postgres-backed run: its scratch folder, store.json, msgs/, and its `runs` row."""
-    scratch.mkdir(parents=True, exist_ok=False)
-    (scratch / "msgs").mkdir()
+    """Make a Postgres-backed run: its `runs` row, then its scratch folder, store.json and msgs/. The
+    row comes first, so a run the database would not take leaves no folder to be mistaken for one."""
+    if scratch.exists():
+        raise FileExistsError(f"{scratch} already exists")
     lock.parent.mkdir(parents=True, exist_ok=True)
-    write_atomic(scratch / STORE_FILE, json.dumps(
-        {"store": dsn, "team": team, "run": run_id, "lock": str(lock)}, indent=2) + "\n")
     s = PgStore(scratch, dsn, team, run_id, lock)
     s._run(
         "insert into runs (id, team, scratch, roster) values (:'run', :'team', :'scratch', :'top'::jsonb);",
         scratch=str(scratch), top=json.dumps(roster_top or {}),
     )
+    made = False
+    try:
+        scratch.mkdir(parents=True)  # fails if another process made it meanwhile, which is then not ours
+        made = True
+        (scratch / "msgs").mkdir()
+        write_atomic(scratch / STORE_FILE, json.dumps(
+            {"store": dsn, "team": team, "run": run_id, "lock": str(lock)}, indent=2) + "\n")
+    except OSError:  # undone, row and folder, so the id is free and a retry starts clean
+        s._run("delete from runs where id = :'run';")
+        if made:
+            shutil.rmtree(scratch, ignore_errors=True)
+        raise
     return s
 
 
 def run_ids(dsn: str) -> set[str]:
     """Every run id in the database, of any team: an id is the runs table's key."""
     return {r["id"] for r in pg.rows(dsn, "select id from runs")}
+
+
+def run_for_lanes(dsn: str, team: str, title: str, root: Path) -> Path | None:
+    """The scratch folder of the team's newest run of the lanes workspace with this title, under
+    `root`. Only a folder that still holds its store.json counts."""
+    got = pg.rows(
+        dsn,
+        "select scratch from runs where team = :'team' and roster->>'lanes_workspace' = :'title' "
+        "order by started desc, id desc",
+        team=team, title=title,
+    )
+    runs = (Path(r["scratch"]) for r in got)
+    return next((p for p in runs if p.parent == root and (p / STORE_FILE).is_file()), None)
 
 
 def team_has_runs(dsn: str, team: str) -> bool:
