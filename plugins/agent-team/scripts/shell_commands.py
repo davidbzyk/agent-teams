@@ -243,7 +243,8 @@ class Reader:
             literal = any(q in raw for q in "'\"\\")
             self.docs.append((target, literal, m[0] == "<<-", words))
         elif target and m[0] != "<<<" and not (m[0] in ("<&", ">&") and (target.isdigit() or target == "-")):
-            self.out.append(([m[0].strip("&|")[0], target], scope))
+            # `<>` opens its file to write as well as read
+            self.out.append(([">" if m[0] == "<>" else m[0].strip("&|")[0], target], scope))
         elif m[0] == "<<<" and reads_input(words):
             Reader(target, self.out, self.ids).commands(self.sub(scope))
 

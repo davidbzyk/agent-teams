@@ -494,6 +494,8 @@ BEGIN, BODY = "-----BEGIN PGP PRIVATE " + "KEY BLOCK-----\n", "q1W2" * 20
     [
         (f"{BEGIN}Version: 1\n\n{BODY}\n-----END PGP PRIVATE " + "KEY BLOCK----- x", "[secret hidden] x"),
         (BEGIN + BODY, "[secret hidden]"),  # cut off
+        (BEGIN.replace("PGP", "RSA").replace(" BLOCK", "") + "Proc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,3F17F5\n\n"
+         + BODY, "[secret hidden]"),  # an encrypted one, cut off
         (f"{BEGIN}is how one starts.", f"{BEGIN}is how one starts."),
         ("aws_secret_access_key = " + "q1W2/" * 8, "aws_secret_access_key = [secret hidden]"),
         ('"SecretAccessKey": "' + "q1W2/" * 8 + '"', '"SecretAccessKey": "[secret hidden]"'),
@@ -544,8 +546,9 @@ def test_each_cli_gets_the_hidden_result_the_way_it_takes_one(run, heard, monkey
     body = {"session_id": "s1", "tool_name": "Bash", "tool_input": {"command": "env"}, "tool_response": {"stdout": KEY}}
     assert heard(team_after.main, body)["hookSpecificOutput"]["updatedToolOutput"] == {"stdout": "[secret hidden]"}
     monkeypatch.setenv("TEAM_CLI", "codex")
-    got = heard(team_after.main, body)
-    assert got["decision"] == "block" and got["reason"].endswith("[secret hidden]")
+    got = heard(team_after.main, body | {"tool_response": {"stdout": KEY, "exit_code": 1}})
+    assert got["decision"] == "block" and got["reason"].endswith('{"stdout": "[secret hidden]", "exit_code": 1}')
+    assert heard(team_after.main, body | {"tool_response": f"x {KEY}"})["reason"].endswith("\nx [secret hidden]")
     assert heard(team_after.main, body | {"tool_response": {"stdout": "fine"}}) == {}
 
 

@@ -12,6 +12,7 @@ there.
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -51,7 +52,8 @@ def main() -> int:
         return 0
     note = "A secret in this result was hidden from you. Don't print it again; read it inside the script that needs it."
     if os.environ.get("TEAM_CLI") == "codex":
-        return calls.answer({"decision": "block", "reason": f"{note}\n{secrets_hidden.text(clean)}"})
+        whole = clean if isinstance(clean, str) else json.dumps(clean, ensure_ascii=False)  # its exit code too
+        return calls.answer({"decision": "block", "reason": f"{note}\n{whole}"})
     out = {"hookEventName": "PostToolUse", "updatedToolOutput": clean, "additionalContext": note}
     return calls.answer({"hookSpecificOutput": out})
 
