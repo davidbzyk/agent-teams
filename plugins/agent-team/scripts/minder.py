@@ -279,17 +279,18 @@ def tell(run: Path) -> None:
             seat = str(m["for_seat"])
             if m["told"] or seat not in seats:
                 continue
-            text = f"Mistake {m['n']}, escalated to the board: {m['what']} The line: {m['quote']!r}. Now: {m['fix']}"
-            if seat != "orchestrator":
-                again = any(x["n"] == m["n"] for x in board.made_again(run, events, called, seat))
-                held = again and "repeat" in board.holds_now(run, events).get(seat, {})
-                text += (
-                    " You were told about this before, so you are held until the orchestrator releases you."
-                    if held
-                    else " The same again holds you."
-                )
+            again = f" You have now done this {m['times']} times." if m["times"] > 1 else ""
+            text = (
+                f"WARNING, mistake {m['n']} ({m['kind']}): {m['what']} You said: {m['quote']!r}. {m['proof']}{again}"
+                f" Do this now: {m['fix']} It is in red on the board until you answer:"
+                f' `board answer {m["n"]} "<what you did, or why this is wrong>"`.'
+            )
             if send(run, seat, " ".join(text.split()), "checker"):
                 record(run, "told", f"told mistake {m['n']}", n=m["n"], for_seat=seat)
+                if again and seat != "orchestrator":
+                    text = f"{seat} made the same mistake {m['times']} times ({m['kind']}, mistake {m['n']}): {m['what']}"
+                    text += f' Look at it: `board hold {seat} "<why>"` stops it, `board wrong {m["n"]} "<why>"` strikes a wrong call.'
+                    send(run, "orchestrator", " ".join(text.split()), "checker")
 
 
 def complain(text: str) -> None:

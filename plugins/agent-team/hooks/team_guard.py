@@ -13,8 +13,7 @@ There it refuses:
   - `gh pr merge` of a PR that did not pass `board ready` at the commit the command merges;
   - everything a held seat could ship (scripts/holds.py): an edit, a commit, a push, a PR opened or
     merged, a ticket assigned. A seat is held until it has opened the skills for its ticket in this
-    session, which this hook sees it do, while the orchestrator or the person has it stopped, and
-    after the same mistake twice (scripts/checker.py).
+    session, which this hook sees it do, and while the orchestrator or the person has it stopped.
 
 Anything else, and anything outside a team run, passes. Every CLI a seat runs calls this hook;
 calls.py reads the call and answers it. A board it cannot read lets the call pass: the board's own
@@ -158,13 +157,11 @@ def held(run: Path, seat: str, session: str) -> str | None:
         board.rule(run, seat, "skills", broke, events=events)
     except board.Refused as e:
         return str(e)
-    rules = board.holds_now(run, events).get(seat, {})
-    stop = rules.get("stop") or rules.get("repeat")
+    stop = board.holds_now(run, events).get(seat, {}).get("stop")
     if stop is None:
         return None
-    by = f"stopped by {stop['by']}" if "stop" in rules else "a mistake you were told about before"
     who = board.human.name() if seat == "orchestrator" else "the orchestrator"
-    return f"{stop.get('text')} ({by}; {who} ends it with `board release {seat}`)"
+    return f"{stop.get('text')} (stopped by {stop['by']}; {who} ends it with `board release {seat}`)"
 
 
 def merges(text: str) -> list[tuple[str, str]]:

@@ -96,6 +96,8 @@ A ticket is open, taken, review, blocked, waiting (a question for the person) or
           it or put it in review scores an F for the attempt, as a drop taken over does. An open
           ticket must be ready, as for take (with
           --outside-merged once its outside PRs merged).
+  answer  a seat says what it did about a mistake the second AI called out; `wrong N WHY` (the
+          orchestrator or the person) strikes one it got wrong.
   size    a ticket's changed lines outside tests and lockfiles, from its worktree against the
           merge base with --base (default origin/main), or a planned --lines count; exit 1 over
           team.toml's max_pr_lines.
@@ -162,6 +164,7 @@ import statistics
 import subprocess
 import sys
 import time
+from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -223,6 +226,7 @@ OP_TEXT = {
     "mistake": "mistake called out",
     "wrong": "call struck",
     "told": "told its mistake",
+    "answer": "answered a mistake",
     "pr": "told its seat about a PR",
     "trunk": "default branch",
     "ready": "passed ready",
@@ -1599,65 +1603,48 @@ def cmd_release(run: Path, args: argparse.Namespace) -> int:
 
 def mistakes(run: Path, events: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The mistakes the second AI (checker.py) called out in this run and nobody struck. Each one's
-    `n` is its place among all of them, so striking one renumbers none; `at` is its place among the
-    events, and `told` whether its seat has heard of it."""
-    mine = store.store_for(run).run_id
-    struck, told = (
-        {e.get("n") for e in events if e["op"] == op and ours(e, mine)} for op in ("wrong", "told")
-    )
-    called = [(i, e) for i, e in enumerate(events) if e["op"] == "mistake" and ours(e, mine)]
-    return [
-        e | {"n": n, "at": i, "told": n in told}
-        for n, (i, e) in enumerate(called, 1)
-        if n not in struck
-    ]
+    `n` is its place among all of them, so striking one renumbers none; `told` is whether its seat has
+    heard of it, `answer` what the seat said, and `times` how often it has now made one of the kind."""
+    mine = [e for e in events if ours(e, store.store_for(run).run_id)]
+    struck, told = ({e.get("n") for e in mine if e["op"] == op} for op in ("wrong", "told"))
+    answers = {e.get("n"): e["text"] for e in mine if e["op"] == "answer"}
+    out, made = [], Counter()
+    for n, e in enumerate((e for e in mine if e["op"] == "mistake"), 1):
+        if n not in struck:
+            made[e["for_seat"], e["kind"]] += 1
+            times = made[e["for_seat"], e["kind"]]
+            out.append(e | {"n": n, "told": n in told, "answer": answers.get(n), "times": times})
+    return out
 
 
-def made_again(
-    run: Path, events: list[dict[str, Any]], called: list[dict[str, Any]], seat: str
-) -> list[dict[str, Any]]:
-    """Those of the mistakes `called` that `seat` made after it was told of one of the same kind, since
-    it was last released: what holds it."""
-    mine = store.store_for(run).run_id
-    freed = max(
-        (
-            i
-            for i, e in enumerate(events)
-            if e["op"] == "release"
-            and e.get("for_seat") == seat
-            and e.get("rule") in (None, "repeat")
-            and ours(e, mine)
-        ),
-        default=-1,
-    )
-    its = [m for m in called if m["for_seat"] == seat]
-    return [
-        m
-        for m in its
-        if m["at"] > freed
-        and any(x["told"] and x["kind"] == m["kind"] and x["n"] < m["n"] for x in its)
-    ]
+def mistake(run: Path, n: int) -> dict[str, Any]:
+    m = next((m for m in mistakes(run, read_events(run)[0]) if m["n"] == n), None)
+    if m is None:
+        raise Refused(f"there is no mistake {n}; the board lists them")
+    return m
+
+
+def cmd_answer(run: Path, args: argparse.Namespace) -> int:
+    """`answer N TEXT`: a seat says what it did about a mistake it was told of, or why it is none."""
+    seat = seat_of(args, run)
+    text = one_line(args.text, "answer")
+    if (to := mistake(run, args.n)["for_seat"]) != seat:
+        raise Refused(f"mistake {args.n} is {to}'s to answer")
+    change(run, lambda _: [event(seat, "answer", NO_TICKET, n=args.n, for_seat=seat, text=text)])
+    print(f"mistake {args.n} answered: {text}")
+    return 0
 
 
 def cmd_wrong(run: Path, args: argparse.Namespace) -> int:
-    """`wrong N WHY`: strike a mistake the second AI got wrong. It ends the hold on the seat when no
-    other mistake was repeated."""
+    """`wrong N WHY`: strike a mistake the second AI got wrong."""
     seat = seat_of(args, run)
     chief(seat, "strikes a mistake")
     why = one_line(args.why, "why")
-    events, _ = read_events(run)
-    called = mistakes(run, events)
-    m = next((e for e in called if e["n"] == args.n), None)
-    if m is None:
-        raise Refused(f"there is no mistake {args.n}; the board lists them")
-    to = str(m["for_seat"])
+    to = str(mistake(run, args.n)["for_seat"])
     if to == seat:
         raise Refused(f"mistake {args.n} is {seat}'s own: only {human.name()} strikes it")
-    new = [event(seat, "wrong", NO_TICKET, n=args.n, for_seat=to, text=f"mistake {args.n} struck: {why}")]
-    left = made_again(run, events, [e for e in called if e["n"] != args.n], to)
-    if "repeat" in holds_now(run, events).get(to, {}) and not left:
-        new.append(event(seat, "release", NO_TICKET, rule="repeat", for_seat=to, text=f"mistake {args.n} struck"))
-    change(run, lambda _: new)
+    text = f"mistake {args.n} struck: {why}"
+    change(run, lambda _: [event(seat, "wrong", NO_TICKET, n=args.n, for_seat=to, text=text)])
     print(f"mistake {args.n} ({to}) struck: {why}")
     return 0
 
@@ -3260,7 +3247,10 @@ def alerts(v: dict[str, Any]) -> list[tuple[str, str, str | None]]:
         t = v["tickets"].get(str(m.get("about")))
         if t is None or t["state"] != "done":
             on = f" on {t['id']}" if t else ""
-            out.append(("mistake", f"mistake {m['n']}, {m['for_seat']}{on}: {m['text']}", m["ts"]))
+            again = f", time {m['times']}" if m["times"] > 1 else ""
+            said = f"It answered: {m['answer']}" if m["answer"] else "No answer yet."
+            text = f"mistake {m['n']}, {m['for_seat']}{on} ({m['kind']}{again}): {m['what']} It said: {m['quote']!r}. {said}"
+            out.append(("answered" if m["answer"] else "mistake", " ".join(text.split()), m["ts"]))
     for t in v["cols"]["waiting"]:
         out.append(("ask", f"{t['id']} waits on {human.name()}: {t['last']['text']}", t["last"]["ts"]))
     open_prs = [t for t in v["tickets"].values() if unmerged(t)]
@@ -3445,7 +3435,7 @@ td.n{text-align:right;font-family:var(--mono);font-variant-numeric:tabular-nums}
 .quiet{color:var(--quiet);font-weight:600}
 .alerts{list-style:none;margin:0;padding:0;display:grid;gap:6px;max-width:calc(100vw - 32px)}
 .alerts li{background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--waiting);border-radius:4px;padding:6px 10px;overflow-wrap:anywhere}
-.held,.alerts .al-held,.alerts .al-trunk{border-color:var(--held);color:var(--held);font-weight:600}
+.held,.alerts .al-held,.alerts .al-trunk,.alerts .al-mistake{border-color:var(--held);color:var(--held);font-weight:600}
 .feed{list-style:none;margin:0;padding:0;font-size:12.5px}
 .feed li{display:grid;grid-template-columns:7.5em 7em minmax(0,1fr);gap:8px;padding:4px 0;border-bottom:1px solid var(--line)}
 .feed li>*{min-width:0;overflow-wrap:anywhere}
@@ -4180,6 +4170,9 @@ def build_parser() -> argparse.ArgumentParser:
         c = command(name, help)
         c.add_argument("to", metavar="SEAT")
         c.add_argument("why")
+    c = command("answer", "what you did about a mistake the second AI called out, or why it is none")
+    c.add_argument("n", type=int, help="its number on the board")
+    c.add_argument("text")
     c = command("wrong", "strike a mistake the second AI got wrong (orchestrator or the person)")
     c.add_argument("n", type=int, help="its number on the board")
     c.add_argument("why")
@@ -4299,6 +4292,7 @@ HANDLERS = {
     "norun": cmd_norun,
     "hold": cmd_hold,
     "release": cmd_release,
+    "answer": cmd_answer,
     "wrong": cmd_wrong,
     "round": cmd_round,
     "handoff": cmd_handoff,

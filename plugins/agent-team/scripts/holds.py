@@ -1,9 +1,9 @@
 """holds: the rules a seat is held by until it fixes what it broke.
 
-A hold is an event in the run's record, and so is the release that ends it. `skills`, `stop` and
-`repeat` hold everything a seat could ship: the plugin's hook (hooks/team_guard.py) refuses its edits,
-commits, pushes and PRs. The others refuse one board command until it would pass. A held seat can
-always read, send messages and use the board.
+A hold is an event in the run's record, and so is the release that ends it. `skills` and `stop` hold
+everything a seat could ship: the plugin's hook (hooks/team_guard.py) refuses its edits, commits,
+pushes and PRs. The others refuse one board command until it would pass. A held seat can always read,
+send messages and use the board.
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ READERS = {"cat", "bat", "nl", "less", "more", "sed"}  # commands that print a f
 RULES = {
     "skills": "has not read its skills",
     "stop": "stopped",
-    "repeat": "made a mistake it was told about",
+
     "own-pr": "its own PR needs work",
     "no-run": "no real run recorded",
     "running": "left a server running",

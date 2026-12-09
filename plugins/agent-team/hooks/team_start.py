@@ -46,7 +46,7 @@ def main() -> int:
         f"Read these skills, each in full:\n{files}\n"
         f"Until you have, a hook refuses your edits, commits and pushes.{more}\n"
         "When you push or end a turn, a second AI checks what you said against what you ran. A "
-        "mistake goes on the board and your report card; the same one again stops you.\n"
+        "mistake goes on the board in red and on your report card until you answer it.\n"
         "Nobody watches a PR: push, end your turn, and a message comes when yours needs you."
         + (f"\nYour ticket is {t['id']}: {t['title']}." if t else ""),
     )
