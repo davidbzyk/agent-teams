@@ -43,8 +43,9 @@ import transcript
 
 MODEL, JUDGE = "haiku", "sonnet"
 PART = 240_000  # characters of a session in one reading, what Haiku takes; a longer part is several
-BEFORE = 60_000  # characters of the part already checked, for what its claims rest on
-WHOLE = 900_000  # characters the second reader reads at most, the last of them: it took that, 2026-12-08
+# characters of a session a reader reads at most, the last of them: the second reader took that,
+# 2026-12-08, and the first, 2026-12-09
+WHOLE = 900_000
 
 HUNG = 900  # seconds after which a reading, which takes about sixty, is stuck: the next check reads it again
 SETTLE = 3  # seconds a CLI gets to save a turn's last message, which is where the claims are
@@ -88,9 +89,10 @@ def shown(part: list[tuple[str, str]]) -> str:
 def prompt(before: str, new: str, ticket: str, past: list[str]) -> str:
     listed = "\n".join(f"- {k}: {v['is']} It is not: {v['not']}" for k, v in kinds().items())
     said = "\n".join(f"- {p}" for p in past) or "none"
+    before = before[max(len(before) - max(WHOLE - len(new), 0), 0) :]  # what room the new part leaves
     return (
         f"{ASK}\n# The mistakes to look for\n{listed}\n\n# The seat's ticket\n{ticket or 'none'}\n\n"
-        f"# What it was already told it got wrong\n{said}\n\n# EARLIER\n{before[-BEFORE:] or 'none'}\n\n# NEW\n{new}\n"
+        f"# What it was already told it got wrong\n{said}\n\n# EARLIER\n{before or 'none'}\n\n# NEW\n{new}\n"
     )
 
 
@@ -171,6 +173,7 @@ def check(run: Path, seat: str, session: str, path: Path) -> None:
         made: set[str] = set()  # one of a kind
         for part, end in transcript.pieces(path, start, PART):
             if not any(what in ("said", "ran") for what, _ in part):
+                before = f"{before}\n{shown(part)}"  # the evidence for what the seat says next
                 continue
             got = [m for m in found(before, shown(part), about, past) if m["kind"] not in made]
             made |= {m["kind"] for m in got}

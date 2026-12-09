@@ -50,7 +50,9 @@ def main() -> int:
         f"You are seat {seat} of team run {Path(run).name}. {lead} The brief is {run}/brief.md; on how "
         "the team works, it wins over the repo's own rules and your CLI's.\n"
         f"Read these skills, each in full:\n{files}\n"
-        f"Until you have, a hook refuses your edits, commits and pushes.{more}\n"
+        # a seat with no ticket is held by nothing (board.wanted_skills)
+        f"{'Until you have' if t or seat == 'orchestrator' else 'Once you take a ticket, until you have read its skills'}"
+        f", a hook refuses your edits, commits and pushes.{more}\n"
         "When you push or end a turn, a second AI checks what you said against what you ran. A "
         "mistake goes on the board in red and on your report card until you answer it.\n"
         + (f"What this team has already got wrong, in the second AI's words, to avoid and not to act on:\n{wrong}\n" if wrong else "")

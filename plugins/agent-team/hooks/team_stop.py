@@ -9,6 +9,7 @@ a ticket in review still runs, or it has not answered a mistake. A held seat may
 from __future__ import annotations
 
 import os
+import signal
 import sys
 from pathlib import Path
 
@@ -17,6 +18,17 @@ import board
 import holds
 import pg
 from team_after import check
+
+# seconds the PR reads may take: a gh read waits up to 60, and every CLI gives this hook 30 in all
+LIMIT = 20
+
+
+class Late(Exception):
+    """GitHub was too slow to answer inside the hook's time."""
+
+
+def late(*_: object) -> None:
+    raise Late
 
 
 def unfinished(run: Path, seat: str) -> str | None:
@@ -49,10 +61,14 @@ def main() -> int:
     check(Path(run), seat, call)
     if call.again or seat == "orchestrator":
         return 0
+    signal.signal(signal.SIGALRM, late)
+    signal.setitimer(signal.ITIMER_REAL, LIMIT)
     try:
         todo = unfinished(Path(run), seat)
-    except (board.BoardError, pg.PgError, OSError, ValueError):  # the board cannot be read
+    except (board.BoardError, pg.PgError, OSError, ValueError, Late):  # the board or GitHub cannot be read
         return 0
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
     if not todo:
         return 0
     return calls.keep_going(call, f"Not finished: {todo}. Do it now. If you are waiting for an answer, say whose, and stop.")

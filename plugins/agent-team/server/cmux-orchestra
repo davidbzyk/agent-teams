@@ -19,6 +19,7 @@ if (( $# > 1 )); then
 fi
 
 directory=$(CDPATH='' cd -- "${1:-$HOME}" && pwd -P)
+given=(${1:+"$directory"})  # with no folder named, a reconnected run keeps its repo
 required=(npx jq flock systemctl systemd-run)
 if [[ "$headless" == false ]]; then
     required+=(busctl ptyxis)
@@ -49,7 +50,7 @@ cmux() (
     "$npx_bin" --yes "$package" --session "$session" --json "$@" 9>&-
 )
 
-"$here/cmux-orchestra-start-agents" --refresh-routing "$directory" 9>&-
+"$here/cmux-orchestra-start-agents" --refresh-routing ${given[@]+"${given[@]}"} 9>&-
 if ! cmux server status >/dev/null 2>&1; then
     # cmux 0.13.4 kills the detached owner after ten seconds. Large journals take longer to load.
     owner_unit=cmux-orchestra-recover.service

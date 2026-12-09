@@ -8,17 +8,20 @@ send messages and use the board.
 
 from __future__ import annotations
 
+import filecmp
 import os
 import re
 import subprocess
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
 import roles
-from shell_commands import simple_commands
+from shell_commands import expand, simple_commands
 
 READERS = {"cat", "bat", "nl", "less", "more", "sed"}  # commands that print a file
+# each command of a shell line, with the folder it runs in
+Located = Callable[[str, str], Iterable[tuple[list[str], Path]]]
 # rule -> what the board says of a seat it holds
 RULES = {
     "skills": "has not read its skills",
@@ -55,19 +58,33 @@ def unread(
     return [s for s in wanted if s not in got]
 
 
-def opened(tool: str, given: dict[str, Any]) -> list[str]:
-    """The skills a tool call opens: by name, or by the path of a file it reads. A command that only
-    names the path (`ls`, `test -f`) opens nothing."""
+def opened(tool: str, given: dict[str, Any], cwd: str = "", located: Located | None = None) -> list[str]:
+    """The skills a tool call opens: by name, or by the path of a file it reads, in `cwd`. A command
+    that only names the path (`ls`, `test -f`) opens nothing, nor does one of a file that is not there.
+    `located` gives each command of a shell line with the folder it runs in, after any `cd` before it.
+    A file is a skill's when it holds that skill's text: a CLI's own copy of the plugin counts, and a
+    repo's skill of the same name does not."""
     name = str(given.get("skill") or "").split(":")[-1] if tool == "Skill" else ""
-    files = [str(given.get("file_path") or "")] if tool == "Read" else []
+    files = [(str(given.get("file_path") or ""), Path(cwd))] if tool == "Read" else []
     if tool == "Bash":
-        commands = simple_commands(str(given.get("command") or ""))
-        files = [f for w, _ in commands if Path(w[0]).name in READERS for f in w[1:]]
+        line = str(given.get("command") or "")
+        commands = located(line, cwd) if located else ((w, Path(cwd)) for w, _ in simple_commands(line))
+        files = [(f, at) for w, at in commands if Path(w[0]).name in READERS for f in w[1:]]
+    paths = [at / expand(f) for f, at in files if f]
     return [
         s
         for s in roles.every()
-        if Path(s).name == name or any(Path(f).parts[-2:] == (Path(s).name, "SKILL.md") for f in files)
+        if Path(s).name == name
+        or any(p.parts[-2:] == (Path(s).name, "SKILL.md") and same(p, roles.SKILLS / s / "SKILL.md") for p in paths)
     ]
+
+
+def same(a: Path, b: Path) -> bool:
+    """Whether files `a` and `b` are there and hold the same bytes."""
+    try:
+        return filecmp.cmp(a, b, shallow=False)
+    except OSError:
+        return False
 
 
 def output(argv: list[str]) -> str:

@@ -30,6 +30,7 @@ if (( $# > 1 )); then
 fi
 
 directory=$(CDPATH='' cd -- "${1:-$HOME}" && pwd -P)
+given=(${1:+"$directory"})  # with no folder named, a reconnected run keeps its repo
 tmux_bin=$(command -v tmux) || { printf 'tmux is required.\n' >&2; exit 1; }
 if ! command -v ptyxis >/dev/null; then
     printf 'Ptyxis is required.\n' >&2
@@ -41,7 +42,7 @@ unset TMUX TMUX_PANE
 here=$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")
 mapfile -t sessions < <("$here/cmux-orchestra-start-agents" --names)
 prefix=$("$here/cmux-orchestra-start-agents" --prefix)  # the lineup's `sessions`, "" without one
-"$here/cmux-orchestra-start-agents" "${setup[@]}" --refresh-routing "$directory"
+"$here/cmux-orchestra-start-agents" "${setup[@]}" --refresh-routing ${given[@]+"${given[@]}"}
 
 # Activate the shared Ptyxis process so the window command also returns on a cold start.
 busctl --user call org.freedesktop.DBus /org/freedesktop/DBus \

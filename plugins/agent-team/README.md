@@ -111,6 +111,8 @@ launch/server --setup-db                      # Postgres cluster on port 5433, d
 launch/server --dry-run ~/Projects/my-repo    # new run or reconnect, the board URL, each seat
 ```
 
+The repo path you give becomes the run's repo, the one the PR queue watches. On a reconnect with no path (here, `launch/server-from-mac` without `--directory`), the run keeps the repo it has.
+
 On the Mac, in a terminal inside the cmux app:
 
 ```

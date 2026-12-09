@@ -447,6 +447,20 @@ def named(command: str, run: str, tab: str) -> str:
     return f"{command} --name {shlex.quote(f'{run}-{tab}')}"
 
 
+def program_end(command: str) -> int:
+    """Where the command's first shell word ends, quotes included."""
+    first = shlex.split(command)[0]
+    for i in range(1, len(command) + 1):
+        if i < len(command) and not command[i].isspace():
+            continue
+        try:
+            if shlex.split(command[:i]) == [first]:
+                return i
+        except ValueError:  # cut inside a quote
+            continue
+    return len(command)
+
+
 def guarded(command: str) -> str:
     """A seat's command with the plugin's hooks on it, for a CLI that loads no Claude Code plugin.
     Claude Code and Grok (`cursor-agent`) do, so theirs is left alone."""
@@ -455,8 +469,9 @@ def guarded(command: str) -> str:
     cli = Path(words[0]).name if words else ""
     if cli == "codex":
         return f"{shlex.quote(str(hooks / 'codex'))} {command}"
-    if cli == "pi":
-        return f"{command} -e {shlex.quote(str(hooks / 'pi.ts'))}"
+    if cli == "pi":  # after the program word: Pi takes all that follows a `--` as the prompt
+        cut = program_end(command)
+        return f"{command[:cut]} -e {shlex.quote(str(hooks / 'pi.ts'))}{command[cut:]}"
     if cli == "agy":
         return f"{command} --add-dir {shlex.quote(str(hooks / 'antigravity'))}"
     return command

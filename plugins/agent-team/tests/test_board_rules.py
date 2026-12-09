@@ -5,6 +5,7 @@ ready check read from GitHub."""
 from __future__ import annotations
 
 import json
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -15,6 +16,7 @@ SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 import board
 
+TELL = board.tell_orchestrator  # conftest.py stands in for it
 ROSTER = {
     "run": "t",
     "transport": "cmux",
@@ -918,3 +920,29 @@ def test_a_deduction_is_charged_to_the_model_that_made_the_attempt(run):
     models = board.cards(events, board.fold(events))["models"]
     assert [i["grade"] for i in models["sonnet"]["items"]] == ["F"]
     assert "haiku" not in models
+
+
+def test_a_refusal_stands_when_the_orchestrator_cannot_be_told(run, monkeypatch, capsys):
+    def no_process(*args, **kwargs):
+        raise OSError("out of processes")
+
+    monkeypatch.setenv("TEAM_SEAT", "agent2")
+    monkeypatch.setattr(board, "tell_orchestrator", TELL)
+    monkeypatch.setattr(board.subprocess, "Popen", no_process)
+    with pytest.raises(board.Refused, match="T1 has no real run"):
+        board.rule(run, "agent2", "no-run", "T1 has no real run recorded", "T1")
+    assert "the orchestrator was not told (out of processes)" in capsys.readouterr().err
+    assert list(board.holds_now(run, board.read_events(run)[0])) == ["agent2"]
+
+
+def test_a_run_that_ends_after_its_ticket_was_reopened_is_not_recorded(run, tmp_path, capsys):
+    b(run, "add", "guard", "--class", "build", "--worktree", str(tmp_path), "--seat", "orchestrator")
+    b(run, "take", "T1", "--seat", "agent2")
+    b(run, "put", "T1", "--pr", "7", "--seat", "agent2")
+    reopen = shlex.join([sys.executable, board.__file__, "--run", str(run), "--seat", "orchestrator", "reopen", "T1", "redo"])
+    assert b(run, "--seat", "agent2", "ran", "T1", f"{reopen} >/dev/null") == 1  # reopened while it ran
+    assert "T1 was reopened or moved to another worktree while that ran" in capsys.readouterr().err
+    assert tickets(run)["T1"]["ran"] is None
+    b(run, "take", "T1", "--seat", "agent1")
+    assert b(run, "--seat", "agent1", "ran", "T1", "true") == 0  # the new attempt's own run counts
+    assert tickets(run)["T1"]["ran"]["by"] == "agent1"
