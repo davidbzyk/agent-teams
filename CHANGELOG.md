@@ -4,6 +4,23 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+## agent-team 0.10.0 and issue-lanes 0.5.0
+
+**In short**
+
+| Before | Now |
+| --- | --- |
+| Seats were told the rules and could ignore them | A seat that breaks one is stopped until it fixes it, and the board shows it in red |
+| A seat could leave its PR and start another ticket | It finishes its own PR first |
+| "Done" meant the seat said so | Someone has to run it and record the run |
+| Servers were left up | A ticket can't be handed back with its server running |
+| Every review round cost the same | Each round has a cause, and only a seat's own mistakes lower its grade |
+| One grade for all time | This run's grade beside it, and mistakes a seat repeats |
+| A cleared seat lost its place | A handoff line on each ticket tells the next seat where it stands |
+| Giving out work took several messages | One command checks the seat, clears it and sends the ticket |
+
+**In full**
+
 - Holds. A seat that breaks a rule is stopped until it fixes it, and the board page says so in red, under a new "Needs attention" at the top (with questions waiting on the person, PRs nobody is on, PRs on five or more review rounds, and free seats beside ready tickets). The rules: read your ticket's skills before you edit, commit, push, open or merge a PR; finish your own PR before another ticket; no `done` or `ready` on a PR without a real run (`board.py ran <id> <command>`, or the orchestrator's `norun <id> "<why>"`); no server left up in the worktree. The orchestrator or the person stops a seat with `board.py hold <seat> "<why>"` and ends it with `release`; only the person releases the orchestrator.
 - A PR that needs work and has no seat on it comes before any new ticket.
 - Codex seats get the plugin's hooks, on their launch line. Every Claude and Codex session of a run is told its seat, who leads and which skills to read when it starts.
