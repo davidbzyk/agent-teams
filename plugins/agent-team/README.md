@@ -389,7 +389,8 @@ To stop a team: close the `Mac Orchestra` workspace. For the lanes, closing a ta
 | "The server did not return an orchestrator tab first." | the server's clone is old or missing | pull the clone at `host_repo` on the server |
 | `No live tmux target for: <seats>` on the server | a seat's session has no live pane | run the launcher again; if it repeats, attach to that seat and look |
 | "The agent registry changed during refresh" | two starts ran at once | run it again |
-| A slash command acts like an older version | the installed plugin is older than your clone | update it from `/plugin` |
+| A slash command or a Claude or Grok seat's hooks act like an older version | the installed plugin is older than your clone, or the seat started before the update | update it from `/plugin`, then end the seat and start it again; on a server, see [Updating the server](docs/server.md#updating-the-server) |
+| A Codex, Pi or Antigravity seat's hooks act like an older version | the seat started before the clone was pulled | pull the clone, then end the seat and start it again |
 
 ## Tests
 

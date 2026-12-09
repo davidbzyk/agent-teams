@@ -66,6 +66,8 @@ On each Mac that runs a team:
    ```
    To skip the clone, start a team from Claude Code instead: `/agent-team:orchestra` or `/issue-lanes:lanes`.
 
+To update, pull the clone and update both plugins (`/plugin`, or `claude plugin marketplace update agent-teams` then `claude plugin update agent-team@agent-teams` and `claude plugin update issue-lanes@agent-teams`). Claude Code and Grok seats load the installed plugins when they start, Codex, Pi and Antigravity seats load their hooks from the clone, and the launchers start only missing seats, so stop the running team first, then start it again. A Linux server needs the same, on the server; see [the server guide](plugins/agent-team/docs/server.md#updating-the-server).
+
 ## Start a team
 
 Each team is one lineup file and one launcher. Teams with different workspaces and board ports run side by side on the same machine. Run the launcher in a terminal inside cmux, from the root of your clone, then type the command in the team's `orchestrator` tab:
