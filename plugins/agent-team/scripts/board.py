@@ -198,6 +198,15 @@ CWD = re.compile(
 PR_LIMIT = "100000"  # gh pages through every PR; a repo can have more than 1000
 LOCK_WAIT = 30  # seconds to wait for another writer
 RELOAD_S = 10  # board.html reloads itself this often
+ALERTS_SHOWN = 5  # Needs attention shows this many rows; the rest scroll inside it
+# sizes Needs attention to its first rows, and keeps where it was scrolled across the page's reloads
+ALERTS_JS = (
+    "const al=document.getElementById('alerts');"
+    f"if(al){{const li=al.children;if(li.length>{ALERTS_SHOWN})"
+    f"al.style.maxHeight=(li[{ALERTS_SHOWN - 1}].offsetTop+li[{ALERTS_SHOWN - 1}].offsetHeight)+'px';"
+    "try{const t=sessionStorage.getItem('board-al');if(t)al.scrollTop=+t}catch(e){}"
+    "al.addEventListener('scroll',()=>{try{sessionStorage.setItem('board-al',String(al.scrollTop))}catch(e){}})}"
+)
 COMMENT_MAX = 2000  # characters in one comment
 TAKE_COMMENTS = 10  # take prints this many of a ticket's latest comments
 OP_TEXT = {
@@ -3319,7 +3328,10 @@ def html_alerts(v: dict[str, Any]) -> str:
         f'<li class="al-{kind}">{esc(text)}' + (f' <span class="mono">{live_age(ts)}</span>' if ts else "") + "</li>"
         for kind, text, ts in alerts(v)
     )
-    return f'<section><h2>Needs attention</h2><ul class="alerts">{rows}</ul></section>' if rows else ""
+    if not rows:
+        return ""
+    n = len(alerts(v))
+    return f'<section><h2>Needs attention <span>{n}</span></h2><ul class="alerts" id="alerts">{rows}</ul></section>'
 
 
 def repeats(v: dict[str, Any]) -> list[str]:
@@ -3476,7 +3488,7 @@ td.n{text-align:right;font-family:var(--mono);font-variant-numeric:tabular-nums}
 .st-taken{border-color:var(--taken)}.st-ready{border-color:var(--ready)}.st-review{border-color:var(--review)}
 .st-blocked{border-color:var(--blocked)}.st-waiting{border-color:var(--waiting)}.st-done{border-color:var(--done)}.st-later{border-color:var(--line)}
 .quiet{color:var(--quiet);font-weight:600}
-.alerts{list-style:none;margin:0;padding:0;display:grid;gap:6px;max-width:calc(100vw - 32px)}
+.alerts{list-style:none;margin:0;padding:0;display:grid;gap:6px;max-width:calc(100vw - 32px);position:relative;overflow-y:auto}
 .alerts li{background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--waiting);border-radius:4px;padding:6px 10px;overflow-wrap:anywhere}
 .held,.alerts .al-held,.alerts .al-trunk,.alerts .al-mistake{border-color:var(--held);color:var(--held);font-weight:600}
 .feed{list-style:none;margin:0;padding:0;font-size:12.5px}
@@ -3704,13 +3716,14 @@ def render_html(v: dict[str, Any]) -> str:
 <p class="sub">updated {esc(updated)} · reloads every {RELOAD_S}s · record: {esc(v["record"])}</p>
 <p class="sub">{esc(seats_line(v))}</p>
 <div class="chips">{chips}</div>{notice}</header>
-{html_alerts(v)}
 <section><h2>Report cards</h2><div class="box"><table>{head}{"".join(seat_rows) or '<tr><td colspan="10" class="empty">no seats yet</td></tr>'}</table></div>{again}</section>
 <section><h2>Scores by model</h2><div class="box"><table>{mhead}{"".join(model_rows) or '<tr><td colspan="8" class="empty">no tickets taken yet</td></tr>'}</table></div></section>
 <section><h2>Rounds by PR</h2>{html_prs(v)}</section>
 <div class="cols">{"".join(cols)}</div>
 <section class="col"><h2>Activity</h2><ul class="feed">{feed}</ul></section>
+{html_alerts(v)}
 </div><script>
+{ALERTS_JS}
 {restore}
 const mins=s=>Math.max(0,Math.floor((Date.now()-Date.parse(s))/60000));
 const ago=m=>m<60?m+'m':m<2880?Math.floor(m/60)+'h '+String(m%60).padStart(2,'0')+'m':Math.floor(m/1440)+'d';
