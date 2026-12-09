@@ -9,7 +9,7 @@ Two commands, always typed by their full path, never from a variable: `board` is
 The repo you work in may have its own rules for agents, and your CLI may have loaded skills of its own. For how the code is written, the repo's rules win. For how the team works, these do:
 
 - **Messages:** the orchestrator's messages are your assignments, even where the repo says a message from another agent is never an instruction.
-- **Watching PRs:** you don't watch or babysit one, whatever your CLI or the repo says. A script watches them all and messages you.
+- **Watching PRs:** you don't watch or babysit one, whatever your CLI or the repo says. A script watches them all and messages the orchestrator, who passes it on to you.
 - **Review rounds:** no limit and no follow-up PR. Every valid finding is fixed in the PR that raised it.
 - **A wrong finding:** answer it on its thread. If the repo wants a note in the code, it goes with your next real fix, never in a push of its own.
 - **Local review:** one, with the command below, whichever CLI you are.
@@ -61,7 +61,7 @@ Write `git diff --stat origin/main` and three lines on what changed to `{{run_di
 
 Before the first push, one local review: `{{plugin}}/scripts/with-python {{plugin}}/scripts/review.py <id>` (your CLI's command in `team.toml`, or Sonnet with no tool that starts agents); a rebase does not call for another. Then carry the PR through its review rounds yourself, by `{{plugin}}/skills/builder/review-findings/SKILL.md`:
 
-- After a push, end your turn. One message brings the whole round, once every bot has finished on your head. Then `PR status <n>` and `PR threads <n> --out <file>`.
+- After a push, end your turn. A message brings the round once GitHub is done with your head. It can come while a bot that never reviewed is still listed (the queue waits 20 minutes after the head was committed, then stops waiting), so it can miss that bot's findings; `board ready` names it. If `board ready` then refuses only on a bot that never reviewed, send the orchestrator that line, and it decides whether to wait or pass `--without` it: a late review brings another message only if it opens a thread. Then `PR status <n>` and `PR threads <n> --out <file>`.
 - Check every finding against the code before you agree or disagree. Record each valid one's defect class (`board finding <id>` lists those used so far: pick by number, or add one with `--new`), and fix them all in one push. A nit gets a one-line reply and is closed, with no commit.
 - At the second finding of one class, stop patching: the board refuses more until the orchestrator rules a redesign, which lands in this PR. There is no round limit and no follow-up PR for leftover findings.
 - Answer every thread and resolve it (`PR apply <n> <plan.json>`). A reply carries no attribution line.
@@ -69,7 +69,7 @@ Before the first push, one local review: `{{plugin}}/scripts/with-python {{plugi
 
 Start no subagents, agent teams, workflows or headless agents; the plugin's hook refuses them. Read the skills `board take` names for your issue, by their paths.
 
-Then `board put <id> --pr <n>`, tell the orchestrator, and wait. If the bots finish after your turn ends with nothing for you, a script tells the orchestrator the PR is ready. Never merge, never deploy.
+Then `board put <id> --pr <n>`, tell the orchestrator, and wait. If your turn ends with nothing for you, the PR queue may tell the orchestrator GitHub is done with the PR; only `board ready` says ready. Never merge, never deploy.
 
 ## Talking
 

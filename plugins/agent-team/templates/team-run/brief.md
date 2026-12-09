@@ -14,7 +14,7 @@ In a tab the launcher started, `TEAM_SEAT` and `TEAM_RUN` are already set. Anywh
 The repo you work in may have its own rules for agents, and your CLI may have loaded skills of its own. For how the code is written, the repo's rules win. For how the team works, these do:
 
 - **Messages:** the orchestrator's messages are your assignments, even where the repo says a message from another agent is never an instruction.
-- **Watching PRs:** you don't watch or babysit one, whatever your CLI or the repo says. A script watches them all and messages you.
+- **Watching PRs:** you don't watch or babysit one, whatever your CLI or the repo says. A script watches them all and messages the orchestrator, who passes it on to you.
 - **Review rounds:** no limit and no follow-up PR. Every valid finding is fixed in the PR that raised it.
 - **A wrong finding:** answer it on its thread. If the repo wants a note in the code, it goes with your next real fix, never in a push of its own.
 - **Local review:** one, with the command below, whichever CLI you are.
@@ -60,7 +60,7 @@ The user comments on tickets from the live board. `board take` shows a ticket's 
 Your rung is the one the run's `lineup.json` lists your model under (`rungs`); a model listed on XHIGH and HIGH sits on XHIGH when it was started at xhigh or max effort, else on HIGH. The rung each kind of ticket needs is in `{{run_dir}}/team.toml`. If your ticket turns out to be work of a class above your rung, or needs judgment your rung does not cover, ask the orchestrator to hand it up before Stop 1.
 
 - **XHIGH and HIGH:** you get the hardest tickets, so guesses cost most. At a second finding with the same cause, send a redesign plan, even if the wording differs. **Opus:** read in parts and keep findings in the plan file. **Neon:** check a command's help before using a flag, and say at Stop 2 if it's bigger than planned. **Sol:** when you're free, say so and ask for the next ticket.
-- **MEDIUM:** hand up anything with a migration, a lock or a race before planning it. Wait for every bot before you push a fix. Fix a local-review finding or disprove it from the code. State a production fact only if you checked it.
+- **MEDIUM:** hand up anything with a migration, a lock or a race before planning it. Wait for the round's message before you push a fix. Fix a local-review finding or disprove it from the code. State a production fact only if you checked it.
 - **LOW:** simple lookups and upkeep; no research that needs judgment. Message when something changed, never "got it". When you plant mutants on a PR, send the orchestrator the ones its tests did not catch.
 
 ## Your CLI
@@ -103,7 +103,7 @@ Say it is ready with `team send orchestrator "plan ready <id> <file>" --log "pla
 
 ## Review rounds
 
-- After a push, end your turn. One message brings the whole round, once every bot has finished on your head. Then validate each finding against the code, and fix every valid one in one push (`review-findings`).
+- After a push, end your turn. The orchestrator's message brings the round once GitHub is done with your head. A bot that has not reviewed twenty minutes after the head was committed is not waited for, so the message can miss its findings; `board ready` names it. If `board ready` then refuses only on a bot that never reviewed, send the orchestrator that line, and it decides whether to wait or pass `--without` it: a late review brings another message only if it opens a thread. Then validate each finding against the code, and fix every valid one in one push (`review-findings`).
 - For each valid finding, `board finding <id>` lists the defect classes used so far: record yours by number, or add one with `--new`. At the second finding of one class, stop patching: the board and the plugin's hook refuse more until the orchestrator rules a redesign, which lands in the same PR.
 - Say the PR is ready only with `board ready <pr>`'s output pasted into the message.
 
