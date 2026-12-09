@@ -1,8 +1,9 @@
 """secrets_hidden: a tool's result with its secrets hidden.
 
 A secret is a token in one of the forms its issuer gives it, a private key, the password in a
-connection string, or the value of one of this machine's own secret environment variables, wherever
-it is printed. Any other password looks like any other word, and is not found.
+connection string, the value in SOME_TOKEN=value, or the value of one of this machine's own secret
+environment variables, wherever it is printed. Any other password looks like any other word, and is
+not found.
 """
 
 from __future__ import annotations
@@ -25,7 +26,9 @@ TOKENS = re.compile(
     # a private key, or the start of one that was cut off
     r"|-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----"
     r"(?:.*?-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|(?:\\n|[A-Za-z0-9+/=\s]){60,})"
-    r"|(?i:(?<=secret_access_key)|(?<=secretaccesskey))(?P<is>[\"']?\s*[=:]\s*[\"']?)[A-Za-z0-9/+=]{40}",
+    r"|(?i:(?<=secret_access_key)|(?<=secretaccesskey))(?P<is>[\"']?\s*[=:]\s*[\"']?)[A-Za-z0-9/+=]{40}"
+    # SOME_TOKEN=value, as `env` and `ps` print it; a real one has a digit, and a place for one does not
+    r"|(?:(?<=KEY)|(?<=TOKEN)|(?<=SECRET)|(?<=PASSWORD)|(?<=PASSWD))(?P<eq>=[\"']?)(?=[^\s\"']*\d)[A-Za-z0-9+/=_.~-]{16,}",
     re.DOTALL,
 )
 PASSWORD = re.compile(  # scheme://user:password@host
@@ -50,7 +53,7 @@ def hide(value: Any) -> Any:
     if isinstance(value, str):
         for secret in own():
             value = value.replace(secret, HIDDEN)
-        return PASSWORD.sub(rf"\1{HIDDEN}\3", TOKENS.sub(lambda m: (m["is"] or "") + HIDDEN, value))
+        return PASSWORD.sub(rf"\1{HIDDEN}\3", TOKENS.sub(lambda m: (m["is"] or m["eq"] or "") + HIDDEN, value))
     if isinstance(value, list):
         return [hide(v) for v in value]
     if isinstance(value, dict):

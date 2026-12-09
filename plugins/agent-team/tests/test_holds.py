@@ -488,6 +488,9 @@ BEGIN, BODY = "-----BEGIN PGP PRIVATE " + "KEY BLOCK-----\n", "q1W2" * 20
         (f"{BEGIN}is how one starts.", f"{BEGIN}is how one starts."),
         ("aws_secret_access_key = " + "q1W2/" * 8, "aws_secret_access_key = [secret hidden]"),
         ('"SecretAccessKey": "' + "q1W2/" * 8 + '"', '"SecretAccessKey": "[secret hidden]"'),
+        ("97 node A_TOKEN=" + "c1a5" * 8 + " HOME=/x", "97 node A_TOKEN=[secret hidden] HOME=/x"),
+        ("A_TOKEN=your-own-token-goes-here", "A_TOKEN=your-own-token-goes-here"),
+        ("A_TOKEN=$OTHER_TOKEN_NUMBER_1", "A_TOKEN=$OTHER_TOKEN_NUMBER_1"),
         ("redis://:" + "hunter2@h", "redis://:[secret hidden]@h"),
     ],
 )
