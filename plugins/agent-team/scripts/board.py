@@ -2574,7 +2574,7 @@ def unreviewed(
                 else:
                     reviewed.add(bot)
     if not reviewed:
-        why += [f"{bot} did not review: {title}" for bot, title in declined.items()]
+        why += [f"{bot}{DID_NOT}{title}" for bot, title in declined.items()]
         declined = {}
     why += dict.fromkeys(line for _, line in going)  # one line for runs that share a name
     return why, declined
@@ -2663,14 +2663,15 @@ def cmd_ready(run: Path, args: argparse.Namespace) -> int:
         for n in p[k]["nodes"]
         if (a := n.get("author") or {}).get("__typename") == "Bot"
     }
+    pending, declined = unreviewed(p, lambda oid: commit_suites(oid, cwd, repo))
+    bots |= {w.split(" ")[0] for w in pending if DID_NOT in w}  # a bot that only ran checks, all skipped
     unknown = sorted(set(args.without) - bots)
     if unknown:
         raise Refused(
-            f"--without {', '.join(unknown)}: not a bot that reviewed or commented on PR {args.pr}"
+            f"--without {', '.join(unknown)}: not a bot that reviewed, commented or ran checks on PR {args.pr}"
             f" (those that did: {', '.join(sorted(bots)) or 'none'})"
         )
     print(f"PR {args.pr} ({p['state'].lower()}), head {p['headRefOid']}")
-    pending, declined = unreviewed(p, lambda oid: commit_suites(oid, cwd, repo))
     pending = [w for w in pending if w.split(" ")[0] not in args.without]
     if args.without:  # that reason means every bot on the PR only commented, and one is named
         pending = [w for w in pending if w != NO_REVIEWER]
@@ -3066,6 +3067,7 @@ HEADINGS = {
 }
 
 
+DID_NOT = " did not review: "  # unreviewed's reason for a bot whose checks at the head all ended skipped
 CLEAR = "Clear on GitHub"  # hooks/pr_queue.py's column: PRs GitHub is done with, newest first
 NONE = '<div class="empty">none</div>'
 
