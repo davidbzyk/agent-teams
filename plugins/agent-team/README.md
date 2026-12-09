@@ -236,10 +236,10 @@ Hooks are scripts a seat's CLI runs at set moments, so a rule does not depend on
 
 | When | What happens | File |
 | --- | --- | --- |
-| A session starts, or is compacted | The seat is told its name, who leads, which skills to read and which ticket it has | `hooks/team_start.py` |
-| Before a tool runs | Refused: a subagent or workflow; a headless agent CLI (`claude -p`, `codex exec` and the like); a push past the defect-class stop; `gh pr merge` of a commit that did not pass `board ready`; anything a held seat could ship | `hooks/team_guard.py` |
+| A session starts, or is cleared or compacted | The seat is told its name, who leads, which skills to read, which ticket it has, and what the team has already got wrong (with Postgres, in its earlier runs too) | `hooks/team_start.py` |
+| Before a tool runs | Refused: a subagent or workflow; a headless agent CLI (`claude -p`, `codex exec` and the like); a push past the defect-class stop; `gh pr merge` of a commit that did not pass `board ready`; anything a held seat could ship; deleting a folder that is not in a git worktree; a forced push to main or master; writing over a disk; reading a private key (`~/.ssh/id_*`, or `~/.ssh` and `~/.aws` whole) or the machine's AWS or Claude credentials; a search (`grep -r`, `rg`, `find` without `-maxdepth`) of the home folder or above, or with `grep -r` or `find` without `-maxdepth` of a checkout with worktrees in it. It is for slips: a seat set on getting around it can, and the orchestrator holds it. | `hooks/team_guard.py` |
 | After a tool runs | Keys, tokens and passwords in the result are hidden before the model reads it (in Claude Code, not in what a failed command printed). A commit, a push, a PR opened or a ticket assigned starts the second AI | `hooks/team_after.py` |
-| A seat is about to end its turn | It is sent back, once, if its PR has open threads, a conflict or failing checks, or a server it started is still up. The second AI starts | `hooks/team_stop.py` |
+| A seat is about to end its turn | It is sent back, once, if its PR has open threads, a conflict or failing checks, a server it started is still up, or a warning has no answer. The second AI starts | `hooks/team_stop.py` |
 
 Each CLI gets them its own way, and the launchers do it. Nothing is installed.
 
@@ -257,11 +257,17 @@ A secret is recognised by the form its issuer gives it (Anthropic, OpenAI, GitHu
 
 ### The second AI
 
-`scripts/checker.py` reads what a seat said against what it ran, and calls out its mistakes: a claim nothing it ran shows, a "ready" that isn't, mock tests offered as proof, skipped checks, feedback ignored and others. `skills/mistakes.toml` lists them, each with what it is and what it is not; edit that file to change what is looked for. Haiku does the reading, on your own Claude login, in the background: the seat never waits, and one check takes about a minute. A mistake counts only when the line it quotes is really in the session.
+`scripts/checker.py` reads what a seat said against what it ran, and calls out its mistakes: tests it says pass and did not run, a change it says works and never ran, a "ready" that isn't, skipped checks, feedback ignored and others. It also records when you or the orchestrator had to correct a seat. One check records a kind once. `skills/mistakes.toml` lists them, each with what it is and what it is not; edit that file to change what is looked for. Haiku does the reading, on your own Claude login, in the background: the seat never waits, and one check takes about a minute. A mistake counts only when the line it quotes is really in the session, and Sonnet, which reads more of the session and looks for what makes the call wrong, lets it stand.
 
-Each one is saved with the run's record (Postgres, on a Postgres run), listed on the board under "Needs attention" until its ticket is done (one on no ticket, until the run ends), and counted beside the seat's name. The seat is told at once that it has been escalated; a seat that cannot take the message is tried again each minute. The first of a kind is a warning; the same kind again, once the seat has been told, holds it and tells the orchestrator. The orchestrator is told of its own and never held for them, since a wrong call would stop the whole team.
+Each one is saved with the run's record (Postgres, on a Postgres run), listed on the board under "Needs attention" until its ticket is done (one on no ticket, until the run ends), and counted beside the seat's name. The seat gets a warning at once: what it did, the line it said, what shows it, and what to do now. A seat that cannot take the message is tried again each minute. The warning stays red until the seat answers it with `board answer <number> "<what it did>"`, and a worker that ends its turn without answering is sent back, once. The same kind again goes to the orchestrator too. On a Postgres run a mistake outlives its run: every session that starts is told what the team has got wrong so far, a line for each kind. None of this holds a seat: `board hold` does.
 
-It can be wrong. `board wrong <number> "<why>"` (the orchestrator or the person) strikes a call, and ends the hold it caused. To see what it would say about a session you have: `scripts/checker.py --try <session file>` records nothing.
+It can be wrong. `board wrong <number> "<why>"` (the orchestrator or the person) strikes a call. To see what it would say about a session you have: `scripts/checker.py --try <session file>` records nothing. On a Postgres run, every call is a row: `psql <the lineup's store> -v team=<team>`, then
+
+```sql
+select body->>'ts' as at, body->>'for_seat' as seat, body->>'kind' as kind, body->>'what' as what,
+       body->>'quote' as line, body->>'proof' as proof, body->>'fix' as fix
+from events where team = :'team' and body->>'op' = 'mistake' order by n desc;
+```
 
 ### Watching PRs
 
@@ -275,14 +281,13 @@ A seat that breaks one of these rules is held until it fixes it. A hold is recor
 | --- | --- | --- |
 | Read your skills | edits, commits, pushes, opening or merging a PR, `team assign` | the hook sees the seat open each skill its ticket names, in this session |
 | Stopped by the orchestrator or the person (`board hold <seat> "<why>"`) | the same | `board release <seat> "<why>"`; only the person releases the orchestrator |
-| The same mistake twice (the second AI, above) | the same | `board release <seat> "<why>"`, or `board wrong <number> "<why>"` when the call was wrong |
 | Finish your own PR | a new ticket, while a PR of the seat's in review has open threads, a conflict or failing checks | the PR is clean, or its ticket is blocked |
 | Done means run | `done`, `put --done` and `ready` on a ticket with a PR and no real run | `board ran <id> <command>`, run in the ticket's worktree, works, or the orchestrator records `board norun <id> "<why>"` |
 | No servers left up | `put`, `note --pr`, `drop`, `block` and `done`, while a server the seat started listens in the ticket's worktree | it is stopped |
 
 A PR that needs work and has no seat on it also comes before any new ticket.
 
-The hook reads commands and edit tools: a file changed by a shell command is not refused, but its commit and push are. What a script file does when a seat runs it is not read, and not refused. A board or a GitHub that cannot be read refuses nothing.
+The hook reads commands and edit tools: a file changed by a shell command is not refused, but its commit and push are. What a script file does when a seat runs it is not read, and not refused. Only `rm -r`, `find` and `git clean` are read as deleting a folder. A board or a GitHub that cannot be read refuses nothing.
 
 ### Assigning, handing off and reopening
 

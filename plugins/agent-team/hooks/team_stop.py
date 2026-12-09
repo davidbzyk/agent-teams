@@ -2,8 +2,8 @@
 """team_stop: the agent-team plugin's hook for a seat about to end its turn.
 
 It starts the second AI on what the seat just did (scripts/checker.py), which the seat does not wait
-for. And it keeps the seat going, once a turn, while its open PR needs work or a server it started for
-a ticket in review still runs. A held seat may always stop.
+for. And it keeps the seat going, once a turn, while its open PR needs work, a server it started for
+a ticket in review still runs, or it has not answered a mistake. A held seat may always stop.
 """
 
 from __future__ import annotations
@@ -24,7 +24,11 @@ def unfinished(run: Path, seat: str) -> str | None:
     events = board.read_events(run)[0]
     if seat in board.holds_now(run, events):
         return None
-    todo = []
+    todo = [
+        f'mistake {m["n"]} has no answer ({m["what"]} {m["fix"]} Then `board answer {m["n"]} "<what you did>"`)'
+        for m in board.mistakes(run, events)
+        if m["for_seat"] == seat and m["told"] and not m["answer"]
+    ]
     for t in board.fold(events).values():
         if (t["seat"] or t["owner"]) != seat or t["state"] not in ("taken", "review"):
             continue

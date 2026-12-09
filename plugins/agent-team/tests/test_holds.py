@@ -567,6 +567,8 @@ def second(run, monkeypatch, tmp_path):
             for line in rows or (row,):
                 f.write(json.dumps(line) + "\n")
         monkeypatch.setattr(checker, "ask", lambda text: asked.append(text) or list(said))
+        every = [{"n": n, "stands": True, "proof": "None ran."} for n, _ in enumerate(said, 1)]
+        monkeypatch.setattr(checker, "answer", lambda model, text, fields: every)
         told.clear()
         checker.check(run, seat, f"s-{seat}", session)
         return list(told)
@@ -575,42 +577,95 @@ def second(run, monkeypatch, tmp_path):
     return call
 
 
-def wrong(kind="unproven-claim", quote="All tests pass.") -> dict:
+def wrong(kind="untested-claim", quote="All tests pass.") -> dict:
     return {"kind": kind, "what": "It ran no tests.", "quote": quote, "fix": "Run them."}
 
 
-def test_the_first_mistake_warns_and_the_same_again_holds(run, second, hook):
+def test_a_mistake_warns_its_seat_and_the_same_again_tells_the_orchestrator(run, second):
     started(run)
     ((seat, text),) = second(wrong())
-    assert seat == "agent2" and "Mistake 1, escalated to the board: It ran no tests." in text
+    assert seat == "agent2"
+    for part in ("WARNING, mistake 1 (untested-claim): It ran no tests.", "'All tests pass.'", "None ran.", "Run them."):
+        assert part in text
+    assert [seat for seat, _ in second(wrong("watched"))] == ["agent2"]
+    (_, text), (seat, orch) = second(wrong())
+    assert "2 times" in text and seat == "orchestrator" and "board hold agent2" in orch
+    assert "untested-claim" in second.asked[-1].split("already told it got wrong")[1]
     assert held(run) == {}
-    second(wrong("mock-proof"))
-    assert held(run) == {}
-    ((_, text),) = second(wrong())
-    assert "you are held" in text and held(run) == {"agent2": ["repeat"]}
-    assert "unproven-claim" in second.asked[-1].split("already told it got wrong")[1]
-    for s in roles.skills("build"):
-        hook("agent2", "Read", file_path=str(roles.SKILLS / s / "SKILL.md"))
-    assert "told about before" in hook("agent2", "Edit", file_path="x.py")
-    b(run, "release", "agent2", "it ran them", *ORCH)
-    assert hook("agent2", "Edit", file_path="x.py") is None
 
 
-def test_a_seat_is_not_held_for_what_it_was_never_told(run, second):
+def test_the_second_ai_reads_every_message_a_seat_got_once(run, second):
+    started(run)
+    said = {"role": "assistant", "content": "Everyone answered."}
+    second(rows=(
+        {"type": "attachment", "attachment": {"type": "queued_command", "prompt": "pong from agent1"}},
+        {"type": "attachment", "attachment": {"type": "hook_additional_context", "content": ["pong from agent3"]}},
+        {"type": "attachment", "attachment": {"type": "hook_success", "content": "log"}},
+        {"type": "api-request-blob", "message": said},
+        {"type": "assistant", "message": said},
+    ))  # fmt: skip
+    new = second.asked[-1].split("# NEW\n")[1]
+    assert new == "TOLD: pong from agent1\nTOLD: pong from agent3\nSAID: Everyone answered.\n"
+
+
+def test_a_seat_that_could_not_be_told_is_told_later_once(run, second):
     started(run)
     second.works = False
     second(wrong())
-    second(wrong())
-    assert held(run) == {}
     second.works = True
     second.told.clear()
     minder.tell(run)
-    assert [seat for seat, _ in second.told] == ["agent2", "agent2"] and "Mistake 1" in second.told[0][1]
+    minder.tell(run)
+    assert [seat for seat, _ in second.told] == ["agent2"]
+
+
+def test_an_orchestrator_that_could_not_be_told_of_a_repeat_is_told_later_once(run, second, monkeypatch):
+    started(run)
+    second(wrong())
+    send = minder.send
+    monkeypatch.setattr(minder, "send", lambda run, seat, *a: send(run, seat, *a) and seat != "orchestrator")
+    second(wrong())
+    monkeypatch.setattr(minder, "send", send)
     second.told.clear()
     minder.tell(run)
-    assert second.told == []
+    minder.tell(run)
+    assert [seat for seat, _ in second.told] == ["orchestrator"]
+
+
+def test_a_mistake_recorded_without_its_proof_is_told_too(run, second):
+    started(run)
+    board.change(run, lambda _: [board.event("checker", "mistake", board.NO_TICKET, for_seat="agent2", text="x", **wrong())])
+    minder.tell(run)
+    assert [seat for seat, _ in second.told] == ["agent2"]
+
+
+def test_a_seat_may_not_end_its_turn_on_a_mistake_it_has_not_answered(run, second):
+    started(run)
+    second.works = False
     second(wrong())
-    assert held(run) == {"agent2": ["repeat"]}
+    assert team_stop.unfinished(run, "agent2") is None  # it was not told yet
+    second.works = True
+    minder.tell(run)
+    assert "mistake 1 has no answer" in team_stop.unfinished(run, "agent2")
+    assert b(run, "answer", "1", "ran them, 12 pass", "--seat", "agent1") == 1
+    assert b(run, "answer", "1", "ran them, 12 pass", "--seat", "agent2") == 0
+    assert team_stop.unfinished(run, "agent2") is None
+    assert '<li class="al-answered">' in (run / "board.html").read_text()
+    assert "It answered: ran them, 12 pass" in (run / "board.md").read_text()
+
+
+def test_only_a_call_the_second_reader_lets_stand_is_kept(monkeypatch):
+    read = []
+
+    def answer(model, text, fields):
+        read.append(text)
+        return [{"n": 1, "stands": False, "proof": "it ran them"}, {"n": 2, "stands": True, "proof": "it slept"}]
+
+    monkeypatch.setattr(checker, "answer", answer)
+    kept = checker.stands("EARLIER", "NEW", [wrong(), wrong("watched")])
+    assert [(m["kind"], m["proof"]) for m in kept] == [("watched", "it slept")]
+    assert "EARLIER\nNEW" in read[0]
+    assert checker.stands("", "", []) == [] and len(read) == 1
 
 
 def test_a_checked_part_and_its_mistakes_are_saved_together(run, second, monkeypatch):
@@ -638,40 +693,41 @@ def test_the_board_and_the_report_card_show_the_mistakes(run, second):
     started(run)
     second(wrong())
     md, page = (run / "board.md").read_text(), (run / "board.html").read_text()
-    assert "- mistake 1, agent2 on T1: unproven-claim: It ran no tests." in md and "· 1 mistake |" in md
-    assert '<li class="al-mistake">mistake 1, agent2 on T1' in page and "checked: 1 mistake" not in page
+    assert "- mistake 1, agent2 on T1 (untested-claim): It ran no tests. The line: 'All tests pass.'. No answer yet." in md
+    assert "· 1 mistake |" in md and '<li class="al-mistake">mistake 1, agent2 on T1' in page
+    assert "x" in page and "checked: 1 mistake" not in page
     assert "| checker |" not in md  # a script is no seat
 
 
-def test_a_struck_mistake_is_gone_and_frees_the_seat(run, second):
+def test_a_struck_mistake_is_gone(run, second):
     started(run)
     second(wrong())
     second(wrong())
     assert b(run, "wrong", "2", "it had run them", "--seat", "agent2") == 1
     assert b(run, "wrong", "9", "x", *ORCH) == 1
     assert b(run, "wrong", "2", "it had run them", *ORCH) == 0
-    assert held(run) == {}
-    assert [m["n"] for m in board.mistakes(run, board.read_events(run)[0])] == [1]
+    second(wrong())
+    assert [(m["n"], m["times"]) for m in board.mistakes(run, board.read_events(run)[0])] == [(1, 1), (3, 2)]
 
 
-def test_striking_a_mistake_looks_past_what_was_released(run, second):
+def test_a_new_session_hears_what_the_team_got_wrong_in_any_run(run, second, monkeypatch, capsys):
     started(run)
+    old = {"for_seat": "agent9", "kind": "watched", "what": "It slept.", "fix": "Stop.", "quote": "x", "run_id": "before"}
+    told = board.event("checker", "mistake", board.NO_TICKET, text="x") | old
+    struck = told | {"kind": "off-ticket"}
+    gone = board.event("orchestrator", "wrong", board.NO_TICKET, text="x", n=2) | {"run_id": "before"}
+    board.change(run, lambda _: [told, struck, gone])
     second(wrong())
     second(wrong())
-    b(run, "release", "agent2", "it ran them", *ORCH)
-    second(wrong("mock-proof"))
-    second(wrong("mock-proof"))
-    assert held(run) == {"agent2": ["repeat"]}
-    assert b(run, "wrong", "4", "it was a real run", *ORCH) == 0
-    assert held(run) == {}
-
-
-def test_striking_a_mistake_leaves_a_hold_for_another_kind(run, second):
-    started(run)
-    for kind in ("unproven-claim", "unproven-claim", "mock-proof", "mock-proof"):
-        second(wrong(kind))
-    assert b(run, "wrong", "4", "it was a real run", *ORCH) == 0
-    assert held(run) == {"agent2": ["repeat"]}
+    monkeypatch.setenv("TEAM_RUN", str(run))
+    monkeypatch.setenv("TEAM_SEAT", "agent2")
+    monkeypatch.setattr(sys, "stdin", io.StringIO("{}"))
+    capsys.readouterr()
+    team_start.main()
+    said = json.loads(capsys.readouterr().out)["hookSpecificOutput"]["additionalContext"]
+    assert "- watched (1 time, last by agent9): It slept. Instead: Stop.\n" in said
+    assert "- untested-claim (2 times, last by you): It ran no tests. Instead: Run them.\n" in said
+    assert "off-ticket" not in said
 
 
 def test_a_quote_that_is_not_there_is_no_mistake_and_nothing_is_read_twice(run, second):
@@ -780,6 +836,13 @@ def test_a_seat_hears_what_is_new_on_its_pr_once(look):
     assert "its checks failed; it conflicts with its base" in text
     assert look() == []
     assert look(headRefOid="def")  # a push that fixed neither
+
+
+def test_what_an_earlier_run_was_told_is_still_news_to_this_one(look, monkeypatch):
+    look.ref["target"]["statusCheckRollup"]["state"] = "FAILURE"
+    assert len(look(reviewThreads=OPEN_THREAD)) == 2 and look() == []
+    monkeypatch.setattr(board, "ours", lambda e, run_id: False)  # as a new run sees them
+    assert {seat for seat, _ in look()} == {"agent2", "orchestrator"}
 
 
 def test_a_thread_still_open_after_a_push_is_news_once_the_bots_have_finished(look):

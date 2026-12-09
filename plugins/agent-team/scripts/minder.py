@@ -231,6 +231,8 @@ def look_in(
     run: Path, repo: str, cwd: str, mine: list[dict[str, Any]], events: list[dict[str, Any]], here: set[str]
 ) -> None:
     """Read one repo's open PRs, and tell the seats `here` what is new on those of the tickets `mine`."""
+    run_id = board.store.store_for(run).run_id
+    events = [e for e in events if board.ours(e, run_id)]  # what an earlier run's seats heard, this run's did not
     told = {str(k) for e in events if e["op"] == "pr" for k in e.get("keys") or []}
     ref, open_ = read_prs(cwd, {str(t["pr"]) for t in mine})
     trunk(run, repo, ref, events)
@@ -277,19 +279,21 @@ def tell(run: Path) -> None:
         called = board.mistakes(run, events)
         for m in called:
             seat = str(m["for_seat"])
-            if m["told"] or seat not in seats:
+            if seat not in seats:
                 continue
-            text = f"Mistake {m['n']}, escalated to the board: {m['what']} The line: {m['quote']!r}. Now: {m['fix']}"
-            if seat != "orchestrator":
-                again = any(x["n"] == m["n"] for x in board.made_again(run, events, called, seat))
-                held = again and "repeat" in board.holds_now(run, events).get(seat, {})
-                text += (
-                    " You were told about this before, so you are held until the orchestrator releases you."
-                    if held
-                    else " The same again holds you."
-                )
-            if send(run, seat, " ".join(text.split()), "checker"):
-                record(run, "told", f"told mistake {m['n']}", n=m["n"], for_seat=seat)
+            again = f" You have now done this {m['times']} times." if m["times"] > 1 else ""
+            text = (
+                f"WARNING, mistake {m['n']} ({m['kind']}): {m['what']} The line: {m['quote']!r}. {m.get('proof', '')}{again}"
+                f" Do this now: {m['fix']} It is in red on the board until you answer:"
+                f' `board answer {m["n"]} "<what you did, or why this is wrong>"`.'
+            )
+            lead = f"{seat} made the same mistake {m['times']} times ({m['kind']}, mistake {m['n']}): {m['what']}"
+            lead += f' Look at it: `board hold {seat} "<why>"` stops it, `board wrong {m["n"]} "<why>"` strikes a wrong call.'
+            due = [] if m["told"] else [(seat, text)]
+            due += [("orchestrator", lead)] if again and not m["lead"] and seat != "orchestrator" else []
+            for to, text in due:
+                if send(run, to, " ".join(text.split()), "checker"):
+                    record(run, "told", f"told mistake {m['n']}", n=m["n"], for_seat=to)
 
 
 def complain(text: str) -> None:
