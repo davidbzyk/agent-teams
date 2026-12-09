@@ -11,6 +11,7 @@ So a script file's contents, a variable's value and what a pipe feeds a shell ar
 
 from __future__ import annotations
 
+import os
 import re
 from collections.abc import Iterator
 from itertools import count
@@ -40,6 +41,13 @@ WORD_ENDS = " \t\n;|&<>()"
 REDIRECT = re.compile(r"<<<|<<-?|&>>?|>>|[<>]&|<>|>\||[<>]")
 BACKTICKS = re.compile(r"`((?:\\.|[^`\\])*)`?", re.DOTALL)
 ANSI_QUOTED = re.compile(r"\$'((?:\\.|[^'\\])*)'?", re.DOTALL)
+
+
+def expand(word: str) -> str:
+    """`word` as the shell expands it before reading a path: its variables (this process shares the
+    seat's environment), then a leading `~`. One it cannot know stays as typed."""
+    return os.path.expanduser(os.path.expandvars(word))
+
 
 
 def simple_commands(text: str) -> list[Command]:

@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 import roles
-from shell_commands import simple_commands
+from shell_commands import expand, simple_commands
 
 READERS = {"cat", "bat", "nl", "less", "more", "sed"}  # commands that print a file
 # each command of a shell line, with the folder it runs in
@@ -70,7 +70,7 @@ def opened(tool: str, given: dict[str, Any], cwd: str = "", located: Located | N
         line = str(given.get("command") or "")
         commands = located(line, cwd) if located else ((w, Path(cwd)) for w, _ in simple_commands(line))
         files = [(f, at) for w, at in commands if Path(w[0]).name in READERS for f in w[1:]]
-    paths = [at / os.path.expanduser(os.path.expandvars(f)) for f, at in files if f]  # as the shell reads it
+    paths = [at / expand(f) for f, at in files if f]
     return [
         s
         for s in roles.every()

@@ -4,6 +4,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- **A path with a variable in it is the one the shell reads.** The guard and the skill-read check expanded only `$HOME` and `~`, so `grep -rn x $WHERE` with `WHERE` the home folder went unrefused, and a skill read through `cd "$CLAUDE_PLUGIN_ROOT"` went uncounted. Both now expand a word's variables, then a leading `~`, by one rule (`shell_commands.expand`).
 - **The orchestrator gets the whole of a review, from people who can push.** Review text was cut at 1500 characters, only the last three comments of a thread were passed on (so in a long thread the original finding never arrived), and text from any member or collaborator of the repo went through, though either can be read-only on an organization's repo. The text now goes through whole, every comment of the thread in order, and only from bots and from people with admin, maintain or write access (one permission read per author per message; a read GitHub refuses counts as no).
 
 - **The PR queue reads its repo again at each round.** The watcher found the repo once at its start and kept it for its whole life, so a run whose folder moved kept watching the old repo. It is found again every minute, and a repo it cannot find is reported in the log and tried again, not fatal.

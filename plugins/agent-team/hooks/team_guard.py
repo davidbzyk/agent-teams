@@ -38,7 +38,7 @@ import calls
 import board
 import holds
 import pg
-from shell_commands import Scope, simple_commands
+from shell_commands import Scope, expand, simple_commands
 
 SUBAGENT_TOOLS = {"Agent", "Task", "Workflow"}
 EDIT_TOOLS = {"Edit", "MultiEdit", "Write", "NotebookEdit", "apply_patch"}
@@ -122,9 +122,7 @@ def located(text: str, cwd: str) -> Iterator[tuple[list[str], Path]]:
 
 def place(word: str, at: Path) -> Path:
     """The path a command's `word` names in the directory `at`, or the folder whose whole content it does."""
-    for home in ("${HOME}", "$HOME"):
-        word = word.replace(home, str(Path.home()))
-    path = at / os.path.expanduser(word)
+    path = at / expand(word)
     if ".." in path.parts:  # out of where a link leads, not of where it is
         path = path.resolve()
     if path.name in ("*", ".*"):

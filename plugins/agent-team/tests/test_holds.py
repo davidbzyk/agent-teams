@@ -115,6 +115,8 @@ def test_a_skill_read_through_the_plugins_variable_is_read(monkeypatch):
     for line in ('cat "$CLAUDE_PLUGIN_ROOT/skills/everyone/seat-basics/SKILL.md"',
                  "cat ${CLAUDE_PLUGIN_ROOT}/skills/everyone/seat-basics/SKILL.md"):  # fmt: skip
         assert holds.opened("Bash", {"command": line}, "/") == ["everyone/seat-basics"]
+    went = {"command": 'cd "$CLAUDE_PLUGIN_ROOT" && cat skills/everyone/seat-basics/SKILL.md'}  # the folder too
+    assert holds.opened("Bash", went, "/", team_guard.located) == ["everyone/seat-basics"]
     monkeypatch.delenv("CLAUDE_PLUGIN_ROOT")
     assert holds.opened("Bash", {"command": line}, "/") == []  # unset, the shell reads no such file
 

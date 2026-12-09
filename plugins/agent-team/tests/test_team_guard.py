@@ -42,6 +42,13 @@ def run(tmp_path, monkeypatch):
     return r
 
 
+def test_a_variable_in_a_path_is_the_folder_the_shell_reads(run, monkeypatch):
+    monkeypatch.setenv("WHERE", str(Path.home()))
+    for command in ('rm -rf "$WHERE"', "cd ${WHERE} && rm -rf *", "grep -rn x $WHERE"):
+        got = guard(bash(command, str(Path.home() / "work")), run)
+        assert got and "refused" in got["permissionDecisionReason"], command
+
+
 def test_outside_a_team_run_nothing_is_refused(run):
     assert guard({"tool_name": "Agent", "tool_input": {}}, None) is None
     assert guard(bash("claude -p hi"), None) is None
