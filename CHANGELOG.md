@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- **The PR queue is watched by a hook, and the orchestrator is told.** `hooks/pr_queue.py`, started with every run (orchestra and lanes), reads the repo's open PRs once a minute: `TEAM_REPO=OWNER/NAME`, else the repo the run was started in. Each PR of the repo's own people that GitHub is done with at its head goes in the board's new "Clear on GitHub" column with the time, and the orchestrator gets one message per row, with the open threads' text: a new row when the head, the state or the open threads change. Seats no longer hear about their PRs from the minder: the orchestrator passes the message on. Over ssh, `TEAM_REPO` on the Mac is passed to the seats' host.
+
 ## agent-team 0.10.0 and issue-lanes 0.5.0
 
 **In short**

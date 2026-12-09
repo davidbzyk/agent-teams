@@ -504,15 +504,18 @@ def refresh_board(run: Path) -> None:
 
 def start_watch(run: Path) -> None:
     """Start the run's two watchers in the background: board.py's keeps agents.json and the board in
-    step with the tabs that are open, and minder.py reads the run's PRs. Each exits by itself when
-    one is already on this run, or when another run has taken its workspace. $ORCHESTRA_WATCH=0
-    starts none."""
+    step with the tabs that are open, and minder.py tells seats the mistakes the second AI called out.
+    hooks/pr_queue.py watches the repo's PRs (start_minder). Each exits by itself when one is already
+    on this run, or when another run has taken its workspace. $ORCHESTRA_WATCH=0 starts none."""
     in_background(run, "watch", "board.py", "--run", str(run), "watch")
     start_minder(run)
 
 
-def start_minder(run: Path) -> None:
+def start_minder(run: Path, repo: str | None = None) -> None:
+    """The minder, and the PR queue's watcher with its ping to the orchestrator (of `repo`, else
+    TEAM_REPO, else the run's repo)."""
     in_background(run, "minder", "minder.py", "--run", str(run))
+    in_background(run, "pr_queue", "../hooks/pr_queue.py", "--run", str(run), *(["--repo", repo] if repo else []))
 
 
 def in_background(run: Path, name: str, script: str, *args: str) -> None:
@@ -733,7 +736,7 @@ def cmd_save_roster(args: argparse.Namespace) -> int:
         raise OrchestraError(f"the roster on stdin is not JSON: {e}")
     kept = write_roster(run, roster)
     refresh_board(run)
-    start_minder(run)
+    start_minder(run, args.repo)
     print(RESULT + json.dumps({"kept": kept}))
     return 0
 
@@ -856,7 +859,8 @@ def up_remote(
         cmux("rename-tab", "--workspace", ws["ref"], "--surface", ref, name)
     ws = read_back(title, [s["tab"] for s in seats])
     roster = build_roster(run, ws, seats, workdir, ssh=host)
-    saved = rem.result("save-roster", "--run", str(run), stdin=json.dumps(roster))
+    repo = ["--repo", os.environ["TEAM_REPO"]] if os.environ.get("TEAM_REPO") else []
+    saved = rem.result("save-roster", "--run", str(run), *repo, stdin=json.dumps(roster))
     return report(
         run,
         f"{title} ({note}, added {len(new) + int(want_board)} tabs) on {host}",
@@ -1152,6 +1156,7 @@ def main(argv: list[str] | None = None) -> int:
     fi.add_argument("--write", action="store_true")
     sr = sub.add_parser("save-roster", help="(run by up --ssh on the seats' host)")
     sr.add_argument("--run", required=True)
+    sr.add_argument("--repo", help="the repo whose PRs the run watches: TEAM_REPO on the Mac")
     args = p.parse_args(argv)
     commands = {
         "up": cmd_up,

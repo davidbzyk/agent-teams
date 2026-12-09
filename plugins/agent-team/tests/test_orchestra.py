@@ -505,10 +505,10 @@ def test_ssh_up_puts_the_seats_and_the_run_folder_on_the_other_mac(ssh_env, caps
 def test_the_prs_of_an_ssh_run_are_watched_from_its_own_mac(tmp_path, monkeypatch):
     run, watched = tmp_path / "run", []
     run.mkdir()
-    monkeypatch.setattr(orchestra, "start_minder", watched.append)
+    monkeypatch.setattr(orchestra, "start_minder", lambda run, repo=None: watched.append((run, repo)))
     monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"transport": "cmux", "ssh": "studio", "agents": {}})))
-    assert orchestra.main(["save-roster", "--run", str(run)]) == 0
-    assert watched == [run.resolve()]
+    assert orchestra.main(["save-roster", "--run", str(run), "--repo", "o/r"]) == 0
+    assert watched == [(run.resolve(), "o/r")]
 
 
 def test_ssh_dry_run_says_what_would_start_and_changes_nothing(ssh_env, capsys):

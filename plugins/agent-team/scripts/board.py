@@ -230,6 +230,8 @@ OP_TEXT = {
     "pr": "told its seat about a PR",
     "trunk": "default branch",
     "ready": "passed ready",
+    "clear": "clear on GitHub",
+    "pinged": "orchestrator told a PR is clear",
 }
 NO_TICKET = "-"  # the id of an event about a seat
 
@@ -2572,7 +2574,7 @@ def unreviewed(
                 else:
                     reviewed.add(bot)
     if not reviewed:
-        why += [f"{bot} did not review: {title}" for bot, title in declined.items()]
+        why += [f"{bot}{DID_NOT}{title}" for bot, title in declined.items()]
         declined = {}
     why += dict.fromkeys(line for _, line in going)  # one line for runs that share a name
     return why, declined
@@ -2661,14 +2663,15 @@ def cmd_ready(run: Path, args: argparse.Namespace) -> int:
         for n in p[k]["nodes"]
         if (a := n.get("author") or {}).get("__typename") == "Bot"
     }
+    pending, declined = unreviewed(p, lambda oid: commit_suites(oid, cwd, repo))
+    bots |= {w.split(" ")[0] for w in pending if DID_NOT in w}  # a bot that only ran checks, all skipped
     unknown = sorted(set(args.without) - bots)
     if unknown:
         raise Refused(
-            f"--without {', '.join(unknown)}: not a bot that reviewed or commented on PR {args.pr}"
+            f"--without {', '.join(unknown)}: not a bot that reviewed, commented or ran checks on PR {args.pr}"
             f" (those that did: {', '.join(sorted(bots)) or 'none'})"
         )
     print(f"PR {args.pr} ({p['state'].lower()}), head {p['headRefOid']}")
-    pending, declined = unreviewed(p, lambda oid: commit_suites(oid, cwd, repo))
     pending = [w for w in pending if w.split(" ")[0] not in args.without]
     if args.without:  # that reason means every bot on the PR only commented, and one is named
         pending = [w for w in pending if w != NO_REVIEWER]
@@ -3064,6 +3067,18 @@ HEADINGS = {
 }
 
 
+DID_NOT = " did not review: "  # unreviewed's reason for a bot whose checks at the head all ended skipped
+CLEAR = "Clear on GitHub"  # hooks/pr_queue.py's column: PRs GitHub is done with, newest first
+NONE = '<div class="empty">none</div>'
+
+
+def clear_line(e: dict[str, Any], v: dict[str, Any]) -> str:
+    """One row of the "Clear on GitHub" column: when, the PR and head, what is left, whether the
+    orchestrator was told."""
+    told = "orchestrator told" if e.get("key") in v["pinged"] else "not told yet"
+    return f"{local(e['ts'])} · {e.get('state')} · {e['text']} · head {str(e.get('head'))[:10]} · {told}"
+
+
 def headings() -> dict[str, str]:
     """The board's column headings, with the person's name in "Waiting on ..."."""
     return {k: h.format(human=human.name()) for k, h in HEADINGS.items()}
@@ -3175,6 +3190,8 @@ def board_view(
         "gone": set() if live is None else {s for s in known if not open_now(s)},
         "tickets": tickets,
         "cols": columns(tickets),
+        "clear": sorted((e for e in mine if e["op"] == "clear"), key=lambda e: e["ts"], reverse=True),
+        "pinged": {e.get("key") for e in mine if e["op"] == "pinged"},
         "seats": seat_rows,
         "models": rc["models"],
         "prs": rc["prs"],
@@ -3424,6 +3441,8 @@ def render_md(v: dict[str, Any]) -> str:
         if rows or now_:
             out += ["", f"## {title}", "", "| PR | Ticket | Seat | State | Rounds | Causes |", "|---|---|---|---|---|---|"]
             out += [f"| {p['pr']} | {p['id']} | {p['seat']} | {p['state']} | {p['rounds']} | {pr_text(p)} |" for p in rows]
+    out += ["", f"## {CLEAR} ({len(v['clear'])})", ""]
+    out += [f"- {clear_line(e, v)}" for e in v["clear"]] or ["(none)"]
     for key, heading in headings().items():
         rows = v["cols"][key][:25] if key == "done" else v["cols"][key]
         out += ["", f"## {heading} ({len(v['cols'][key])})", ""]
@@ -3610,7 +3629,10 @@ def render_html(v: dict[str, Any]) -> str:
             + f'{html_grades(m)}<td class="n">{med}</td></tr>'
         )
     again = "".join(f'<p class="sub quiet">{esc(line)}</p>' for line in repeats(v))
-    cols = []
+    lines = [f'<div class="t">{esc(clear_line(e, v))}</div>' for e in v["clear"]]
+    rest = f'<details class="more"><summary>and {len(lines) - 20} more</summary>{"".join(lines[20:])}</details>'
+    body = "".join(lines[:20]) + (rest if len(lines) > 20 else "")  # folded like Done, all on the page
+    cols = [f'<section class="col"><h2>{CLEAR} <span>{len(lines)}</span></h2>{body or NONE}</section>']
     for key, heading in headings().items():
         rows = v["cols"][key][:20] if key in ("done", "later") else v["cols"][key]
         more = len(v["cols"][key]) - len(rows)

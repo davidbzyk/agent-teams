@@ -90,7 +90,7 @@ class FileStore:
     def roster_data(self) -> Any:
         """agents.json as parsed JSON; None when missing or unreadable."""
         try:
-            return json.loads((self.run / "agents.json").read_text())
+            return json.loads((self.run / "agents.json").read_bytes())  # bytes: a BOM is read, as team reads it
         except (OSError, ValueError):
             return None
 
