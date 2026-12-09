@@ -131,3 +131,19 @@ def test_a_ticket_with_no_worktree_is_matched_through_the_run_folder(monkeypatch
         match(monkeypatch, [{"id": "A", "pr": 7, "worktree": None}], {"/home": "o/r"})
         == "A"
     )
+
+
+def test_the_watched_repo_is_read_again_at_each_read(monkeypatch, tmp_path):
+    dirs, seen, said = ["", "/a", "/b"], [], []  # the run's folder at each read, as a routing refresh moves it
+    monkeypatch.delenv("TEAM_REPO", raising=False)
+    monkeypatch.setenv("GH_REPO", "o/before")
+    monkeypatch.setattr(pr_queue, "EVERY", 0)
+    monkeypatch.setattr(pr_queue.board, "live_reading", lambda run: (None, not dirs))
+    monkeypatch.setattr(pr_queue.board, "roster_file", lambda run: {"dir": dirs.pop(0)})
+    monkeypatch.setattr(pr_queue, "slug", lambda cwd: {"/a": "o/a", "/b": "o/b"}.get(cwd))
+    monkeypatch.setattr(pr_queue, "queue", lambda: seen.append(pr_queue.os.environ["GH_REPO"]) or ({}, []))
+    monkeypatch.setattr(pr_queue, "record", lambda *a: None)
+    monkeypatch.setattr(pr_queue, "ping", lambda *a: None)
+    monkeypatch.setattr(pr_queue.minder, "complain", said.append)
+    assert pr_queue.main(["--run", str(tmp_path)]) == 0
+    assert seen == ["o/a", "o/b"] and len(said) == 1 and "no repo to watch" in said[0]

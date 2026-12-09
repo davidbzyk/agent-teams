@@ -821,8 +821,32 @@ def test_a_strangers_words_are_not_passed_on(monkeypatch):
     def comment(who, kind, role):
         return {"url": "u", "body": f"{who} says", "authorAssociation": role, "author": {"__typename": kind, "login": who}}
 
-    said = [comment("bot", "Bot", "NONE"), comment("owner", "User", "OWNER"), comment("stranger", "User", "CONTRIBUTOR")]
-    node = {"path": "a.py", "line": 1, "comments": {"nodes": said}}
-    monkeypatch.setattr(board, "gh_graphql", lambda *a: {"data": {"node": node}})
+    said = [comment("bot", "Bot", "NONE"), comment("owner", "User", "OWNER"), comment("stranger", "User", "CONTRIBUTOR"),
+            comment("reader", "User", "MEMBER"), comment("unknown", "User", "COLLABORATOR"), comment("owner", "User", "OWNER"),
+            comment("keeper", "User", "MEMBER")]  # fmt: skip
+    said[1]["body"] = "owner says " + "x" * 5000  # no cap on a review's length
+    pages = {None: (said[:3], "p2"), "p2": (said[3:5], "p3"), "p3": (said[5:], None)}  # a thread of many replies
+
+    def graphql(variables, *a):
+        nodes, then = pages[variables.get("after")]
+        info = {"hasNextPage": then is not None, "endCursor": then}
+        return {"data": {"node": {"path": "a.py", "line": 1, "comments": {"nodes": list(nodes), "pageInfo": info}}}}
+
+    monkeypatch.setattr(board, "gh_graphql", graphql)
+    # GitHub's answers, by login: unknown's cannot be read
+    rights = {"owner": {"permission": "admin", "role_name": "admin"}, "reader": {"permission": "read", "role_name": "read"},
+             "keeper": {"permission": "write", "role_name": "maintain"}}  # fmt: skip
+    asked = []
+
+    def gh(argv, **kw):
+        login = argv[2].split("/")[-2]
+        asked.append(login)
+        return subprocess.CompletedProcess(argv, 0 if login in rights else 1, json.dumps(rights.get(login, {})), "")
+
+    monkeypatch.setattr(minder.subprocess, "run", gh)
     text = minder.words("T_a", "/")
-    assert "bot says" in text and "owner says" in text and "stranger says" not in text and "stranger" in text
+    assert "bot says" in text and "owner says " + "x" * 5000 in text and "keeper says" in text
+    for login in ("stranger", "reader", "unknown"):
+        assert f"{login} says" not in text and f"{login}: (not someone who can push" in text
+    assert sorted(asked) == ["keeper", "owner", "reader", "unknown"]  # once each, and never for a bot or a stranger
+    assert text.startswith("a.py:1\nbot: bot says") and text.index("bot says") < text.index("keeper says")
