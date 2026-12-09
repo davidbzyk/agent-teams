@@ -45,7 +45,7 @@ agent message (`cmux agent message SURFACE --from NAME --json -- TEXT`, the text
 no stdin `-`), which its own hooks deliver, never by typing, so a draft in its prompt is safe. An
 idle Claude wakes for it; a busy one takes it at its next step. After $TEAM_VERIFY_WAIT seconds
 (default 3) send reads the message's state from `cmux agent inbox`: delivered or read is fine;
-still queued at an idle seat exits 1 (its Claude is not running through cmux's wrapper, or a
+still queued at an idle seat exits 3 (its Claude is not running through cmux's wrapper, or a
 permission or question prompt is open); failed exits 1 with the reason. A busy codex seat gets a
 message too (it takes it when its turn stops); an idle codex, and any other harness, gets the line
 typed (`cmux send --paste`, then `cmux send-key enter` as its own call, then its screen is read
@@ -92,7 +92,8 @@ median minutes from started to ended.
 tmux is `$TEAM_TMUX` (default `tmux`) with `-L <tmux_socket>`; cmux is `$TEAM_CMUX` (default
 the app's own binary, `$CMUX_BUNDLED_CLI_PATH`, else `cmux`). `$TEAM_PAUSE` is the seconds between
 text and Enter (default 1), `$TEAM_VERIFY_WAIT` the seconds before a cmux seat's screen is read
-again, and before clear reads a menu (default 3). Exit 0 ok, 1 refused or a problem found, 2 usage or environment.
+again, and before clear reads a menu (default 3). Exit 0 ok, 1 refused or a problem found, 2 usage or environment,
+3 sent, and the seat was not seen to take it: sending it again would send it twice.
 """
 
 from __future__ import annotations
@@ -204,6 +205,10 @@ HARNESS_BY_PREFIX = {
 }
 LOG_EVENT = re.compile(r"^[A-Za-z][\w -]{0,40}$")
 TEMPLATE_DIR = Path(__file__).resolve().parents[1] / "templates" / "team-run"
+
+
+HELPERS = ("minder", "checker")  # the run's scripts: they record events and are no seat
+UNSEEN = 3  # send's exit code for a message that went and was not seen to land
 
 
 class TeamError(Exception):
@@ -837,7 +842,8 @@ def cmd_send(
     if not to_file:
         check_line(f"[from {sender}] {message}", "message")
     run, file = Path(args.run), None
-    tmux.guard(agent)
+    if sender not in HELPERS:  # a script has no prompt of its own, only the tab it was started from
+        tmux.guard(agent)
     with pane_lock(run, agent.tab):
         # Claude Code takes a line during a turn (tmux queues it, a cmux message waits for its
         # next step); over cmux a busy codex takes a message when its turn stops. Others do not.
@@ -881,7 +887,7 @@ def cmd_send(
         except pg.PgError as e:
             raise TeamError(f"sent, but cannot log the message: {e}")
     print(f"sent to {agent.tab}{note}" + (f" via {file}" if file else ""))
-    return 1 if problem else 0
+    return UNSEEN if problem else 0
 
 
 def cmd_assign(
@@ -895,6 +901,7 @@ def cmd_assign(
         t = board.may_take(
             run, agent.tab, args.id, board.tickets_now(run), args.outside_merged
         )
+        board.before_take(run, agent.tab, t)
     except board.Refused as e:
         raise Refused(str(e))
     except board.BoardError as e:

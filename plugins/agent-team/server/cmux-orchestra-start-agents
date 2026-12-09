@@ -222,7 +222,7 @@ with (runtime / f"cmux-orchestra-agents-{team}.lock").open("w") as lock:
             # the command as the lineup writes it, so ~ and $VAR expand as they do on the Macs
             start = f"exec {agent['command']}"
             if team_run:  # board.py and team.py read the seat and the run from these
-                start = f"exec {orchestra.named(agent['command'], team_run.name, name)}"
+                start = f"exec {orchestra.seat_command(agent['command'], team_run.name, name)}"
                 start = (f"export TEAM_SEAT={shlex.quote(name)} "
                          f"TEAM_RUN={shlex.quote(str(team_run))}; {start}")
             shell = ["/usr/bin/zsh", "-lic", start]
@@ -283,6 +283,7 @@ with (runtime / f"cmux-orchestra-agents-{team}.lock").open("w") as lock:
                             tmux_socket="default")
             store.store_for(team_run).write_roster({
                 "transport": "tmux", "tmux_socket": "default", "run": team_run.name,
+                "dir": str(options.directory.resolve()),
                 "agents": {name: entries[name] for name in ours},
             })
         updated = json.dumps(registry, indent=2) + "\n"
@@ -300,3 +301,4 @@ with (runtime / f"cmux-orchestra-agents-{team}.lock").open("w") as lock:
 
     if team_run and not options.dry_run:
         ensure_board(team_run)
+        orchestra.start_minder(team_run)

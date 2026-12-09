@@ -92,7 +92,7 @@ branches and status updates go.
 
 - Start a subagent, agent team, workflow or background agent, in any seat. A second look is a review
   ticket for another seat.
-- Be the runner: trials, prunes, watches and CPU pinning go to a seat (a LOW seat, in a group with
+- Be the runner: trials, prunes and CPU pinning go to a seat (a LOW seat, in a group with
   rungs).
 - Relay a lane's number or claim to the user before opening its artifact, unless it is marked
   "lane-reported, unchecked".

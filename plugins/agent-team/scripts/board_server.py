@@ -59,6 +59,7 @@ import board
 import human
 import pg
 import store
+import team
 
 # bytes in one POST /comment: a comment's characters are up to 4 UTF-8 bytes, each sent as %XX,
 # and the ticket id and field names fit in the rest
@@ -164,8 +165,10 @@ def notify(run: Path, t: dict[str, Any], text: str) -> str:
         return f"{tab} was not messaged: no answer in {SEND_TIMEOUT_S} s"
     except OSError as e:
         return f"{tab} was not messaged: cannot run {exe[0]} ({e.strerror})"
+    lines = [ln for ln in (r.stderr or r.stdout).splitlines() if ln.strip()]
+    if r.returncode == team.UNSEEN:
+        return (lines or [f"sent to {tab}"])[-1].strip()
     if r.returncode:
-        lines = [ln for ln in (r.stderr or r.stdout).splitlines() if ln.strip()]
         return f"{tab} was not messaged: {(lines or [f'exit {r.returncode}'])[-1].strip()}"
     return f"sent to {tab}"
 

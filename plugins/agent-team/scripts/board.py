@@ -11,6 +11,10 @@
   board.py [--run RUN_DIR] block ID WHY [--human]
   board.py [--run RUN_DIR] done ID [NOTE]
   board.py [--run RUN_DIR] reopen ID WHY [--defect]
+  board.py [--run RUN_DIR] ran ID COMMAND...
+  board.py [--run RUN_DIR] norun ID WHY
+  board.py [--run RUN_DIR] hold SEAT WHY
+  board.py [--run RUN_DIR] release SEAT WHY
   board.py [--run RUN_DIR] round ID fix|spec|rebase|note|repeat TEXT
   board.py [--run RUN_DIR] handoff [ID TEXT | --seat SEAT]
   board.py [--run RUN_DIR] outcome ID [--pr N] [--followup-of ID] [--repo OWNER/NAME]
@@ -165,9 +169,11 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import epic
+import holds
 import human
 import pg
 import roles
+import secrets_hidden
 import store
 import team
 
@@ -209,7 +215,24 @@ OP_TEXT = {
     "deduct": "deduction recorded",
     "round": "review round recorded",
     "handoff": "handed off",
+    "ran": "run recorded",
+    "read": "read a skill",
+    "hold": "held",
+    "release": "released",
+    "check": "checked",
+    "mistake": "mistake called out",
+    "wrong": "call struck",
+    "told": "told its mistake",
+    "pr": "told its seat about a PR",
+    "trunk": "default branch",
+    "ready": "passed ready",
 }
+NO_TICKET = "-"  # the id of an event about a seat
+
+UNSHOWN = ("read", "check", "told")  # ops the activity list leaves out: one for every file or turn
+
+NOT_RUN = ("qa", "research")  # step classes whose own work is the run, or that build nothing
+F_ROUNDS = 5  # a PR's review rounds that alone make its grade an F (score)
 CAUSES = ("fix", "spec", "rebase", "note", "repeat")  # why a review round; only fix costs
 RUNGS = ("LOW", "MEDIUM", "HIGH", "XHIGH")  # lowest first
 TOP_EFFORTS = ("xhigh", "max")  # a seat launched at one of these may sit on XHIGH
@@ -376,6 +399,7 @@ def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
                 "marks": {},  # merged PR -> its rounds, follow-ups, regressions, points, grade and reason
                 "rounds": [],  # its recorded review rounds, on any of its PRs
                 "handoff": None,
+                "ran": None,  # its last real run, if that worked, since it was last reopened
                 "regressions": [],
                 "followups": 0,
                 "points": None,
@@ -412,7 +436,9 @@ def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
         elif op == "put":
             t.update(state="done" if e.get("done") else "review", seat=None)
         elif op in ("drop", "reopen"):
-            t.update(state="open", seat=None)
+            t.update(state="open", seat=None, ran=t["ran"] if op == "drop" else None)
+        elif op == "ran":
+            t["ran"] = None if e.get("code") else e
         elif op == "block":
             # Runs recorded before 0.8.0 marked a question with the person's seat as the key.
             asks = e.get("human") or e.get(human.seat())
@@ -691,9 +717,26 @@ def live_tabs(run: Path) -> dict[str, str] | None:
     return live_reading(run)[0]
 
 
+def replaced(run: Path, data: dict[str, Any]) -> bool:
+    """Whether a run beside this one, whose roster is `data`, was put in a workspace of its title later."""
+    mine = run / "agents.json"
+    for path in run.parent.glob("*/agents.json"):
+        try:
+            if path.stat().st_mtime <= mine.stat().st_mtime:
+                continue
+            other = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        title = data.get("workspace_title")
+        if isinstance(other, dict) and title and other.get("workspace_title") == title:
+            return True
+    return False
+
+
 def live_reading(run: Path) -> tuple[dict[str, str] | None, bool]:
     """live_tabs, and whether the run is over: its own workspace is not open and the open one
-    that carries its title is another run's, so there is nothing left for its watcher to keep."""
+    that carries its title is another run's (in tmux, the sessions of its seats are; over ssh, a
+    later run has one of that title), so there is nothing left for its watcher to keep."""
     data = roster_file(run)
     if not data or os.environ.get("BOARD_LIVE") == "0":
         return None, False
@@ -711,17 +754,29 @@ def live_reading(run: Path) -> tuple[dict[str, str] | None, bool]:
         # a seat's tmux_target is a session name (issue lanes) or a pane id (the server's %N); a
         # seat is live when its target or its own session is. Its session is the one the roster
         # records (`tmux_session`, prefixed when two teams share the server), else its tab name.
-        out = ask([*exe, flag, sock, "list-panes", "-a", "-F", "#{session_name}\t#{pane_id}"])
+        fmt = "#{session_name}\t#{pane_id}\t#{session_created}\t#{@team-run}"
+        out = ask([*exe, flag, sock, "list-panes", "-a", "-F", fmt])
         if out is None:
             return None, False
-        alive = {part for line in out.splitlines() for part in line.split("\t") if part}
-        return {
-            tab: str(a.get("tmux_target") or tab)
-            for tab, a in roster(run).items()
-            if str(a.get("tmux_session") or tab) in alive
-            or str(a.get("tmux_target") or "") in alive
-        }, False
-    if data.get("transport") != "cmux" or data.get("ssh"):
+        at: dict[str, tuple[str, str]] = {}  # session or pane -> when it was made, and for which run
+        for line in out.splitlines():
+            name, pane, born, owner = (line.split("\t") + [""] * 4)[:4]
+            at[name] = at[pane] = born, owner
+        tabs, taken = {}, False
+        for tab, a in roster(run).items():
+            found = at.get(str(a.get("tmux_session") or tab)) or at.get(str(a.get("tmux_target") or ""))
+            if found is None:
+                continue
+            born, owner = found
+            made = a.get("tmux_session_created")
+            if (owner and Path(owner).resolve() != run.resolve()) or (made and born and made != born):
+                taken = True
+            else:
+                tabs[tab] = str(a.get("tmux_target") or tab)
+        return tabs, taken and not tabs
+    if data.get("ssh"):  # the other Mac's cmux: only the rosters here tell
+        return None, replaced(run, data)
+    if data.get("transport") != "cmux":
         return None, False
     exe = team.cmux_base("ORCHESTRA_CMUX")
     out = ask([*exe, "tree", "--all", "--json", "--id-format", "both"])
@@ -945,9 +1000,10 @@ def change(
 
 
 def event(seat: str, op: str, tid: str, **fields: Any) -> dict[str, Any]:
-    """One event; fields that are None, empty, or False are left out (0 is kept: `0 == False`)."""
+    """One event; fields that are None, empty, or False are left out (0 is kept: `0 == False`). The
+    record is shown on the board and kept, so a secret in it is hidden."""
     return {"ts": now(), "by": seat, "op": op, "id": tid} | {
-        k: v
+        k: secrets_hidden.hide(v)
         for k, v in fields.items()
         if not (v is None or v is False or (isinstance(v, (str, list)) and not v))
     }
@@ -1125,9 +1181,178 @@ def may_take(
     return t
 
 
+PR_NOW = (  # one line: gh passes it as a field
+    "query($owner: String!, $name: String!, $number: Int!) {"
+    " repository(owner: $owner, name: $name) { pullRequest(number: $number) { state mergeable"
+    " commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } } } }"
+)
+THREADS = (
+    "query($owner: String!, $name: String!, $number: Int!, $after: String) {"
+    " repository(owner: $owner, name: $name) { pullRequest(number: $number) {"
+    " reviewThreads(first: 100, after: $after) { nodes { id isResolved }"
+    " pageInfo { hasNextPage endCursor } } } } }"
+)
+
+
+def holds_now(run: Path, events: list[dict[str, Any]]) -> dict[str, dict[str, dict[str, Any]]]:
+    """seat -> rule -> the hold it is under in this run. One about a ticket also ends when the ticket
+    is done or another seat's, or is what the rule asked for: run, or with no PR left to finish."""
+    mine, tickets = store.store_for(run).run_id, fold(events)
+
+    def over(e: dict[str, Any]) -> bool:
+        t = tickets.get(str(e.get("about")))
+        if t is None:
+            return False
+        fixed = {"no-run": t["ran"], "own-pr": not unmerged(t)}.get(str(e.get("rule")))
+        return bool(fixed) or t["state"] == "done" or (t["seat"] or t["owner"]) != e.get("for_seat")
+
+    return holds.open_holds(
+        e for e in events if e["op"] in ("hold", "release") and ours(e, mine) and not over(e)
+    )
+
+
+def rule(
+    run: Path,
+    seat: str,
+    name: str,
+    broke: str | None,
+    about: str | None = None,
+    events: list[dict[str, Any]] | None = None,
+) -> None:
+    """Hold `seat` under rule `name` and refuse, when `broke` says what to fix (on ticket `about`);
+    else end that hold. The person is never held. `events` are the run's, when already read."""
+    if seat == human.seat():
+        return
+    if events is None:
+        events, _ = read_events(run)
+    if bool(broke) != (name in holds_now(run, events).get(seat, {})):
+        text = broke or f"fixed: {holds.RULES[name]}"
+        e = event(seat, "hold" if broke else "release", NO_TICKET, rule=name, for_seat=seat, text=text, about=about)
+        change(run, lambda _: [e])
+        if broke:
+            tell_orchestrator(run, seat, f"{seat} is held: {broke}")
+    if broke:
+        raise Refused(broke)
+
+
+def tell_orchestrator(run: Path, seat: str, text: str) -> None:
+    """Message the orchestrator about `seat`, from a seat of a live run, without waiting for it to
+    arrive. The orchestrator is not told of a refusal it just got itself."""
+    if os.environ.get("TEAM_SEAT") in (None, "orchestrator") or "orchestrator" not in roster(run):
+        return
+    script = Path(__file__).resolve().parent / "team.py"
+    subprocess.Popen(
+        [sys.executable, str(script), "--run", str(run), "send", "orchestrator", text, "--from", seat],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+
+
+def wanted_skills(tickets: dict[str, dict[str, Any]], seat: str) -> list[str]:
+    """The skills `seat` reads before it ships anything: the orchestrator's own, or those of the
+    ticket it holds or has in review. None for a seat with no ticket."""
+    if seat == "orchestrator":
+        return roles.orchestrator()
+    taken = [t for t in tickets.values() if t["state"] == "taken" and t["seat"] == seat]
+    t = taken[0] if taken else in_review(tickets).get(seat)
+    return roles.skills(t["class"]) if t else []
+
+
+def open_threads(number: int, cwd: str | None) -> list[str]:
+    """The id of each unresolved review thread on PR `number`, read to the last page."""
+    out: list[str] = []
+    after: dict[str, str] = {}
+    while True:
+        got = gh_graphql({"number": number, **after}, cwd, None, THREADS)
+        pr = ((got.get("data") or {}).get("repository") or {}).get("pullRequest")
+        if not pr:
+            raise BoardError(f"GitHub has no PR {number} in that repo")
+        page = pr["reviewThreads"]
+        out += [n["id"] for n in page["nodes"] if not n["isResolved"]]
+        if not page["pageInfo"]["hasNextPage"]:
+            return out
+        after = {"after": page["pageInfo"]["endCursor"]}
+
+
+def pr_needs(t: dict[str, Any], cwd: str | None) -> str | None:
+    """What ticket `t`'s open PR still needs from its seat, read from GitHub (`cwd` is in its repo),
+    which works out whether a PR conflicts only once asked: an unknown is asked again."""
+    for wait in (2, 2, 0):
+        got = gh_graphql({"number": int(t["pr"])}, cwd, None, PR_NOW)
+        p = ((got.get("data") or {}).get("repository") or {}).get("pullRequest")
+        if not p or p["state"] != "OPEN":
+            return None
+        if p["mergeable"] != "UNKNOWN":
+            break
+        time.sleep(wait)
+    threads = len(open_threads(int(t["pr"]), cwd))
+    tips = p["commits"]["nodes"]
+    needs = [f"{plural(threads, 'open review thread')}"] if threads else []
+    needs += ["a conflict with its base"] if p["mergeable"] == "CONFLICTING" else []
+    needs += ["failing checks"] if tips and rollup(tips[0]["commit"]) in ("FAILURE", "ERROR") else []
+    return ", ".join(needs) or None
+
+
+def unmerged(t: dict[str, Any]) -> bool:
+    """Whether ticket `t` has a PR someone should be on: not merged, done, blocked or waiting."""
+    return bool(t["pr"]) and t["state"] in ("open", "taken", "review") and not merged_pr(t)
+
+
+def left_prs(run: Path, tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    """The tickets with an unmerged PR and no seat of this run on it."""
+    agents = roster(run)
+    return [
+        t
+        for t in tickets.values()
+        if unmerged(t)
+        and (t["state"] == "open" or (agents and (t["seat"] or t["owner"]) not in agents))
+    ]
+
+
+def pr_checked(run: Path, t: dict[str, Any]) -> str | None:
+    """pr_needs, or None with a warning when GitHub cannot be read. The repo is the ticket's
+    worktree's, else the one the run's seats were started in, never that of whatever folder the
+    caller is in."""
+    home = str(roster_file(run).get("dir") or "")
+    cwd = workdir(t) or (home if home and Path(home).is_dir() else None)
+    try:
+        if cwd is None and not os.environ.get("GH_REPO"):
+            raise BoardError("its worktree is not on this machine; set GH_REPO")
+        return pr_needs(t, cwd)
+    except BoardError as e:
+        print(f"warning: PR {t['pr']} ({t['id']}) was not checked ({e})", file=sys.stderr)
+        return None
+
+
+def before_take(run: Path, seat: str, t: dict[str, Any] | None) -> None:
+    """Refused when a PR comes before `seat` starting `t` (None: the first ready ticket): one of its
+    own that needs work, or, unless `t` has a PR to carry on with, one that needs work and has no
+    seat. A PR that cannot move is blocked (`board block`), which clears the way."""
+    tickets = tickets_now(run)
+    for x in tickets.values():
+        if unmerged(x) and x["state"] == "review" and x["owner"] == seat and (needs := pr_checked(run, x)):
+            broke = f"PR {x['pr']} ({x['id']}) is {seat}'s and has {needs}: finish it before another ticket"
+            rule(run, seat, "own-pr", broke, x["id"])
+    rule(run, seat, "own-pr", None)
+    if t and t["pr"]:
+        return
+    left = [f"PR {x['pr']} ({x['id']}) has {needs}" for x in left_prs(run, tickets) if (needs := pr_checked(run, x))]
+    if left:
+        raise Refused(
+            f"nobody is on these, and they come before new work: {'; '.join(left)}. The orchestrator "
+            "gives each to a seat (`board reassign`), or blocks it (`board block`)"
+        )
+
+
 def cmd_take(run: Path, args: argparse.Namespace) -> int:
     seat = seat_of(args, run)
     model = roster(run).get(seat, {}).get("model")
+    t = tickets_now(run).get(args.id) if args.id else None
+    if t and t["state"] == "taken" and t["seat"] == seat:  # it has it already: what take prints
+        return print_taken(run, seat, t["id"])
+    before_take(run, seat, t)
 
     def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
         free_seat(seat, tickets)
@@ -1159,10 +1384,14 @@ def cmd_take(run: Path, args: argparse.Namespace) -> int:
             t = free[0]
         return [event(seat, "take", t["id"], model=model)]
 
-    e = change(run, build)[0]
+    return print_taken(run, seat, change(run, build)[0]["id"])
+
+
+def print_taken(run: Path, seat: str, tid: str) -> int:
+    """What `seat` needs to start ticket `tid`, which it holds."""
     events, _ = read_events(run)
     tickets = fold(events)
-    t = tickets[e["id"]]
+    t = tickets[tid]
     print(f"{seat} took {t['id']}: {t['title']}")
     for key in ("spec", "branch", "worktree", "pr"):
         if t.get(key):
@@ -1265,6 +1494,9 @@ def cmd_note(run: Path, args: argparse.Namespace) -> int:
     seat = seat_of(args, run)
     text = one_line(args.text, "note")
     fields = where(args) | {"class": step_class(run, args.cls)}
+    held = ticket(tickets_now(run), args.id)
+    if args.pr is not None and held["state"] == "taken":  # moves it to review, as `put` does
+        must_be_down(run, seat, held)
 
     def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
         ticket(tickets, args.id)
@@ -1282,9 +1514,161 @@ def cmd_note(run: Path, args: argparse.Namespace) -> int:
     return 0
 
 
+def must_have_run(run: Path, seat: str, t: dict[str, Any], pr: Any) -> None:
+    """Refused when ticket `t` has a PR and nobody recorded a real run of it. The seat whose ticket
+    it is is held, whoever asked; the person is not refused."""
+    if t["class"] in NOT_RUN or seat == human.seat():
+        return
+    none = pr and not t["ran"]
+    how = f"run what it changed for real, with `board ran {t['id']} <command>`"
+    broke = f"{t['id']} has no real run recorded: {how}" if none else None
+    rule(run, t["seat"] or t["owner"] or seat, "no-run", broke, t["id"])
+
+
+def must_be_down(run: Path, seat: str, t: dict[str, Any]) -> None:
+    """Refused while something the seat whose ticket `t` is started still runs in its worktree. That
+    seat is held, whoever asked; the person is not refused."""
+    whose = t["seat"] or t["owner"]
+    if not whose or not workdir(t) or seat == human.seat():
+        return
+    up = holds.left_running(t["worktree"], whose, run)
+    broke = f"{whose} left this running in {t['worktree']}: {', '.join(up)}. Stop it first" if up else None
+    rule(run, whose, "running", broke, t["id"])
+
+
+def cmd_ran(run: Path, args: argparse.Namespace) -> int:
+    """`ran ID COMMAND...`: run it in the ticket's worktree and record that it ran, and how it ended."""
+    seat = seat_of(args, run)
+    t = ticket(tickets_now(run), args.id)
+    argv = args.command[1:] if args.command[:1] == ["--"] else args.command
+    if not argv:
+        raise BoardError("say what to run: board ran ID COMMAND...")
+    where_ = workdir(t)
+    if where_ is None:  # a run in some other folder says nothing about this ticket
+        raise Refused(f"{t['id']} has no worktree on this machine: `board note {t['id']} \"<line>\" --worktree <path>` first")
+    line = argv[0] if len(argv) == 1 else shlex.join(argv)  # one quoted string is a shell line
+    try:  # pipefail: `tests | tail` failed when the tests did
+        code = subprocess.run(["bash", "-o", "pipefail", "-c", line], cwd=where_, check=False).returncode
+    except OSError as e:
+        raise BoardError(f"cannot run bash: {e.strerror}")
+    head = ask(["git", "-C", where_, "rev-parse", "HEAD"])
+    text = f"ran `{' '.join(line.split())}`: exit {code}"
+    e = event(seat, "ran", t["id"], text=text, code=code, head=(head or "").strip())
+    change(run, lambda _: [e])
+    print(f"{t['id']}: {text}", file=sys.stderr)
+    return 0 if code == 0 else 1
+
+
+def cmd_norun(run: Path, args: argparse.Namespace) -> int:
+    """`norun ID WHY`: the orchestrator says nothing in this ticket can be run."""
+    seat = seat_of(args, run)
+    chief(seat, "says a ticket has nothing to run")
+    why = one_line(args.why, "why")
+    ticket(tickets_now(run), args.id)
+    change(run, lambda _: [event(seat, "ran", args.id, text=f"nothing to run: {why}")])
+    print(f"{args.id}: nothing to run ({why})")
+    return 0
+
+
+def cmd_hold(run: Path, args: argparse.Namespace) -> int:
+    """`hold SEAT WHY`: stop a seat; it ships nothing until it is released."""
+    seat = seat_of(args, run)
+    chief(seat, "stops a seat")
+    why = one_line(args.why, "why")
+    agents = roster(run)
+    if agents and args.to not in agents:
+        raise BoardError(f"{args.to!r} is not a seat of this run")
+    change(run, lambda _: [event(seat, "hold", NO_TICKET, rule="stop", for_seat=args.to, text=why)])
+    print(f"{args.to}: held ({why})")
+    return 0
+
+
+def cmd_release(run: Path, args: argparse.Namespace) -> int:
+    """`release SEAT WHY`: end every hold a seat is under. Only the person releases the orchestrator."""
+    seat = seat_of(args, run)
+    chief(seat, "releases a seat")
+    why = one_line(args.why, "why")
+    if args.to == "orchestrator" and seat != human.seat():
+        raise Refused(f"only {human.name()} releases the orchestrator")
+    if args.to not in holds_now(run, read_events(run)[0]):
+        raise Refused(f"{args.to} is not held")
+    change(run, lambda _: [event(seat, "release", NO_TICKET, for_seat=args.to, text=why)])
+    print(f"{args.to}: released ({why})")
+    return 0
+
+
+def mistakes(run: Path, events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The mistakes the second AI (checker.py) called out in this run and nobody struck. Each one's
+    `n` is its place among all of them, so striking one renumbers none; `at` is its place among the
+    events, and `told` whether its seat has heard of it."""
+    mine = store.store_for(run).run_id
+    struck, told = (
+        {e.get("n") for e in events if e["op"] == op and ours(e, mine)} for op in ("wrong", "told")
+    )
+    called = [(i, e) for i, e in enumerate(events) if e["op"] == "mistake" and ours(e, mine)]
+    return [
+        e | {"n": n, "at": i, "told": n in told}
+        for n, (i, e) in enumerate(called, 1)
+        if n not in struck
+    ]
+
+
+def made_again(
+    run: Path, events: list[dict[str, Any]], called: list[dict[str, Any]], seat: str
+) -> list[dict[str, Any]]:
+    """Those of the mistakes `called` that `seat` made after it was told of one of the same kind, since
+    it was last released: what holds it."""
+    mine = store.store_for(run).run_id
+    freed = max(
+        (
+            i
+            for i, e in enumerate(events)
+            if e["op"] == "release"
+            and e.get("for_seat") == seat
+            and e.get("rule") in (None, "repeat")
+            and ours(e, mine)
+        ),
+        default=-1,
+    )
+    its = [m for m in called if m["for_seat"] == seat]
+    return [
+        m
+        for m in its
+        if m["at"] > freed
+        and any(x["told"] and x["kind"] == m["kind"] and x["n"] < m["n"] for x in its)
+    ]
+
+
+def cmd_wrong(run: Path, args: argparse.Namespace) -> int:
+    """`wrong N WHY`: strike a mistake the second AI got wrong. It ends the hold on the seat when no
+    other mistake was repeated."""
+    seat = seat_of(args, run)
+    chief(seat, "strikes a mistake")
+    why = one_line(args.why, "why")
+    events, _ = read_events(run)
+    called = mistakes(run, events)
+    m = next((e for e in called if e["n"] == args.n), None)
+    if m is None:
+        raise Refused(f"there is no mistake {args.n}; the board lists them")
+    to = str(m["for_seat"])
+    if to == seat:
+        raise Refused(f"mistake {args.n} is {seat}'s own: only {human.name()} strikes it")
+    new = [event(seat, "wrong", NO_TICKET, n=args.n, for_seat=to, text=f"mistake {args.n} struck: {why}")]
+    left = made_again(run, events, [e for e in called if e["n"] != args.n], to)
+    if "repeat" in holds_now(run, events).get(to, {}) and not left:
+        new.append(event(seat, "release", NO_TICKET, rule="repeat", for_seat=to, text=f"mistake {args.n} struck"))
+    change(run, lambda _: new)
+    print(f"mistake {args.n} ({to}) struck: {why}")
+    return 0
+
+
 def cmd_put(run: Path, args: argparse.Namespace) -> int:
     seat = seat_of(args, run)
     text = one_line(args.note, "note") if args.note else None
+    held = ticket(tickets_now(run), args.id)
+    must_be_down(run, seat, held)
+    if args.done:
+        must_have_run(run, seat, held, args.pr or held["pr"])
 
     def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
         t = ticket(tickets, args.id)
@@ -1308,6 +1692,7 @@ def cmd_put(run: Path, args: argparse.Namespace) -> int:
 def cmd_drop(run: Path, args: argparse.Namespace) -> int:
     seat = seat_of(args, run)
     why = one_line(args.why, "why")
+    must_be_down(run, seat, ticket(tickets_now(run), args.id))
 
     def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
         t = ticket(tickets, args.id)
@@ -1324,6 +1709,9 @@ def cmd_drop(run: Path, args: argparse.Namespace) -> int:
 def cmd_block(run: Path, args: argparse.Namespace) -> int:
     seat = seat_of(args, run)
     why = one_line(args.why, "why")
+    held = ticket(tickets_now(run), args.id)
+    if held["state"] == "taken":
+        must_be_down(run, seat, held)
 
     def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
         t = ticket(tickets, args.id)
@@ -1350,6 +1738,10 @@ def cmd_block(run: Path, args: argparse.Namespace) -> int:
 def cmd_done(run: Path, args: argparse.Namespace) -> int:
     seat = seat_of(args, run)
     text = one_line(args.note, "note") if args.note else None
+    held = ticket(tickets_now(run), args.id)
+    if held["state"] != "done":
+        must_be_down(run, seat, held)
+        must_have_run(run, seat, held, held["pr"])
 
     def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
         t = ticket(tickets, args.id)
@@ -1819,6 +2211,7 @@ def pick_up_here(run: Path) -> str:
         if ours(e, mine)
         and (e["op"] in ("deduct", "regression") or (e["op"] == "reopen" and e.get("cause") == "defect"))
     ]
+    wrong += [f"- {e.get('for_seat')} was held: {e.get('text')}" for e in events if e["op"] == "hold" and ours(e, mine)]
     out += ["", "## What went wrong"] + (wrong or ["(nothing recorded)"])
     out += ["", "## Not verified", "(the orchestrator's: what nobody has run)"]
     bare = [t["id"] for t in started if not t["handoff"]]
@@ -1844,16 +2237,19 @@ def cmd_ruling(run: Path, args: argparse.Namespace) -> int:
 def cmd_reassign(run: Path, args: argparse.Namespace) -> int:
     """`reassign ID SEAT WHY`: a chief moves an open, taken or in-review ticket to another seat, with
     its branch and PR. The seat that held it, or put it in review, scores an F for the attempt, as a
-    drop taken over by another seat does. An open ticket gets the checks
-    `take` makes: its `needs` done, and its outside PRs merged (--outside-merged)."""
+    drop taken over by another seat does. An open ticket gets the checks `take` makes: its `needs`
+    done, its outside PRs merged (--outside-merged), and no PR that comes before it."""
     seat = seat_of(args, run)
     why = one_line(args.why, "why")
     agents = roster(run)
     if agents and args.to not in agents:
         raise BoardError(f"{args.to!r} is not a seat of this run")
+    chief(seat, "reassigns tickets")
+    now = tickets_now(run).get(args.id)
+    if now and now["state"] == "open":
+        before_take(run, args.to, now)
 
     def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
-        chief(seat, "reassigns tickets")
         t = ticket(tickets, args.id)
         what = "merged" if t["state"] == "review" and merged_pr(t) else t["state"]
         if what not in ("open", "taken", "review"):
@@ -2175,6 +2571,48 @@ def rollup(commit: dict[str, Any] | None) -> str:
     return str(((commit or {}).get("statusCheckRollup") or {}).get("state") or "none")
 
 
+def whole_pr(
+    number: int, cwd: str | None, repo: str | None
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    """READY_QUERY's repository, PR `number` in it, and the PR's last commit. The PR's threads, reviews,
+    comments and check suites are read to the last page: a bot whose summary sits past comment 100
+    still counts."""
+    paged = {
+        "reviewThreads": "threads",
+        "reviews": "reviews",
+        "comments": "comments",
+        "checkSuites": "suites",
+    }
+    seen: dict[str, list[dict[str, Any]]] = {k: [] for k in paged}
+    cursors: dict[str, str] = {}
+    left = set(paged)
+    seen_head = None
+    while left:
+        got = ready_page({"number": number, **cursors}, cwd, repo)
+        r = (got.get("data") or {}).get("repository") or {}
+        p = r.get("pullRequest")
+        if not p:
+            raise BoardError(f"GitHub has no PR {number} in that repo")
+        if seen_head not in (None, p["headRefOid"]):  # the pages must all describe one head
+            raise BoardError(f"PR {number}: the head moved while reading; run it again")
+        seen_head = p["headRefOid"]
+        nodes = p["commits"]["nodes"]
+        tip = nodes[0]["commit"] if nodes else {}  # the suites hang off the PR's last commit
+        no_suites = {"nodes": [], "pageInfo": {"hasNextPage": False}}
+        lists = p | {"checkSuites": tip.get("checkSuites") or no_suites}
+        for k in sorted(left):  # a list already read to its end is not counted again
+            seen[k] += lists[k]["nodes"]
+            info = lists[k]["pageInfo"]
+            if info["hasNextPage"]:
+                cursors[paged[k]] = info["endCursor"]
+            else:
+                left.discard(k)
+    p = p | {k: {"nodes": v} for k, v in seen.items()}
+    if tip.get("oid") != p["headRefOid"]:  # another commit's suites prove nothing about the head
+        p["checkSuites"] = {"nodes": []}
+    return r, p, tip
+
+
 def cmd_ready(run: Path, args: argparse.Namespace) -> int:
     """The facts a ready claim rests on, read from GitHub: the PR's head, its unresolved review
     threads, whether every review bot finished at the head (`unreviewed`, from its reviews,
@@ -2194,52 +2632,21 @@ def cmd_ready(run: Path, args: argparse.Namespace) -> int:
         raise Refused(
             f"{t['id']} is held by regression audit {t['held_by']}: its PR merges after that audit is done"
         )
+    if t:
+        must_have_run(run, os.environ.get("TEAM_SEAT") or "orchestrator", t, args.pr)
     repo = repo_of(args)
     cwd = workdir(t) if t else None
     if cwd is None and not (repo or os.environ.get("GH_REPO")):
         raise BoardError(f"PR {args.pr}: pass --repo OWNER/NAME or set GH_REPO")
-    # every page of each list: a bot whose summary sits past comment 100 still counts
-    paged = {
-        "reviewThreads": "threads",
-        "reviews": "reviews",
-        "comments": "comments",
-        "checkSuites": "suites",
-    }
-    seen: dict[str, list[dict[str, Any]]] = {k: [] for k in paged}
-    cursors: dict[str, str] = {}
-    left = set(paged)
-    seen_head = None
-    while left:
-        got = ready_page({"number": args.pr, **cursors}, cwd, repo)
-        r = (got.get("data") or {}).get("repository") or {}
-        p = r.get("pullRequest")
-        if not p:
-            raise BoardError(f"GitHub has no PR {args.pr} in that repo")
-        if seen_head not in (None, p["headRefOid"]):  # the pages must all describe one head
-            raise BoardError(f"PR {args.pr}: the head moved while reading; run it again")
-        seen_head = p["headRefOid"]
-        nodes = p["commits"]["nodes"]
-        tip = nodes[0]["commit"] if nodes else {}  # the suites hang off the PR's last commit
-        no_suites = {"nodes": [], "pageInfo": {"hasNextPage": False}}
-        lists = p | {"checkSuites": tip.get("checkSuites") or no_suites}
-        for k in sorted(left):  # a list already read to its end is not counted again
-            seen[k] += lists[k]["nodes"]
-            info = lists[k]["pageInfo"]
-            if info["hasNextPage"]:
-                cursors[paged[k]] = info["endCursor"]
-            else:
-                left.discard(k)
-    p = p | {k: {"nodes": v} for k, v in seen.items()}
-    if tip.get("oid") != p["headRefOid"]:  # another commit's suites prove nothing about the head
-        p["checkSuites"] = {"nodes": []}
-    unresolved = sum(not n["isResolved"] for n in seen["reviewThreads"])
+    r, p, tip = whole_pr(args.pr, cwd, repo)
+    unresolved = sum(not n["isResolved"] for n in p["reviewThreads"]["nodes"])
     checks = rollup(tip)
     base = r.get("defaultBranchRef") or {}
     main_state = rollup(base.get("target"))
     bots = {
         a["login"]
         for k in ("reviews", "comments")
-        for n in seen[k]
+        for n in p[k]["nodes"]
         if (a := n.get("author") or {}).get("__typename") == "Bot"
     }
     unknown = sorted(set(args.without) - bots)
@@ -2267,6 +2674,8 @@ def cmd_ready(run: Path, args: argparse.Namespace) -> int:
     print(f"  {base.get('name') or 'default branch'}: {main_state.lower()}")
     if t:
         print(f"  ticket {t['id']}: {plural(len(t['findings']), 'finding')} since the last redesign")
+        if t["ran"]:
+            print(f"  real run: {t['ran']['text']} ({t['ran']['by']}, {local(t['ran']['ts'])})")
     nots = []
     if p["state"] != "OPEN":
         nots.append(f"the PR is {p['state'].lower()}")
@@ -2284,7 +2693,16 @@ def cmd_ready(run: Path, args: argparse.Namespace) -> int:
     if nots:
         raise Refused(f"PR {args.pr} is not ready: {'; '.join(nots)}")
     print(f"PR {args.pr} is ready at {p['headRefOid']}")
+    if not was_ready(read_events(run)[0], str(args.pr), p["headRefOid"]):
+        by = os.environ.get("TEAM_SEAT") or "orchestrator"
+        e = event(by, "ready", NO_TICKET, pr=args.pr, head=p["headRefOid"], text=f"PR {args.pr} passed ready")
+        change(run, lambda _: [e])
     return 0
+
+
+def was_ready(events: list[dict[str, Any]], pr: str, head: str | None) -> bool:
+    """Whether `board ready` passed for PR `pr` at commit `head`."""
+    return any(e["op"] == "ready" and str(e.get("pr")) == pr and e.get("head") == head for e in events)
 
 
 def tickets_now(run: Path) -> dict[str, dict[str, Any]]:
@@ -2386,7 +2804,7 @@ def cards(
             str(e.get("by") or ""),
             str(e.get("ts") or ""),
         )
-        if by and by != human.seat():
+        if by and by not in (human.seat(), *team.HELPERS):
             card = seats.setdefault(by, blank())
             card["last"] = max(card["last"], ts)
         if op == "take":
@@ -2727,8 +3145,19 @@ def board_view(
                 **card,
             }
         )
+    mine = [e for e in events if ours(e, st.run_id)]
+    for s in seat_rows:
+        s["held"] = sum(e["op"] == "hold" and e.get("for_seat") == s["seat"] for e in mine)
+    called = mistakes(run, events)
+    for s in seat_rows:
+        s["mistakes"] = sum(m["for_seat"] == s["seat"] for m in called)
+    trunks = {e.get("repo"): e for e in mine if e["op"] == "trunk"}  # each repo's last
     return {
         "run": run.name,
+        "holds": holds_now(run, events),
+        "mistakes": called,
+        "broken": [e for e in trunks.values() if e.get("red")],
+        "left_prs": left_prs(run, tickets),
         "at": at,
         "live": live,
         "gone": set() if live is None else {s for s in known if not open_now(s)},
@@ -2819,6 +3248,49 @@ def pr_text(p: dict[str, Any]) -> str:
     return "; ".join(f"{seat}: {why}" for seat, why in p["held"].items()) or "none recorded"
 
 
+def alerts(v: dict[str, Any]) -> list[tuple[str, str, str | None]]:
+    """What needs someone now, worst first, as (kind, sentence, since when): a default branch that
+    fails its checks, held seats, mistakes on tickets not done yet, questions for the person, PRs
+    nobody is on, PRs past F_ROUNDS, tickets in review with no PR, and free seats beside ready work."""
+    out: list[tuple[str, str, str | None]] = [("trunk", str(e["text"]), e["ts"]) for e in v["broken"]]
+    for seat, rules in v["holds"].items():
+        for e in rules.values():
+            out.append(("held", f"{seat} is held: {e.get('text')}", e["ts"]))
+    for m in v["mistakes"]:
+        t = v["tickets"].get(str(m.get("about")))
+        if t is None or t["state"] != "done":
+            on = f" on {t['id']}" if t else ""
+            out.append(("mistake", f"mistake {m['n']}, {m['for_seat']}{on}: {m['text']}", m["ts"]))
+    for t in v["cols"]["waiting"]:
+        out.append(("ask", f"{t['id']} waits on {human.name()}: {t['last']['text']}", t["last"]["ts"]))
+    open_prs = [t for t in v["tickets"].values() if unmerged(t)]
+    left = {t["id"] for t in v["left_prs"]}
+    for t in open_prs:
+        if t["id"] in left:
+            out.append(("pr", f"PR {t['pr']} ({t['id']}) has no seat on it", t["last"]["ts"]))
+        elif (t["seat"] or t["owner"]) in v["gone"]:
+            out.append(("pr", f"PR {t['pr']} ({t['id']}): {t['seat'] or t['owner']}'s tab is closed", t["last"]["ts"]))
+    for t in open_prs:
+        n = rounds_of(t, t["pr"])
+        if n >= F_ROUNDS:
+            out.append(("pr", f"PR {t['pr']} ({t['id']}) is on review round {n}", None))
+    bare = [t["id"] for t in v["cols"]["review"] if not t["pr"]]
+    if bare:
+        out.append(("pr", f"in review with no PR: {', '.join(bare)}", None))
+    free = [s["seat"] for s in v["seats"] if not s["now"] and s["live"] and s["seat"] not in (*chiefs(), "board")]
+    if free and v["cols"]["ready"]:
+        out.append(("free", f"{', '.join(free)} free, {plural(len(v['cols']['ready']), 'ticket')} ready", None))
+    return out
+
+
+def html_alerts(v: dict[str, Any]) -> str:
+    rows = "".join(
+        f'<li class="al-{kind}">{esc(text)}' + (f' <span class="mono">{live_age(ts)}</span>' if ts else "") + "</li>"
+        for kind, text, ts in alerts(v)
+    )
+    return f'<section><h2>Needs attention</h2><ul class="alerts">{rows}</ul></section>' if rows else ""
+
+
 def repeats(v: dict[str, Any]) -> list[str]:
     """Each defect class a seat has had on two or more tickets, as a sentence."""
     return [
@@ -2887,6 +3359,7 @@ def render_md(v: dict[str, Any]) -> str:
         "",
         seats_line(v),
         "",
+        *(["## Needs attention", "", *(f"- {text}" for _, text, _ in alerts(v)), ""] if alerts(v) else []),
         "## Report cards",
         "",
         (
@@ -2908,6 +3381,10 @@ def render_md(v: dict[str, Any]) -> str:
         med = f"{s['median_minutes']:g}m" if s["median_minutes"] is not None else "-"
         if s["tab"]:
             now_ += f" · in tab {s['tab']}"
+        if s["held"]:
+            now_ += f" · held {plural(s['held'], 'time')}"
+        if s["mistakes"]:
+            now_ += f" · {plural(s['mistakes'], 'mistake')}"
         out.append(
             f"| {s['seat']} | {s['model']} | {now_} | {s['taken']} | {s['put']} | {s['done']} | {s['dropped']} | {s['blocked']} | {merges(s)} | {grades(s)} | {med} |"
         )
@@ -2941,10 +3418,10 @@ def render_md(v: dict[str, Any]) -> str:
 
 CSS = """
 :root{--bg:#f7f7f4;--panel:#ffffff;--line:#dedcd3;--fg:#1a1a17;--fg2:#57564f;--fg3:#85847b;
---taken:#2a78d6;--ready:#1b8f63;--review:#6250d6;--blocked:#c2410c;--waiting:#b7791f;--done:#6b6a62;--quiet:#c2410c;
+--taken:#2a78d6;--ready:#1b8f63;--review:#6250d6;--blocked:#c2410c;--waiting:#b7791f;--done:#6b6a62;--quiet:#c2410c;--held:#c81e1e;
 --mono:"IBM Plex Mono",ui-monospace,Menlo,monospace;--sans:"IBM Plex Sans",system-ui,-apple-system,sans-serif}
 @media (prefers-color-scheme:dark){:root{--bg:#151614;--panel:#1d1e1b;--line:#33342f;--fg:#efeee9;--fg2:#c2c1b6;--fg3:#8f8e85;
---taken:#4b93ec;--ready:#2fb47f;--review:#9085e9;--blocked:#f07a45;--waiting:#e0a43a;--done:#a3a298;--quiet:#f07a45;color-scheme:dark}}
+--taken:#4b93ec;--ready:#2fb47f;--review:#9085e9;--blocked:#f07a45;--waiting:#e0a43a;--done:#a3a298;--quiet:#f07a45;--held:#ff6b6b;color-scheme:dark}}
 body{background:var(--bg);color:var(--fg);font:14px/1.45 var(--sans);margin:0}
 .wrap{max-width:1280px;margin:0 auto;padding:20px max(16px,env(safe-area-inset-right,0px)) 48px max(16px,env(safe-area-inset-left,0px));display:grid;gap:22px}
 h1{font-size:22px;margin:0;font-weight:600}h2{font-size:14px;margin:0 0 8px;font-weight:600;letter-spacing:.02em}
@@ -2966,6 +3443,9 @@ td.n{text-align:right;font-family:var(--mono);font-variant-numeric:tabular-nums}
 .st-taken{border-color:var(--taken)}.st-ready{border-color:var(--ready)}.st-review{border-color:var(--review)}
 .st-blocked{border-color:var(--blocked)}.st-waiting{border-color:var(--waiting)}.st-done{border-color:var(--done)}.st-later{border-color:var(--line)}
 .quiet{color:var(--quiet);font-weight:600}
+.alerts{list-style:none;margin:0;padding:0;display:grid;gap:6px;max-width:calc(100vw - 32px)}
+.alerts li{background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--waiting);border-radius:4px;padding:6px 10px;overflow-wrap:anywhere}
+.held,.alerts .al-held,.alerts .al-trunk{border-color:var(--held);color:var(--held);font-weight:600}
 .feed{list-style:none;margin:0;padding:0;font-size:12.5px}
 .feed li{display:grid;grid-template-columns:7.5em 7em minmax(0,1fr);gap:8px;padding:4px 0;border-bottom:1px solid var(--line)}
 .feed li>*{min-width:0;overflow-wrap:anywhere}
@@ -3089,6 +3569,10 @@ def render_html(v: dict[str, Any]) -> str:
         gone = ' <span class="quiet">tab closed</span>' if s["live"] is False else ""
         if s["tab"]:
             gone = f' <span class="mono">in tab {esc(s["tab"])}</span>'
+        if s["held"]:
+            gone += f' <span class="held">held {plural(s["held"], "time")}</span>'
+        if s["mistakes"]:
+            gone += f' <span class="quiet">{plural(s["mistakes"], "mistake")}</span>'
         seat_rows.append(
             f'<tr><td><b>{esc(s["seat"])}</b>{gone}</td><td class="mono">{esc(s["model"])}</td><td>{now_}</td>'
             + "".join(
@@ -3133,7 +3617,7 @@ def render_html(v: dict[str, Any]) -> str:
             f'<li><span class="mono">{esc(local(e["ts"]))}</span><span class="mono">{esc(e["by"])}</span>'
             f"<span><b>{esc(e['id'])}</b> {esc(e.get('text') or OP_TEXT[e['op']])}"
             + "</span></li>"
-            for e in reversed(v["events"][-40:])
+            for e in reversed([e for e in v["events"] if e["op"] not in UNSHOWN][-40:])
         )
         or '<li class="empty">no activity yet</li>'
     )
@@ -3184,6 +3668,7 @@ def render_html(v: dict[str, Any]) -> str:
 <p class="sub">updated {esc(updated)} · reloads every {RELOAD_S}s · record: {esc(v["record"])}</p>
 <p class="sub">{esc(seats_line(v))}</p>
 <div class="chips">{chips}</div>{notice}</header>
+{html_alerts(v)}
 <section><h2>Report cards</h2><div class="box"><table>{head}{"".join(seat_rows) or '<tr><td colspan="10" class="empty">no seats yet</td></tr>'}</table></div>{again}</section>
 <section><h2>Scores by model</h2><div class="box"><table>{mhead}{"".join(model_rows) or '<tr><td colspan="8" class="empty">no tickets taken yet</td></tr>'}</table></div></section>
 <section><h2>Rounds by PR</h2>{html_prs(v)}</section>
@@ -3682,6 +4167,22 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("id")
     c.add_argument("why")
     c.add_argument("--defect", action="store_true", help="its work was wrong: costs the grade")
+    c = command("ran", "run something for real in the ticket's worktree, and record it")
+    c.add_argument("id")
+    c.add_argument("command", nargs=argparse.REMAINDER, help="the command; its options are its own")
+    c = command("norun", "nothing in this ticket can be run (orchestrator or the person)")
+    c.add_argument("id")
+    c.add_argument("why")
+    for name, help in (
+        ("hold", "stop a seat: it ships nothing until released (orchestrator or the person)"),
+        ("release", "end a seat's holds (orchestrator or the person)"),
+    ):
+        c = command(name, help)
+        c.add_argument("to", metavar="SEAT")
+        c.add_argument("why")
+    c = command("wrong", "strike a mistake the second AI got wrong (orchestrator or the person)")
+    c.add_argument("n", type=int, help="its number on the board")
+    c.add_argument("why")
     c = command("round", "a review round that ended, and its cause (orchestrator or the person)")
     c.add_argument("id")
     c.add_argument("cause", choices=CAUSES)
@@ -3794,6 +4295,11 @@ HANDLERS = {
     "block": cmd_block,
     "done": cmd_done,
     "reopen": cmd_reopen,
+    "ran": cmd_ran,
+    "norun": cmd_norun,
+    "hold": cmd_hold,
+    "release": cmd_release,
+    "wrong": cmd_wrong,
     "round": cmd_round,
     "handoff": cmd_handoff,
     "outcome": cmd_outcome,

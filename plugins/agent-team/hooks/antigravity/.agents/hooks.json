@@ -1,0 +1,16 @@
+{
+  "agent-team": {
+    "SessionStart": [
+      {"command": "[ -z \"$TEAM_RUN\" ] || ../../run team_start.py", "timeout": 30}
+    ],
+    "PreToolUse": [
+      {"matcher": "*", "hooks": [{"command": "[ -z \"$TEAM_RUN\" ] || ../../run team_guard.py", "timeout": 30}]}
+    ],
+    "PostToolUse": [
+      {"matcher": "run_command", "hooks": [{"command": "[ -z \"$TEAM_RUN\" ] || ../../run team_after.py", "timeout": 30}]}
+    ],
+    "Stop": [
+      {"command": "[ -z \"$TEAM_RUN\" ] || ../../run team_stop.py", "timeout": 30}
+    ]
+  }
+}

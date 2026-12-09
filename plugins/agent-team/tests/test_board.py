@@ -1106,6 +1106,32 @@ def test_tmux_seats_are_live_by_pane_id_or_session_name(run, monkeypatch, tmp_pa
     assert board.live_tabs(run) == {"orchestrator": "%0", "agent1": "%3", "lane": "lane-a"}
 
 
+def test_a_tmux_run_is_over_once_its_sessions_are_another_runs(run, monkeypatch, tmp_path):
+    """The server marks a session with its run; issue lanes record when they made theirs."""
+    fake = tmp_path / "tmux"
+    monkeypatch.setenv("LANES_TMUX", str(fake))
+    monkeypatch.setenv("BOARD_LIVE", "1")
+    (run / "agents.json").write_text(json.dumps({
+        "transport": "tmux", "tmux_socket": "default",
+        "agents": {
+            "agent1": {"tab_title": "agent1", "tmux_target": "%1"},
+            "lane": {"tab_title": "lane", "tmux_target": "lane", "tmux_session_created": "100"},
+        },
+    }))
+
+    def reading(*rows: str):
+        fake.write_text("#!/bin/sh\ncat <<'END'\n" + "\n".join(rows) + "\nEND\n")
+        fake.chmod(0o755)
+        tabs, over = board.live_reading(run)
+        return sorted(tabs), over
+
+    ours, theirs = f"agent1\t%1\t50\t{run}", "agent1\t%1\t50\t/another/run"
+    assert reading(ours, "lane\t%2\t100\t") == (["agent1", "lane"], False)
+    assert reading(ours, "lane\t%2\t200\t") == (["agent1"], False)
+    assert reading(theirs, "lane\t%2\t200\t") == ([], True)
+    assert reading("other\t%9\t50\t") == ([], False)  # closed, and may be started again
+
+
 def test_a_second_teams_seat_is_not_live_by_the_first_teams_session(run, monkeypatch, tmp_path):
     """Two teams on one server: b-agent1 closed while the first team's agent1 still runs. The
     second team's seat records its own session, so the first team's does not keep it live."""

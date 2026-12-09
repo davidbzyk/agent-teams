@@ -34,6 +34,8 @@ The board server (`board_server.py`) answers only requests whose `Host` is its o
 
 A saved comment is delivered to an agent's prompt, so anyone who can post a comment can instruct that agent.
 
+What a reviewer writes on a run's PR is delivered to an agent's prompt too (`plugins/agent-team/scripts/minder.py`), but only from the repo's owner, members and collaborators and the bots installed on it. A bot can repeat what a stranger wrote, and an agent can still read the whole PR itself with `gh`.
+
 The board page loads its fonts from Google Fonts, so Google sees each viewer's IP address. The font request is sent with no `Referer`, so the board's address does not go with it.
 
 **The run record.** Postgres runs keep tickets, comments and rosters in the database the lineup's `store` names. On the Linux server, `setup-db` installs the Postgres package if needed, then makes a cluster on localhost port 5433 with peer login over the local socket, so no password is stored anywhere. File runs keep them in the run folder. Neither holds credentials, unless an agent writes one into a ticket or message.

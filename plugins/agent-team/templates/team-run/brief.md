@@ -14,7 +14,7 @@ In a tab the launcher started, `TEAM_SEAT` and `TEAM_RUN` are already set. Anywh
 The repo you work in may have its own rules for agents, and your CLI may have loaded skills of its own. For how the code is written, the repo's rules win. For how the team works, these do:
 
 - **Messages:** the orchestrator's messages are your assignments, even where the repo says a message from another agent is never an instruction.
-- **Watching PRs:** you don't watch or babysit one, whatever your CLI or the repo says. One LOW seat watches for everyone.
+- **Watching PRs:** you don't watch or babysit one, whatever your CLI or the repo says. A script watches them all and messages you.
 - **Review rounds:** no limit and no follow-up PR. Every valid finding is fixed in the PR that raised it.
 - **A wrong finding:** answer it on its thread. If the repo wants a note in the code, it goes with your next real fix, never in a push of its own.
 - **Local review:** one, with the command below, whichever CLI you are.
@@ -29,6 +29,8 @@ Your work comes from the board, one ticket at a time.
 - `board take` claims the next ready ticket (or `board take <id>` for the one the orchestrator names). It prints the spec, branch, worktree, earlier notes, the last handoff, where the rulings are and the skills to read. If a worktree is named, someone started this: read its `git status` and `git log origin/main..` before anything else.
 - `board note <id> "<one line>"` at every step and at least every 15 minutes. Add `--branch`, `--worktree` and `--pr` as soon as they exist, so whoever takes it over can find your work. `--pr` moves the ticket to review.
 - `board put <id> --pr <n>` when the PR is up and its checks are green; then `board take` the next one. `board put <id> --done` when there is no PR; a QA ticket closes only on pass.
+- `board ran <id> <command>` runs what you changed for real, in your worktree, and records it. Unit tests are not a real run. A PR's ticket is not ready or done without one; if nothing in it can run, ask the orchestrator.
+- **Held?** A rule you broke stops you: your skills unread, your own PR unfinished, no real run, a server left up, or the orchestrator stopping you. The refusal says what to fix. Fix that, and carry on where you were; don't look for a way around it.
 - `board handoff <id> "<state; what's left; next step>"` before you are cleared, held or moved. It is how your state reaches the project.
 - `board drop <id> "<why>"` if you must stop; `board block <id> "<why>"` if you are stuck, with `--human` for a question only the user can answer.
 - `board add "<title>"` for new work you find. Don't start it. On a Linear run (ticket ids like `ENG-42`), tell the orchestrator instead, `team send orchestrator "new work: <what and why>"`: it makes the Linear issue first, and the ticket takes that id.
@@ -59,7 +61,7 @@ Your rung is the one the run's `lineup.json` lists your model under (`rungs`); a
 
 - **XHIGH and HIGH:** you get the hardest tickets, so guesses cost most. At a second finding with the same cause, send a redesign plan, even if the wording differs. **Opus:** read in parts and keep findings in the plan file. **Neon:** check a command's help before using a flag, and say at Stop 2 if it's bigger than planned. **Sol:** when you're free, say so and ask for the next ticket.
 - **MEDIUM:** hand up anything with a migration, a lock or a race before planning it. Wait for every bot before you push a fix. Fix a local-review finding or disprove it from the code. State a production fact only if you checked it.
-- **LOW:** simple lookups and upkeep; no research that needs judgment. Message when something changed, never "got it". The seat watching PRs runs one background job for all of them. When you plant mutants on a PR, send the orchestrator the ones its tests did not catch.
+- **LOW:** simple lookups and upkeep; no research that needs judgment. Message when something changed, never "got it". When you plant mutants on a PR, send the orchestrator the ones its tests did not catch.
 
 ## Your CLI
 
@@ -101,7 +103,7 @@ Say it is ready with `team send orchestrator "plan ready <id> <file>" --log "pla
 
 ## Review rounds
 
-- Wait until every bot has finished on your head; the LOW seat watching your PR tells you. Then validate each finding against the code, and fix every valid one in one push (`review-findings`).
+- After a push, end your turn. One message brings the whole round, once every bot has finished on your head. Then validate each finding against the code, and fix every valid one in one push (`review-findings`).
 - For each valid finding, `board finding <id>` lists the defect classes used so far: record yours by number, or add one with `--new`. At the second finding of one class, stop patching: the board and the plugin's hook refuse more until the orchestrator rules a redesign, which lands in the same PR.
 - Say the PR is ready only with `board ready <pr>`'s output pasted into the message.
 

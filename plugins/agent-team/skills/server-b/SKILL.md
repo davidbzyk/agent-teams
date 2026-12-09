@@ -22,7 +22,7 @@ Handoffs, the context check and QA are the shared skills' too (`wind-down`, `con
 | XHIGH | Opus, Neon, Sol at xhigh | open approaches: security, egress, migrations, concurrency, bounced specs, second looks |
 | HIGH | Opus, Neon, Sol at high | build to a settled spec, fix findings |
 | MEDIUM | Sonnet, Terra, DeepSeek, Grok | smaller settled specs and fixes, independent QA |
-| LOW | Haiku, Luna at xhigh | clerk and runner work: PR watching, publish loops, trials, board upkeep |
+| LOW | Haiku, Luna at xhigh | clerk and runner work: publish loops, trials, board upkeep |
 | Reviewer | any seat but the builder, another model family where possible | read-only review; answers the conduct questions |
 
 A seat's rung lives in the lineup's `rungs` key, not here. `../../docs/tiering.md` has the ladder, which step

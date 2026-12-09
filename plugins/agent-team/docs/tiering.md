@@ -16,7 +16,7 @@ roster.
 | XHIGH | judgment, design, security, architecture, database, second looks | Opus, Neon, Sol at xhigh |
 | HIGH | build to a settled spec, fix findings, research that needs judgment | Opus, Neon, Sol at high |
 | MEDIUM | smaller settled specs and fixes, independent QA | Sonnet, Terra, DeepSeek, Grok 4.7, Hydrogen |
-| LOW | near-mechanical: simple lookups, data work, PR watching, clerk, publish loops, renames | Haiku, Luna |
+| LOW | near-mechanical: simple lookups, data work, clerk, publish loops, renames | Haiku, Luna |
 
 The seat named `grok` runs Grok 4.7 through `cursor-agent`; Cursor and Grok Build are one CLI now.
 Reasoning levels are set in each roster and are not changed from here. With the Mac roster as it
@@ -39,8 +39,8 @@ A ticket goes to a seat on its class's rung. When every seat on that rung is bus
 rung may take it; a seat on a lower rung never does. `board.py take` refuses a class whose rung is
 above the seat's.
 
-The orchestrator is never the runner. Trials, prunes, watches, CPU pinning and publish loops go to a
-LOW seat, even when the orchestrator could do them faster.
+The orchestrator is never the runner. Trials, prunes, CPU pinning and publish loops go to a LOW seat,
+even when the orchestrator could do them faster. No seat watches PRs: `scripts/minder.py` does.
 
 Lessons that set this table: security reviews and security-critical builds on LOW seats were missed
 or wrong; a XHIGH builder spent a day on bulk metadata rewrites; a HIGH seat spent a day on a

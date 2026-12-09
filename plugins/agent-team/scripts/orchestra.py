@@ -441,14 +441,34 @@ def pick_run(
 def named(command: str, run: str, tab: str) -> str:
     """A seat's command with its session named after the run: two runs use the same seat names, and
     a resume list shows both. Claude alone takes a name."""
-    words = command.split()
+    words = shlex.split(command)
     if not words or Path(words[0]).name != "claude" or {"-n", "--name"} & set(words):
         return command
     return f"{command} --name {shlex.quote(f'{run}-{tab}')}"
 
 
+def guarded(command: str) -> str:
+    """A seat's command with the plugin's hooks on it, for a CLI that loads no Claude Code plugin.
+    Claude Code and Grok (`cursor-agent`) do, so theirs is left alone."""
+    words = shlex.split(command)
+    hooks = Path(__file__).resolve().parents[1] / "hooks"
+    cli = Path(words[0]).name if words else ""
+    if cli == "codex":
+        return f"{shlex.quote(str(hooks / 'codex'))} {command}"
+    if cli == "pi":
+        return f"{command} -e {shlex.quote(str(hooks / 'pi.ts'))}"
+    if cli == "agy":
+        return f"{command} --add-dir {shlex.quote(str(hooks / 'antigravity'))}"
+    return command
+
+
+def seat_command(command: str, run: str, tab: str) -> str:
+    """A seat's command as a team run starts it."""
+    return guarded(named(command, run, tab))
+
+
 def launch_line(seat: dict[str, Any], run: Path) -> str:
-    command = named(seat["command"], run.name, seat["tab"])
+    command = seat_command(seat["command"], run.name, seat["tab"])
     return f"export TEAM_SEAT={shlex.quote(seat['tab'])} TEAM_RUN={shlex.quote(str(run))}; {command}"
 
 
@@ -483,24 +503,30 @@ def refresh_board(run: Path) -> None:
 
 
 def start_watch(run: Path) -> None:
-    """Start the run's board watcher in the background: it keeps agents.json and the board in step
-    with the tabs that are open. It exits by itself when one is already watching this run, or
-    when another run has taken its workspace. $ORCHESTRA_WATCH=0 starts none."""
+    """Start the run's two watchers in the background: board.py's keeps agents.json and the board in
+    step with the tabs that are open, and minder.py reads the run's PRs. Each exits by itself when
+    one is already on this run, or when another run has taken its workspace. $ORCHESTRA_WATCH=0
+    starts none."""
+    in_background(run, "watch", "board.py", "--run", str(run), "watch")
+    start_minder(run)
+
+
+def start_minder(run: Path) -> None:
+    in_background(run, "minder", "minder.py", "--run", str(run))
+
+
+def in_background(run: Path, name: str, script: str, *args: str) -> None:
+    """Run one of this folder's scripts on its own, as no seat, with its output in the run's locks/."""
     if os.environ.get("ORCHESTRA_WATCH") == "0":
         return
     (run / "locks").mkdir(parents=True, exist_ok=True)
-    with (run / "locks" / "watch.log").open("a") as log:
+    with (run / "locks" / f"{name}.log").open("a") as log:
         subprocess.Popen(
-            [
-                sys.executable,
-                str(Path(__file__).resolve().parent / "board.py"),
-                "--run",
-                str(run),
-                "watch",
-            ],
+            [sys.executable, str(Path(__file__).resolve().parent / script), *args],
             stdin=subprocess.DEVNULL,
             stdout=log,
             stderr=log,
+            env={k: v for k, v in os.environ.items() if k not in ("TEAM_SEAT", "TEAM_RUN")},
             start_new_session=True,
         )
 
@@ -698,7 +724,8 @@ def cmd_files(args: argparse.Namespace) -> int:
 
 
 def cmd_save_roster(args: argparse.Namespace) -> int:
-    """Run on the seats' host by `up --ssh`: write agents.json from stdin and rebuild the board."""
+    """Run on the seats' host by `up --ssh`: write agents.json from stdin, rebuild the board and
+    watch the run's PRs."""
     run = Path(args.run).expanduser().resolve()
     try:
         roster = json.loads(sys.stdin.read())
@@ -706,6 +733,7 @@ def cmd_save_roster(args: argparse.Namespace) -> int:
         raise OrchestraError(f"the roster on stdin is not JSON: {e}")
     kept = write_roster(run, roster)
     refresh_board(run)
+    start_minder(run)
     print(RESULT + json.dumps({"kept": kept}))
     return 0
 

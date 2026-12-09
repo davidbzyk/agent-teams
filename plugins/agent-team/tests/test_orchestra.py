@@ -3,6 +3,7 @@ closed tab, dry run, lineup checks, picking the run, and the roster team.py and 
 
 from __future__ import annotations
 
+import io
 import json
 import stat
 import sys
@@ -159,9 +160,11 @@ def test_up_starts_every_seat_and_the_board_and_writes_the_roster(env, capsys):
     assert titles == ["orchestrator", *(f"agent{i}" for i in range(1, 11)), "board"]
     by = {s["title"]: s for s in surfaces(env)}
     assert by["agent4"]["command"] == (
-        f"export TEAM_SEAT=agent4 TEAM_RUN={run}; codex --dangerously-bypass-approvals-and-sandbox"
+        f"export TEAM_SEAT=agent4 TEAM_RUN={run}; {Path(orchestra.__file__).resolve().parents[1]}/hooks/codex"
+        " codex --dangerously-bypass-approvals-and-sandbox"
         " -c agents.enabled=false --model gpt-6.2-sol -c 'model_reasoning_effort=\"high\"'"
     )
+    assert "/hooks/" not in by["agent1"]["command"]  # Claude Code loads them with the plugin
     assert (
         by["board"]["type"] == "browser"
         and by["board"]["url"] == (run / "board.html").as_uri()
@@ -335,7 +338,7 @@ def test_the_rosters_reasoning_is_what_runs(env, capsys):
     assert "--model claude-opus-5-5 --effort medium" in by["orchestrator"]
     assert by["agent1"].endswith(f"--model claude-opus-5-5 --effort high --name {run.name}-agent1")
     assert by["agent4"].endswith("--model gpt-6.2-sol -c 'model_reasoning_effort=\"low\"'")
-    assert by["agent7"].endswith("--model gemini-4-hydrogen-low")
+    assert by["agent7"].endswith("/hooks/antigravity") and " --model gemini-4-hydrogen-low --add-dir " in by["agent7"]
     roster = json.loads((run / "agents.json").read_text())["agents"]
     assert (roster["agent1"]["reasoning"], roster["agent7"]["model"]) == (
         "high",
@@ -497,6 +500,15 @@ def test_ssh_up_puts_the_seats_and_the_run_folder_on_the_other_mac(ssh_env, caps
     assert (run / "logbook.md").exists() and (run / "board.md").exists()
     # files, files --write, save-roster: every run-folder write went through the host
     assert (env["tmp"] / "ssh.log").read_text().split() == ["studio"] * 3
+
+
+def test_the_prs_of_an_ssh_run_are_watched_from_its_own_mac(tmp_path, monkeypatch):
+    run, watched = tmp_path / "run", []
+    run.mkdir()
+    monkeypatch.setattr(orchestra, "start_minder", watched.append)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"transport": "cmux", "ssh": "studio", "agents": {}})))
+    assert orchestra.main(["save-roster", "--run", str(run)]) == 0
+    assert watched == [run.resolve()]
 
 
 def test_ssh_dry_run_says_what_would_start_and_changes_nothing(ssh_env, capsys):

@@ -48,7 +48,7 @@ Seats must run Claude through cmux's wrapper: type `claude` in a cmux terminal. 
 
 - A Claude seat, or a busy Codex seat, gets `cmux agent message <surface> --from orchestrator --json -- "<line>"`. After a few seconds `team send` reads the message's state:
   - `delivered` or `read`: fine.
-  - `queued` at an idle seat: exits 1. Its Claude isn't running through the wrapper, or a prompt is waiting on a human. `team peek` it.
+  - `queued` at an idle seat: exits 3 (it was sent; don't send it again). Its Claude isn't running through the wrapper, or a prompt is waiting on a human. `team peek` it.
   - `failed`: exits 1 with the reason, for example messages turned off for that seat.
 - An idle Codex seat, or another harness, gets the line typed: pasted, then Enter as its own call, then its screen read again. `(typed, but it still looks idle)` means `team peek` it; in the Mac run two typed tasks sat unsent for two hours.
 - `team clear <seat>` types `/clear` (`/new` for Codex), because a slash command can't travel as a message. It refuses a busy seat and your own surface; the Mac run typed `/clear` into the orchestrator's own prompt three times. Codex's `/new` and agy's `/clear` open a menu: `clear` presses Enter on it only when the row it wants is highlighted, and otherwise exits 1 `did not finish`, so `team peek` the seat.

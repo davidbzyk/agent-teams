@@ -4,6 +4,40 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+## agent-team 0.10.0 and issue-lanes 0.5.0
+
+**In short**
+
+| Before | Now |
+| --- | --- |
+| Seats were told the rules and could ignore them | A seat that breaks one can't commit, push or move on until it fixes it, and the board shows it in red |
+| A seat could leave its PR and start another ticket | It finishes its own PR first |
+| "Done" meant the seat said so | Someone has to run it and record the run |
+| Servers were left up | A ticket can't be handed back with its server running |
+| Nobody checked what a seat claimed | A second AI does, and puts each mistake on the board. The same one twice stops the seat |
+| Seats spent tokens watching PRs | A script watches them all, and messages a seat only when its PR has news |
+| A seat could end its turn with its PR broken | It is sent back to finish |
+| A seat could merge anything | Its `gh pr merge` needs a commit that passed `board ready` |
+| Keys could show up in a seat's output | In Claude Code, Codex and Pi they are hidden before the model reads them |
+| Only Claude seats had hooks | Every CLI does: Claude, Codex, Grok, Antigravity and Pi |
+| Every review round cost the same | Each round has a cause, and only a seat's own mistakes lower its grade |
+| One grade for all time | This run's grade beside it, and mistakes a seat repeats |
+| A cleared seat lost its place | A handoff line on each ticket tells the next seat where it stands |
+| Giving out work took several messages | One command checks the seat, clears it and sends the ticket |
+
+**In full**
+
+- Holds. A seat that breaks a rule is stopped until it fixes it, and the board page says so in red, under a new "Needs attention" at the top (with questions waiting on the person, PRs nobody is on, PRs on five or more review rounds, and free seats beside ready tickets). The rules: read your ticket's skills before you edit, commit, push, open or merge a PR; finish your own PR before another ticket; no `done` or `ready` on a PR without a real run (`board.py ran <id> <command>`, or the orchestrator's `norun <id> "<why>"`); no server left up in the worktree. The orchestrator or the person stops a seat with `board.py hold <seat> "<why>"` and ends it with `release`; only the person releases the orchestrator.
+- A PR that needs work and has no seat on it comes before any new ticket.
+- Every CLI's seats get the plugin's hooks: Codex, Antigravity and Pi on their launch line, Grok (`cursor-agent`) with the Claude Code plugin. A session is told its seat, who leads, its ticket and which skills to read when it starts (not in Grok, which takes no message there). Tried in real Claude Code and Codex sessions; not yet in Grok, Antigravity or Pi.
+- A second AI (`scripts/checker.py`) checks what a seat said against what it ran, in the background, when it ships something or ends its turn. Each mistake is recorded, shown under "Needs attention", counted on the seat's card and sent to the seat; the same kind again holds it. `board.py wrong <n> "<why>"` strikes a wrong call. It is Haiku on the user's own Claude login, with the list in `skills/mistakes.toml`.
+- `scripts/minder.py` watches the run's PRs, with no AI: one GitHub query a minute, and a message to the seat whose PR has news. A review round is one message, once every bot has finished. Only words from the repo's people and its installed bots are passed on. No seat watches PRs any more; the lanes' `watch` seat keeps the machine and the board.
+- A seat about to end its turn is sent back, once, while its PR has open threads, a conflict or failing checks, or a server of its own is up on a ticket in review.
+- `gh pr merge` is refused unless `board.py ready` passed at the commit named with `--match-head-commit`.
+- Keys, tokens and passwords in a tool's result are hidden before the model reads it (not in Antigravity or Grok, whose hooks cannot change a result, nor in what a failed command printed in Claude Code).
+- `team.py send` exits 3, not 1, when the message went and the seat was not seen to take it.
+- `board.py ran` runs its line with `pipefail`, so `tests | tail` fails when the tests do.
+- `board.py take <id>` by the seat that already holds it prints the ticket again. It was refused with "put it back first", and a seat did.
 - Review rounds are recorded with their cause. `board.py round <ticket> fix|spec|rebase|note|repeat "<line>"` (orchestrator or the person) saves the PR, its head, the seat and the model; only `fix` rounds of the credited seat lower a grade, and a round on GitHub that nobody recorded costs what it did before. The cards show one line per PR with its rounds and causes, this run's grade apart from all time, and a defect class a seat has had on two or more tickets; `board.py cards` lists the PRs with rounds missing.
 - `board.py handoff <ticket> "<line>"` records where a ticket stands, shown under it and to the next seat that takes it. Alone it prints the text of the project's "Pick up here" issue and names started tickets with no handoff; `--seat` prints a seat's history in the run.
 - `team.py assign <seat> <ticket>` makes `board.py take`'s checks, shows the class and rung, clears the seat, and sends one message with the brief, the ticket and its skills. `team.py send --log "<event>"` sends and logs, or does neither.
