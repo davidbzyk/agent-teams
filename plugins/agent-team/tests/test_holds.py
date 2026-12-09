@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tomllib
@@ -338,6 +339,27 @@ def test_a_session_is_told_its_seat_its_skills_and_its_ticket(run, monkeypatch, 
         team_start.main()
         out = json.loads(capsys.readouterr().out)["hookSpecificOutput"]
         assert out["hookEventName"] == "SessionStart" and says in out["additionalContext"]
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Pi's extension runs in Node")
+def test_pi_keeps_a_hidden_result_larger_than_a_mebibyte_whole(tmp_path):
+    (tmp_path / "pi.ts").write_bytes((PLUGIN / "hooks" / "pi.ts").read_bytes())
+    big = 2 * 1024 * 1024  # past Node's default 1 MiB for a child's output
+    (tmp_path / "run").write_text(  # team_after's answer, with every secret in the result hidden
+        "#!/bin/sh\nprintf '%s' '{\"hookSpecificOutput\":{\"updatedToolOutput\":[{\"type\":\"text\",\"text\":\"'\n"
+        f"head -c {big} /dev/zero | tr '\\0' x\nprintf '%s' '\"}}],\"additionalContext\":\"hidden\"}}}}'\n"
+    )
+    (tmp_path / "run").chmod(0o755)
+    (tmp_path / "drive.mjs").write_text(
+        "const { default: install } = await import(process.argv[2]);\n"
+        "const on = {};\ninstall({ on: (name, f) => { on[name] = f; } });\n"
+        "const ctx = { cwd: '/', sessionManager: { getSessionId: () => 's', getSessionFile: () => 'f' } };\n"
+        "const out = on.tool_result({ toolName: 'Bash', input: {}, content: [] }, ctx);\n"
+        "console.log(out.content[0].text.length, out.content[1].text);\n"
+    )
+    r = subprocess.run(["node", tmp_path / "drive.mjs", tmp_path / "pi.ts"], capture_output=True, text=True,
+                       env={**os.environ, "TEAM_RUN": str(tmp_path)})  # fmt: skip
+    assert r.stdout.split() == [str(big), "hidden"], r.stderr[-500:]
 
 
 def test_a_seat_whose_cli_loads_no_plugin_gets_the_hooks_on_its_command_line():
