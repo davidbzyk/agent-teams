@@ -9,6 +9,7 @@ always read, send messages and use the board.
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 from collections.abc import Iterable
 from pathlib import Path
@@ -66,7 +67,7 @@ def opened(tool: str, given: dict[str, Any]) -> list[str]:
     return [
         s
         for s in roles.every()
-        if Path(s).name == name or any(f.endswith(f"{Path(s).name}/SKILL.md") for f in files)
+        if Path(s).name == name or any(Path(f).parts[-2:] == (Path(s).name, "SKILL.md") for f in files)
     ]
 
 
@@ -107,6 +108,6 @@ def left_running(worktree: str, seat: str, run: Path) -> list[str]:
 
 def started_by(pid: str, seat: str, run: Path) -> bool:
     """Whether process `pid` has `seat` and `run` in its environment."""
-    env = output(["ps", "eww", "-o", "command=", "-p", pid]).split()
-    runs = [w.removeprefix("TEAM_RUN=") for w in env if w.startswith("TEAM_RUN=")]
-    return f"TEAM_SEAT={seat}" in env and any(Path(r).resolve() == run for r in runs)
+    env = output(["ps", "eww", "-o", "command=", "-p", pid])
+    found = {k: v for k, v in re.findall(r"(?<!\S)(TEAM_SEAT|TEAM_RUN)=(.*?)(?=\s+\w+=|\s*$)", env)}
+    return found.get("TEAM_SEAT") == seat and Path(found.get("TEAM_RUN", "")).resolve() == run.resolve()

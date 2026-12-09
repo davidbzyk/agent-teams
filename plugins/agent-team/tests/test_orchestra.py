@@ -338,7 +338,7 @@ def test_the_rosters_reasoning_is_what_runs(env, capsys):
     assert "--model claude-opus-5-5 --effort medium" in by["orchestrator"]
     assert by["agent1"].endswith(f"--model claude-opus-5-5 --effort high --name {run.name}-agent1")
     assert by["agent4"].endswith("--model gpt-6.2-sol -c 'model_reasoning_effort=\"low\"'")
-    assert " --model gemini-4-hydrogen-low --add-dir " in by["agent7"]
+    assert by["agent7"].endswith("/hooks/antigravity") and " --model gemini-4-hydrogen-low --add-dir " in by["agent7"]
     roster = json.loads((run / "agents.json").read_text())["agents"]
     assert (roster["agent1"]["reasoning"], roster["agent7"]["model"]) == (
         "high",

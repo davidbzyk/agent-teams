@@ -42,7 +42,7 @@ Each seat's `command` in the roster is yours to edit. The agents run with your o
 | Python | `python3` 3.14 or newer on your PATH (the macOS system Python is too old) | `/usr/bin/python3` 3.14 or newer |
 | Record | Homebrew `postgresql@18` and `psql` for the Mac's default lineup, or [files](docs/mac.md#running-on-files-instead); issue lanes always use files | Postgres, installed by `launch/server --setup-db` (needs `sudo` and `apt-get`) |
 | Board | served on 127.0.0.1; issue lanes serve theirs on the tailnet when Tailscale runs | Tailscale, since the board is served on the tailnet only |
-| Other tools | `git`, `gh` (logged in); `tmux` for issue lanes and alert triage, which type into their sessions with it | `git`, `gh`, `jq`, `zsh` at `/usr/bin/zsh`; `ssh` from the Mac for the Mac view |
+| Other tools | `git`, `gh` (logged in); `tmux` for issue lanes and alert triage, which type into their sessions with it | `git`, `gh`, `jq`, `lsof` (to see the servers a seat left up), `zsh` at `/usr/bin/zsh`; `ssh` from the Mac for the Mac view |
 | Agent CLIs | whichever the roster names: `claude`, `codex`, `agy`, `cursor-agent`, `pi` | the same |
 
 The scripts use only the Python standard library. Postgres is reached through `psql`. The Mac and lanes launchers refuse to start when a roster names a CLI that is not on your PATH; [drop it from the lineup](#drop-a-cli-you-dont-have) first.
@@ -228,6 +228,8 @@ Seats are named by `model_window`. The orchestrator assigns each ticket to a sea
 
 Every roster starts its seats without a tool that starts other agents: Claude seats run with `--disallowedTools Agent,Workflow` and Codex seats with `-c agents.enabled=false`. Antigravity (`agy`) has no such switch, so for its seats the hook below is the guard. The one local review per ticket is `scripts/review.py <id>`. When the run's `team.toml` sets `review_command` (a shell command; only the orchestrator writes that file), review.py runs it in the ticket's worktree in place of the built-in Sonnet review, so a repo whose pre-push hook wants the receipt its own review command writes gets it. The command is sent no diff and reads its own; `--base` only feeds review.py's empty-diff check. `review_commands` names one per CLI (`codex = "..."`), which comes first.
 
+## What the plugin enforces
+
 ### Hooks
 
 Hooks are scripts a seat's CLI runs at set moments, so a rule does not depend on the seat remembering it. They act only in a session with `TEAM_RUN` set, which the launchers export in every seat; anywhere else they do nothing. The plugin needs no other plugin or skill.
@@ -245,8 +247,8 @@ Each CLI gets them its own way, and the launchers do it. Nothing is installed.
 | --- | --- | --- |
 | Claude Code | with the plugin | hiding secrets in what a failed command printed: it takes a changed result only from a tool that worked |
 | Codex | `hooks/codex` adds them to its launch line | |
-| Grok (`cursor-agent`) | it loads the Claude Code plugin | the message at the start of a session; hiding secrets: it takes no change to a result |
-| Antigravity (`agy`) | `--add-dir hooks/antigravity` | hiding secrets: it does not show a hook the result |
+| Grok (`cursor-agent`) | it loads the Claude Code plugin | the message at the start of a session; hiding secrets: a hook cannot change the tool's result |
+| Antigravity (`agy`) | `--add-dir hooks/antigravity` | hiding secrets: a hook is not given the tool's result |
 | Pi | `-e hooks/pi.ts` | |
 
 They have been tried in real Claude Code and Codex sessions. For Grok, Antigravity and Pi they are written from each CLI's documentation and not yet tried.
@@ -280,7 +282,7 @@ A seat that breaks one of these rules is held until it fixes it. A hold is recor
 
 A PR that needs work and has no seat on it also comes before any new ticket.
 
-The hook reads commands and edit tools: a file changed by a shell command is not refused, but its commit and push are. A board or a GitHub that cannot be read refuses nothing.
+The hook reads commands and edit tools: a file changed by a shell command is not refused, but its commit and push are. What a script file does when a seat runs it is not read, and not refused. A board or a GitHub that cannot be read refuses nothing.
 
 ### Assigning, handing off and reopening
 
@@ -345,9 +347,10 @@ To stop a team: close the `Mac Orchestra` workspace. For the lanes, closing a ta
 | `lineups/` | the lineups and rosters above |
 | `scripts/orchestra.py` | starts a lineup as cmux tabs (`up`); rereads tab ids (`roster`) |
 | `bin/board`, `bin/team`, `scripts/with-python` | `board.py` and `team.py` on Python 3.14 or newer |
-| `scripts/board.py` | the board: add, take, note, put, block, done, reopen, ran, hold, release, wrong, handoff, round, outcome, regression, backfill, grade, finding, ruling, reassign, size, ready, comment, show, cards, recover |
+| `scripts/board.py` | the board: add, take, note, put, block, done, reopen, ran, norun, hold, release, wrong, handoff, round, outcome, regression, backfill, grade, finding, ruling, reassign, size, ready, comment, show, cards, recover |
 | `scripts/review.py` | the one local review of a ticket's diff before its first push (built-in Sonnet, or the run's `review_command` or `review_commands`) |
 | `hooks/`, `scripts/shell_commands.py`, `scripts/secrets_hidden.py` | the team-run hooks, for every CLI |
+| `scripts/holds.py` | the rules a seat is held by |
 | `scripts/checker.py`, `scripts/transcript.py`, `skills/mistakes.toml` | the second AI, how it reads each CLI's sessions, and the mistakes it looks for |
 | `scripts/minder.py` | watches the run's PRs and messages their seats |
 | `scripts/team.py` | the seats: roster, status, assign, send, clear, peek, inbox, log, ledger |

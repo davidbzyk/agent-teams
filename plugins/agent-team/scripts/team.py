@@ -45,7 +45,7 @@ agent message (`cmux agent message SURFACE --from NAME --json -- TEXT`, the text
 no stdin `-`), which its own hooks deliver, never by typing, so a draft in its prompt is safe. An
 idle Claude wakes for it; a busy one takes it at its next step. After $TEAM_VERIFY_WAIT seconds
 (default 3) send reads the message's state from `cmux agent inbox`: delivered or read is fine;
-still queued at an idle seat exits 1 (its Claude is not running through cmux's wrapper, or a
+still queued at an idle seat exits 3 (its Claude is not running through cmux's wrapper, or a
 permission or question prompt is open); failed exits 1 with the reason. A busy codex seat gets a
 message too (it takes it when its turn stops); an idle codex, and any other harness, gets the line
 typed (`cmux send --paste`, then `cmux send-key enter` as its own call, then its screen is read

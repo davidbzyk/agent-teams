@@ -173,6 +173,7 @@ import holds
 import human
 import pg
 import roles
+import secrets_hidden
 import store
 import team
 
@@ -726,7 +727,8 @@ def replaced(run: Path, data: dict[str, Any]) -> bool:
             other = json.loads(path.read_text())
         except (OSError, ValueError):
             continue
-        if isinstance(other, dict) and other.get("workspace_title") == data.get("workspace_title"):
+        title = data.get("workspace_title")
+        if isinstance(other, dict) and title and other.get("workspace_title") == title:
             return True
     return False
 
@@ -998,9 +1000,10 @@ def change(
 
 
 def event(seat: str, op: str, tid: str, **fields: Any) -> dict[str, Any]:
-    """One event; fields that are None, empty, or False are left out (0 is kept: `0 == False`)."""
+    """One event; fields that are None, empty, or False are left out (0 is kept: `0 == False`). The
+    record is shown on the board and kept, so a secret in it is hidden."""
     return {"ts": now(), "by": seat, "op": op, "id": tid} | {
-        k: v
+        k: secrets_hidden.hide(v)
         for k, v in fields.items()
         if not (v is None or v is False or (isinstance(v, (str, list)) and not v))
     }

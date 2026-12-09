@@ -27,10 +27,13 @@ def check(run: Path, seat: str, call: calls.Call) -> None:
         return
     script = Path(__file__).resolve().parents[1] / "scripts" / "checker.py"
     argv = [sys.executable, str(script), "--run", str(run), "--seat", seat, "--session", call.session, call.transcript]
-    (run / "locks").mkdir(exist_ok=True)
     env = {k: v for k, v in os.environ.items() if k != "BOARD_LOCK_WAIT"}  # the hook's own time limit
-    with (run / "locks" / "checker.log").open("a") as log:
-        subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=env, start_new_session=True)
+    try:
+        (run / "locks").mkdir(exist_ok=True)
+        with (run / "locks" / "checker.log").open("a") as log:
+            subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=env, start_new_session=True)
+    except OSError as e:  # the hook that asked has more to do
+        print(f"the second AI did not start: {e}", file=sys.stderr)
 
 
 def main() -> int:

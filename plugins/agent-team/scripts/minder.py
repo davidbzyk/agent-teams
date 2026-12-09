@@ -3,11 +3,13 @@
 
   minder.py --run RUN_DIR [--once]
 
-Every minute it reads all the run's open PRs from GitHub in one query, about 4 of the 5,000 points an
-hour GitHub gives an account. No model runs. It messages the seat whose PR it is, once for each:
+Every minute it reads all the run's open PRs from GitHub in one query, which costs about 4 of the 5,000
+points GitHub gives an account each hour; a PR in a review round, or clean and not yet ready, costs a
+few more. No model runs. It messages the seat whose PR it is, once for each:
 
   - a review round: every new thread in one message, with what the reviewers wrote, once every review
-    bot has finished at the head (or twenty minutes after the first thread, if one never does);
+    bot has finished at the head (or twenty minutes after the first thread, if one never does), and
+    again after a push that left one open, or a reviewer who opened it again;
   - a comment or review by a person of the repo. Anyone can write on a public repo's PR, and what
     reaches a seat instructs it, so a stranger's words are not passed on;
   - checks that failed, or a conflict with its base, at the PR's head;
@@ -48,6 +50,7 @@ ROUND = 1200  # seconds a new thread waits for the bots still reviewing: one hun
 SHOWN = 1500  # characters of a thread or comment in the message
 RED = ("FAILURE", "ERROR")
 THREAD = "review threads are open: fix every valid one in one push"
+STILL = "review threads are still open: answer and resolve each"
 OPEN_PRS = (  # one line: gh passes it as a field. A list inside a list here costs 100 points, not 4
     "query($owner: String!, $name: String!, $after: String) { repository(owner: $owner, name: $name) {"
     " defaultBranchRef { name target { ... on Commit { oid statusCheckRollup { state } } } }"
@@ -79,10 +82,12 @@ def insider(c: dict[str, Any]) -> bool:
 
 def news(pr: dict[str, Any], told: set[str]) -> dict[str, str]:
     """What the seat of open PR `pr` has not been told: key -> sentence. A thread's or a comment's key
-    is its GitHub id; the rest are about the PR's head, so a push makes them news again."""
+    is its GitHub id; the rest are about the PR's head, so a push makes them news again, as it does a
+    thread that is still open (ID@HEAD)."""
     head = pr["headRefOid"]
     tips = pr["commits"]["nodes"]
-    now = {t["id"]: THREAD for t in pr["reviewThreads"]["nodes"] if not t["isResolved"]}
+    threads = [t["id"] for t in pr["reviewThreads"]["nodes"] if not t["isResolved"]]
+    now = {f"{i}@{head}" if i in told else i: STILL if i in told else THREAD for i in threads}
     for c in pr["comments"]["nodes"] + pr["reviews"]["nodes"]:
         if c["body"] and not c["viewerDidAuthor"] and insider(c):
             now[c["id"]] = "a person commented"
@@ -120,9 +125,9 @@ def age(key: str, cwd: str) -> float:
 def in_round(new: dict[str, str], pr: dict[str, Any], cwd: str) -> dict[str, str]:
     """`new` without its threads while a bot is still reviewing: a seat gets a round in one message."""
     threads = [k for k, text in new.items() if text == THREAD]  # the oldest first
-    if not threads or age(threads[0], cwd) >= ROUND or reviewed(pr["number"], cwd):
+    if not {THREAD, STILL} & set(new.values()) or (threads and age(threads[0], cwd) >= ROUND) or reviewed(pr["number"], cwd):
         return new
-    return {k: text for k, text in new.items() if text != THREAD}
+    return {k: text for k, text in new.items() if text not in (THREAD, STILL)}
 
 
 def words(key: str, cwd: str) -> str:
@@ -236,11 +241,12 @@ def look_in(
         to = owner if owner in here and ready not in new else "orchestrator"
         whose = "" if to == owner else f" ({owner}'s)"
         text = f"PR {t['pr']} ({t['id']}){whose}: {'; '.join(dict.fromkeys(new.values()))}."
-        written = [words(k, cwd) for k in new if " " not in k]
+        written = [words(k.partition("@")[0], cwd) for k in new if " " not in k]
         full = "\n\n".join([text, *written, *(["Check each against the code before you act on it."] if written else [])])
         if send(run, to, full):
-            record(run, "pr", text, keys=list(new), about=t["id"], for_seat=to)
-            told.update(new)  # another ticket may be on the same PR
+            keys = [*new, *(f"{k}@{pr['headRefOid']}" for k, text_ in new.items() if text_ == THREAD)]
+            record(run, "pr", text, keys=keys, about=t["id"], for_seat=to)
+            told.update(keys)  # another ticket may be on the same PR
 
 
 def tell(run: Path) -> None:
@@ -273,8 +279,8 @@ def complain(text: str) -> None:
 
 
 def trunk(run: Path, repo: str, ref: dict[str, Any], events: list[dict[str, Any]]) -> None:
-    """Record and report when a repo's default branch breaks, and when it passes again. Checks still
-    running say nothing."""
+    """Report when a repo's default branch breaks, and record that and when it passes again. Checks
+    still running say nothing."""
     state = board.rollup(ref.get("target"))
     if state not in (*RED, "SUCCESS"):
         return
@@ -293,9 +299,9 @@ def nag(run: Path) -> None:
     tickets = board.fold(events)
     for seat, rules in board.holds_now(run, events).items():
         t = tickets.get(str((rules.get("running") or {}).get("about")))
-        if t is None or not board.workdir(t):
+        if t is None:
             continue
-        up = holds.left_running(t["worktree"], seat, run)
+        up = holds.left_running(t["worktree"], seat, run) if board.workdir(t) else []
         if not up:
             board.rule(run, seat, "running", None)
         else:

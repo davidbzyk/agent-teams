@@ -136,51 +136,45 @@ def check(run: Path, seat: str, session: str, path: Path) -> None:
     with (run / "locks" / f"check-{seat}.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         events = board.read_events(run)[0]
-        ends = [e["to"] for e in events if e["op"] == "check" and e.get("session") == session]
+        ends = [
+            e["to"]
+            for e in events
+            if e["op"] == "check" and e["for_seat"] == seat and (e.get("session") or "") == session
+        ]
         start = ends[-1] if ends else 0
-        part, end = transcript.read(path, start)
-        if not any(what in ("said", "ran") for what, _ in part):
-            return
-        before = shown(transcript.read(path)[0][: -len(part)]) if start else ""
+        before = shown([e for new, end in transcript.lines(path) if end <= start for e in new])
         tickets = board.fold(events)
         taken = [t for t in tickets.values() if t["state"] == "taken" and t["seat"] == seat]
         t = taken[0] if taken else board.in_review(tickets).get(seat)
-        past = [str(e["text"]) for e in board.mistakes(run, events) if e["for_seat"] == seat]
+        past = [str(e["text"]) for e in board.mistakes(run, events) if e["for_seat"] == seat and e["told"]]
         about = f"{t['id']}: {t['title']} (PR {t['pr'] or 'none yet'})" if t else ""
-        got: dict[str, dict[str, str]] = {}  # one of a kind
-        for piece in map(shown, parts(part)):
-            for m in found(before, piece, about, past):
-                got.setdefault(m["kind"], m)
-            before = f"{before}\n{piece}"
-        text = f"checked: {board.plural(len(got), 'mistake')}"
-        new = [board.event("checker", "check", board.NO_TICKET, for_seat=seat, session=session, to=end, text=text)]
-        for m in got.values():
-            text = " ".join(f"{m['kind']}: {m['what']}".split())
-            about = t["id"] if t else None
-            new.append(board.event("checker", "mistake", board.NO_TICKET, for_seat=seat, about=about, text=text, **m))
-        board.change(run, lambda _: new)
-        if got:
-            hold(run, seat)
-            minder.tell(run)
+        made: set[str] = set()  # one of a kind
+        for part, end in transcript.pieces(path, start, PART):
+            if not any(what in ("said", "ran") for what, _ in part):
+                continue
+            got = [m for m in found(before, shown(part), about, past) if m["kind"] not in made]
+            made |= {m["kind"] for m in got}
+            before = f"{before}\n{shown(part)}"
+            save(run, seat, session, end, t["id"] if t else None, got)
+            if got:
+                hold(run, seat)
+                minder.tell(run)
 
 
-def parts(whole: list[tuple[str, str]]) -> list[list[tuple[str, str]]]:
-    """A session in pieces one reading takes, each from a message to the seat on where it can."""
-    out: list[list[tuple[str, str]]] = [[]]
-    size = 0
-    for what, text in whole:
-        if out[-1] and (size + len(text) > PART or size > PART / 4 and what == "told"):
-            out.append([])
-            size = 0
-        out[-1].append((what, text))
-        size += len(text)
-    return out
+def save(run: Path, seat: str, session: str, end: int, about: str | None, got: list[dict[str, str]]) -> None:
+    """Record that a session is checked to byte `end`, with the mistakes found."""
+    text = f"checked: {board.plural(len(got), 'mistake')}"
+    new = [board.event("checker", "check", board.NO_TICKET, for_seat=seat, session=session, to=end, text=text)]
+    for m in got:
+        text = " ".join(f"{m['kind']}: {m['what']}".split())
+        new.append(board.event("checker", "mistake", board.NO_TICKET, for_seat=seat, about=about, text=text, **m))
+    board.change(run, lambda _: new)
 
 
 def try_on(path: Path) -> None:
     before, counts = "", Counter()
-    pieces = parts(transcript.read(path)[0])
-    for i, part in enumerate(pieces, 1):
+    pieces = list(transcript.pieces(path, 0, PART))
+    for i, (part, _) in enumerate(pieces, 1):
         new = shown(part)
         for m in found(before, new):
             counts[m["kind"]] += 1

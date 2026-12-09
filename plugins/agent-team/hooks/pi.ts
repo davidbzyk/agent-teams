@@ -1,11 +1,11 @@
 // The team's hooks in a Pi seat, which takes extensions instead of hook commands: pi -e pi.ts
-// Each handler calls the same script the other CLIs run, with Claude Code's names.
+// Each handler calls the same script the other CLIs run.
 import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const RUN = join(dirname(fileURLToPath(import.meta.url)), "run");
-const TOOLS: Record<string, string> = { bash: "Bash", read: "Read", edit: "Edit", write: "Write" };
+
 
 function hook(script: string, ctx: any, more: object = {}): any {
   const input = JSON.stringify({
@@ -15,26 +15,23 @@ function hook(script: string, ctx: any, more: object = {}): any {
     ...more,
   });
   const ran = spawnSync(RUN, [script], { input, encoding: "utf8", timeout: 30000 });
-  try {
-    return JSON.parse(ran.stdout);
-  } catch {
-    return {}; // it had nothing to say
-  }
+  if (ran.status !== 0) throw new Error(`${script} did not run: ${ran.error ?? ran.stderr}`); // Pi then blocks the tool
+  return ran.stdout ? JSON.parse(ran.stdout) : {}; // or it had nothing to say
 }
 
 export default function (pi: any) {
   if (!process.env.TEAM_RUN) return;
   let told = false;
   let again = false;
-  const tool = (event: any) => ({ tool_name: TOOLS[event.toolName] ?? event.toolName, tool_input: event.input });
+  const tool = (event: any) => ({ tool_name: event.toolName, tool_input: event.input });
 
   pi.on("session_compact", () => { told = false; });
 
   pi.on("before_agent_start", (_event: any, ctx: any) => {
     again = false;
     if (told) return;
-    told = true;
     const text = hook("team_start.py", ctx).hookSpecificOutput?.additionalContext;
+    told = true;
     if (text) return { message: { customType: "agent-team", content: text, display: true } };
   });
 

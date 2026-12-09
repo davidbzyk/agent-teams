@@ -7,6 +7,7 @@ import json
 import os
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -93,6 +94,7 @@ def test_naming_a_skill_is_not_reading_it(command):
     path = roles.SKILLS / "everyone/seat-basics/SKILL.md"
     assert holds.opened("Bash", {"command": command.format(path)}) == []
     assert holds.opened("Bash", {"command": f"cd / && sed -n 1,200p {path}"}) == ["everyone/seat-basics"]
+    assert holds.opened("Read", {"file_path": "/x/old-seat-basics/SKILL.md"}) == []
 
 
 def test_a_seat_with_no_ticket_is_not_held_and_the_orchestrator_reads_its_own(run, hook):
@@ -108,6 +110,10 @@ def test_a_seat_with_no_ticket_is_not_held_and_the_orchestrator_reads_its_own(ru
         ("gh pr create --fill", True),
         ("gh pr merge 7 --squash", True),
         ("/x/bin/team assign agent1 T1", True),
+        ("python3 /x/team.py assign agent1 T1", True),
+        ("git --no-pager push", True),
+        ("git --git-dir /x -c a=b commit -m x", True),
+        ("git --no-pager log push", False),
         ("git status", False),
         ("gh pr view 7", False),
         ("/x/bin/team send orchestrator 'git push'", False),
@@ -273,7 +279,10 @@ def test_a_seat_stops_its_servers_before_it_puts_a_ticket_back(run, monkeypatch,
 
 
 def test_only_a_server_the_seat_itself_started_in_its_worktree_counts(run, monkeypatch, tmp_path):
-    env = {"1": f"node TEAM_SEAT=agent2 TEAM_RUN={run}", "2": "node", "3": f"node TEAM_SEAT=agent2 TEAM_RUN={run}"}
+    link = tmp_path / "a run"  # a path with a space, by a link
+    link.symlink_to(run)
+    mine = f"node x.js TEAM_SEAT=agent2 TEAM_RUN={link} HOME=/x"
+    env = {"1": mine, "2": "node", "3": mine}
     cwd = {"1": tmp_path / "wt" / "web", "2": tmp_path / "wt", "3": tmp_path / "wt-other"}
 
     def output(argv):
@@ -319,6 +328,7 @@ def test_a_session_is_told_its_seat_its_skills_and_its_ticket(run, monkeypatch, 
     capsys.readouterr()
     monkeypatch.setenv("TEAM_RUN", str(run))
     for seat, says in (("agent2", "everyone/seat-basics/SKILL.md"), ("agent2", "Your ticket is T1: work 1"),
+                       ("agent2", "builder/review-findings/SKILL.md"),
                        ("orchestrator", "You lead this run")):  # fmt: skip
         monkeypatch.setenv("TEAM_SEAT", seat)
         monkeypatch.setattr(sys, "stdin", io.StringIO("{}"))
@@ -337,6 +347,29 @@ def test_a_seat_whose_cli_loads_no_plugin_gets_the_hooks_on_its_command_line():
     for command in ("claude --model x", "cursor-agent"):  # they load the plugin
         assert "hooks" not in line(command)
     assert json.loads((PLUGIN / "hooks/antigravity/.agents/hooks.json").read_text())
+
+
+def test_codex_runs_the_hooks_whatever_folder_the_plugin_is_in(tmp_path):
+    folder = tmp_path / "O'Brien \"x\""
+    folder.mkdir()
+    (folder / "codex").write_text((PLUGIN / "hooks/codex").read_text())
+    (folder / "run").write_text('#!/bin/sh\necho "ran $1"\n')
+    (folder / "run").chmod(0o755)
+    said = subprocess.run(["bash", str(folder / "codex"), "printf", "%s\\n"], capture_output=True, text=True, check=True)
+    lines = [x for x in said.stdout.splitlines() if x != "-c"]
+    hooks = tomllib.loads("\n".join(lines))["hooks"]
+    command = hooks["Stop"][0]["hooks"][0]["command"]
+    assert subprocess.run(["sh", "-c", command], capture_output=True, text=True).stdout == "ran team_stop.py\n"
+
+
+@pytest.mark.parametrize(("hook_", "code"), [("team_guard.py", 2), ("team_stop.py", 1)])
+def test_with_no_python_a_guarded_call_is_refused_and_a_turn_still_ends(tmp_path, hook_, code):
+    for name in ("hooks", "scripts"):
+        (tmp_path / name).mkdir()
+    (tmp_path / "hooks/run").write_text((PLUGIN / "hooks/run").read_text())
+    (tmp_path / "scripts/with-python").write_text("#!/bin/sh\nexit 2\n")
+    (tmp_path / "scripts/with-python").chmod(0o755)
+    assert subprocess.run(["bash", str(tmp_path / "hooks/run"), hook_]).returncode == code
 
 
 # ------------------------------------------------------------------------------ every CLI's hook calls
@@ -438,6 +471,41 @@ def test_a_secret_is_hidden_in_a_result_of_any_shape(monkeypatch):
     }
     plain = {"stdout": "commit 3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39, task-runner-for-the-long-named-thing"}
     assert secrets_hidden.hide(plain) == plain
+    assert secrets_hidden.hide({KEY: 1}) == {"[secret hidden]": 1}
+
+
+BEGIN, BODY = "-----BEGIN PGP PRIVATE " + "KEY BLOCK-----\n", "q1W2" * 20
+
+
+@pytest.mark.parametrize(
+    ("text", "left"),
+    [
+        (f"{BEGIN}Version: 1\n\n{BODY}\n-----END PGP PRIVATE " + "KEY BLOCK----- x", "[secret hidden] x"),
+        (BEGIN + BODY, "[secret hidden]"),  # cut off
+        (f"{BEGIN}is how one starts.", f"{BEGIN}is how one starts."),
+        ("aws_secret_access_key = " + "q1W2/" * 8, "aws_secret_access_key = [secret hidden]"),
+        ('"SecretAccessKey": "' + "q1W2/" * 8 + '"', '"SecretAccessKey": "[secret hidden]"'),
+        ("redis://:" + "hunter2@h", "redis://:[secret hidden]@h"),
+    ],
+)
+def test_keys_and_passwords_in_other_shapes_are_hidden(text, left):
+    assert secrets_hidden.hide(text) == left
+
+
+def test_a_secret_on_a_run_command_is_not_put_on_the_record(run):
+    started(run)
+    b(run, "note", "T1", "here", "--worktree", str(run), "--seat", "agent2")
+    assert b(run, "--seat", "agent2", "ran", "T1", "echo", KEY) == 0
+    assert KEY not in json.dumps(board.read_events(run)[0])
+
+
+def test_a_second_ai_that_cannot_start_stops_no_hook(run, heard, monkeypatch, tmp_path):
+    (run / "locks" / "checker.log").parent.mkdir(exist_ok=True)
+    (run / "locks" / "checker.log").mkdir()
+    (tmp_path / "s.jsonl").touch()
+    body = {"session_id": "s1", "transcript_path": str(tmp_path / "s.jsonl"), "tool_name": "Bash",
+            "tool_input": {"command": "git push"}, "tool_response": KEY}  # fmt: skip
+    assert heard(team_after.main, body)["hookSpecificOutput"]["updatedToolOutput"] == "[secret hidden]"
 
 
 @pytest.mark.parametrize("login", ["{user}:{password}", "u:${DB_PASSWORD}", "u:<password>", "app:app", "u:password", "%s:%s", "u:$DB_PASSWORD", "u:***", "u:%(pw)s"])
@@ -615,6 +683,31 @@ def test_a_long_turn_is_read_to_its_start(run, second, monkeypatch):
     assert [sum(f"line {i} " in n for n in new) for i in range(4)] == [1, 1, 1, 1]
 
 
+def test_a_piece_that_failed_is_read_again_and_the_ones_before_it_are_not(run, second, monkeypatch):
+    started(run)
+    monkeypatch.setattr(checker, "PART", 100)
+    read = []
+
+    def found(before, new, about, past):
+        read.append(new.split()[2])
+        if new.startswith("SAID: line 2") and read.count("2") == 1:
+            raise board.BoardError("no answer")
+        return []
+
+    monkeypatch.setattr(checker, "found", found)
+    said = [{"type": "assistant", "message": {"role": "assistant", "content": f"line {i} {'x' * 60}"}} for i in range(4)]
+    with pytest.raises(board.BoardError):
+        second(rows=said)
+    second(rows=({"type": "x"},))
+    assert read == ["0", "1", "2", "2", "3"]
+
+
+def test_what_a_seat_said_is_read_whole(run, second):
+    started(run)
+    second(rows=({"message": {"role": "assistant", "content": f"{'x' * 5000} All tests pass. {'y' * 5000}"}},))
+    assert "All tests pass." in second.asked[-1]
+
+
 def test_the_second_ai_is_sent_no_secret(run, second):
     started(run)
     got = [{"type": "tool_result", "content": f"{'x' * 680} {KEY} {'z' * 2000}"}]  # cut in the middle of the key
@@ -680,6 +773,17 @@ def test_a_seat_hears_what_is_new_on_its_pr_once(look):
     assert "its checks failed; it conflicts with its base" in text
     assert look() == []
     assert look(headRefOid="def")  # a push that fixed neither
+
+
+def test_a_thread_still_open_after_a_push_is_news_once_the_bots_have_finished(look):
+    assert look(reviewThreads=OPEN_THREAD) and not look()
+    look.reviewed = False
+    look.age = minder.ROUND
+    assert look(headRefOid="def") == []
+    look.reviewed = True
+    ((_, text),) = look()
+    assert "still open" in text and "what T_a says" in text
+    assert look() == []
 
 
 def test_a_bot_that_never_finishes_holds_a_round_up_only_so_long(look):

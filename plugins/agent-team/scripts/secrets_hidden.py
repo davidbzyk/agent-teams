@@ -22,17 +22,20 @@ TOKENS = re.compile(
     r"|(?:sk|rk)_live_[A-Za-z0-9]{16,}"  # Stripe
     r"|lin_api_[A-Za-z0-9]{30,}|hf_[A-Za-z0-9]{30,}|npm_[A-Za-z0-9]{30,}"  # Linear, Hugging Face, npm
     r"|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})"  # JWT
-    r"|-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----",
+    # a private key, or the start of one that was cut off
+    r"|-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----"
+    r"(?:.*?-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|(?:\\n|[A-Za-z0-9+/=\s]){60,})"
+    r"|(?i:(?<=secret_access_key)|(?<=secretaccesskey))(?P<is>[\"']?\s*[=:]\s*[\"']?)[A-Za-z0-9/+=]{40}",
     re.DOTALL,
 )
 PASSWORD = re.compile(  # scheme://user:password@host
-    r"(\b[a-z][a-z0-9+.-]*://([^\s:/@]+):)"
+    r"(\b[a-z][a-z0-9+.-]*://([^\s:/@]*):)"
     r"(?!(?:\2|password|passwd|pass|pw|secret|\*+"  # an example, or a place for one, and nothing more
     r"|\$?\{[^\s@{}]*\}|<[^\s@<>]*>|(?-i:\$[A-Z_][A-Z0-9_]*)|%s|%\(\w+\)s)@)"
     r"[^\s@/]+(@)(?!sha256:)",  # docker://image:tag@sha256:... is no login
     re.IGNORECASE,
 )
-NAMED = re.compile(r"(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)$")
+NAMED = re.compile(r"(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)$", re.IGNORECASE)
 
 
 def own() -> list[str]:
@@ -47,11 +50,11 @@ def hide(value: Any) -> Any:
     if isinstance(value, str):
         for secret in own():
             value = value.replace(secret, HIDDEN)
-        return PASSWORD.sub(rf"\1{HIDDEN}\3", TOKENS.sub(HIDDEN, value))
+        return PASSWORD.sub(rf"\1{HIDDEN}\3", TOKENS.sub(lambda m: (m["is"] or "") + HIDDEN, value))
     if isinstance(value, list):
         return [hide(v) for v in value]
     if isinstance(value, dict):
-        return {k: hide(v) for k, v in value.items()}
+        return {hide(k): hide(v) for k, v in value.items()}
     return value
 
 

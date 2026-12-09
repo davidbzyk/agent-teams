@@ -10,15 +10,15 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 | Before | Now |
 | --- | --- |
-| Seats were told the rules and could ignore them | A seat that breaks one is stopped until it fixes it, and the board shows it in red |
+| Seats were told the rules and could ignore them | A seat that breaks one can't commit, push or move on until it fixes it, and the board shows it in red |
 | A seat could leave its PR and start another ticket | It finishes its own PR first |
 | "Done" meant the seat said so | Someone has to run it and record the run |
 | Servers were left up | A ticket can't be handed back with its server running |
 | Nobody checked what a seat claimed | A second AI does, and puts each mistake on the board. The same one twice stops the seat |
 | Seats spent tokens watching PRs | A script watches them all, and messages a seat only when its PR has news |
 | A seat could end its turn with its PR broken | It is sent back to finish |
-| Anything could be merged | Only a commit that passed `board ready` |
-| Keys could show up in a seat's output | They are hidden before the model reads them |
+| A seat could merge anything | Its `gh pr merge` needs a commit that passed `board ready` |
+| Keys could show up in a seat's output | In Claude Code, Codex and Pi they are hidden before the model reads them |
 | Only Claude seats had hooks | Every CLI does: Claude, Codex, Grok, Antigravity and Pi |
 | Every review round cost the same | Each round has a cause, and only a seat's own mistakes lower its grade |
 | One grade for all time | This run's grade beside it, and mistakes a seat repeats |

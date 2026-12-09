@@ -2,7 +2,7 @@
 
 Claude Code, Codex, Grok (`cursor-agent`), Antigravity (`agy`) and Pi each call a hook with the same
 facts under other names. The team's hooks know Claude Code's names; this file knows the rest. Pi has
-no hook commands, so pi.ts calls the hooks with Claude Code's names.
+no hook commands, so pi.ts calls the hooks.
 """
 
 from __future__ import annotations

@@ -49,6 +49,8 @@ HEADLESS = {
 }
 
 
+# git's options, before its verb, that take a value
+GIT_VALUES = ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--attr-source")
 # `gh pr merge`'s options that take a value
 MERGE_VALUES = ("-b", "--body", "-F", "--body-file", "-t", "--subject", "-A", "--author-email")
 
@@ -70,6 +72,16 @@ def headless(text: str) -> str | None:
     return None
 
 
+def git(words: list[str]) -> tuple[list[str], list[str]]:
+    """A git command line's words from its verb on, and the folders its `-C` options name."""
+    rest, dirs = words[1:], []
+    while rest and rest[0].startswith("-"):
+        if rest[0] == "-C":
+            dirs += rest[1:2]
+        rest = rest[2:] if rest[0] in GIT_VALUES else rest[1:]
+    return rest, dirs
+
+
 def push_dirs(text: str, cwd: str) -> list[str]:
     """The directory each `git push` in `text` runs in: `cwd`, moved by every `cd` or `pushd`
     before it in the same shell (a subshell's `cd` ends with it) and by the push's own `git -C`. A
@@ -88,12 +100,11 @@ def push_dirs(text: str, cwd: str) -> list[str]:
             continue
         if name != "git":
             continue
-        rest, at = w[1:], here[scope]
-        while rest and rest[0] in ("-C", "-c"):
-            if rest[0] == "-C" and len(rest) > 1:
-                at = at / Path(rest[1]).expanduser()
-            rest = rest[2:]
-        if rest and rest[0] == "push":
+        rest, dirs = git(w)
+        at = here[scope]
+        for d in dirs:
+            at = at / Path(d).expanduser()
+        if rest[:1] == ["push"]:
             out.append(str(at))
     return out
 
@@ -114,13 +125,11 @@ def ships(text: str) -> bool:
     """Whether a command line commits, pushes, opens or merges a PR, or assigns a ticket."""
     for w, _ in simple_commands(text):
         name, rest = Path(w[0]).name, w[1:]
-        while name == "git" and rest and rest[0] in ("-C", "-c"):
-            rest = rest[2:]
-        if name == "git" and rest[:1] in (["commit"], ["push"]):
+        if name == "git" and git(w)[0][:1] in (["commit"], ["push"]):
             return True
         if name == "gh" and no_repo(rest)[:2] in (["pr", "create"], ["pr", "merge"]):
             return True
-        if name in ("team", "team.py") and "assign" in rest:
+        if any(Path(x).name in ("team", "team.py") for x in w[:2]) and "assign" in rest:  # or python3 team.py
             return True
     return False
 
@@ -244,13 +253,14 @@ def main() -> int:
             f"`{cli}` starts a headless agent, which a team run does not use. The one local "
             "review per ticket is `python3 <plugin>/scripts/review.py <ticket>`.",
         )
+    why = None
     try:
         why = not_ready(Path(run), text)
         for where in push_dirs(text, call.cwd):
             held_by = stopped_branch(Path(run), where)
             why = why or (f"push refused: {held_by}" if held_by else None)
-    except UNREADABLE:
-        return 0
+    except UNREADABLE:  # what it refused before that still is
+        pass
     return calls.deny(call, why) if why else 0
 
 

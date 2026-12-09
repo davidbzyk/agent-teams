@@ -4,8 +4,11 @@
 # here because a launch line is typed into a terminal, and macOS cuts a typed line at 1,024 characters.
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 hooks=()
+run=$(printf '%q' "$here/run") # quoted for the shell, then for TOML
+run=${run//\\/\\\\}
+run=${run//\"/\\\"}
 add() { # add EVENT SCRIPT MATCHER
-    hooks+=(-c "hooks.$1=[{matcher=\"$3\",hooks=[{type=\"command\",command='\"$here/run\" $2',timeout=30}]}]")
+    hooks+=(-c "hooks.$1=[{matcher=\"$3\",hooks=[{type=\"command\",command=\"$run $2\",timeout=30}]}]")
 }
 add SessionStart team_start.py ""
 add PreToolUse team_guard.py "Bash|apply_patch"

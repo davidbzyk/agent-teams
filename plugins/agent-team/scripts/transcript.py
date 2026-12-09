@@ -1,7 +1,7 @@
 """transcript: what a seat was told, said, ran and got back, from its CLI's own session file.
 
 Claude Code, Codex, Pi, Antigravity and Grok each save a session as one JSON object a line, in five
-shapes. `read` turns any of them into the same list of entries, with the secrets in them hidden.
+shapes. `lines` turns any of them into the same entries, with the secrets in them hidden.
 """
 
 from __future__ import annotations
@@ -13,8 +13,9 @@ from typing import Any
 
 from secrets_hidden import hide
 
-# how much of an entry is kept, from each end: a test run's result is at the end of its output
-KEPT = {"told": 2000, "said": 2000, "ran": 1500, "got": 700}
+# how much of an entry is kept, from each end: a test run's result is at the end of its output. What a
+# seat said is kept whole. Thirteen real sessions are 15.6 million characters whole, 4.5 so (2026-12-08)
+KEPT = {"told": 2000, "ran": 1500, "got": 700}
 
 
 def flat(value: Any) -> str:
@@ -27,12 +28,12 @@ def flat(value: Any) -> str:
         for key in ("text", "content", "output"):
             if key in value:
                 return flat(value[key])
-        return json.dumps(value)
+        return json.dumps(hide(value))  # hidden first: JSON writes some characters another way
     return "" if value is None else str(value)
 
 
 def call(name: Any, given: Any) -> tuple[str, str]:
-    return "ran", f"{name} {given if isinstance(given, str) else json.dumps(given)}"
+    return "ran", f"{name} {given if isinstance(given, str) else json.dumps(hide(given))}"
 
 
 def blocks(role: str, content: Any) -> Iterator[tuple[str, str]]:
@@ -78,18 +79,17 @@ def entries(row: dict[str, Any]) -> Iterator[tuple[str, str]]:
 
 
 def clip(what: str, text: str) -> str:
-    n = KEPT[what]
+    n = KEPT.get(what, len(text))
     return text if len(text) <= 2 * n else f"{text[:n]}\n[... {len(text) - 2 * n} characters ...]\n{text[-n:]}"
 
 
-def read(path: Path, start: int = 0) -> tuple[list[tuple[str, str]], int]:
-    """The entries saved from byte `start` on, and the byte after the last whole line."""
-    out: list[tuple[str, str]] = []
+def lines(path: Path, start: int = 0) -> Iterator[tuple[list[tuple[str, str]], int]]:
+    """Each whole line saved from byte `start` on: its entries, and the byte after it."""
     with path.open("rb") as f:
         f.seek(start)
         for line in f:
             if not line.endswith(b"\n"):  # still being written
-                break
+                return
             start += len(line)
             try:
                 row = json.loads(line)
@@ -97,5 +97,19 @@ def read(path: Path, start: int = 0) -> tuple[list[tuple[str, str]], int]:
                 continue
             if isinstance(row, dict):
                 # hidden before the cut, which could leave half a secret
-                out += [(w, clip(w, hide(t.strip()))) for w, t in entries(row) if t.strip()]
-    return out, start
+                yield [(w, clip(w, hide(t.strip()))) for w, t in entries(row) if t.strip()], start
+
+
+def pieces(path: Path, start: int, size: int) -> Iterator[tuple[list[tuple[str, str]], int]]:
+    """The entries saved from byte `start` on in pieces of at most `size` characters, each from a
+    message to the seat on where it can, with the byte after it. One line is never split."""
+    out: list[tuple[str, str]] = []
+    n = 0
+    for new, end in lines(path, start):
+        more = sum(len(text) for _, text in new)
+        if out and (n + more > size or (n > size / 4 and new and new[0][0] == "told")):
+            yield out, start
+            out, n = [], 0
+        out, n, start = out + new, n + more, end
+    if out:
+        yield out, start

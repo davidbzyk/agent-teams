@@ -8,6 +8,7 @@ from __future__ import annotations
 import os
 import sys
 from pathlib import Path
+from typing import Any
 
 import calls
 import board
@@ -15,15 +16,14 @@ import pg
 import roles
 
 
-def ticket(run: Path, seat: str) -> str:
-    """The seat's ticket, in a sentence: a session that was compacted forgets it."""
+def ticket(run: Path, seat: str) -> dict[str, Any] | None:
+    """The seat's ticket: a session that was compacted forgets it."""
     try:
         tickets = board.tickets_now(run)
     except (board.BoardError, pg.PgError, OSError, ValueError):  # the board cannot be read
-        return ""
+        return None
     taken = [t for t in tickets.values() if t["state"] == "taken" and t["seat"] == seat]
-    t = taken[0] if taken else board.in_review(tickets).get(seat)
-    return f"\nYour ticket is {t['id']}: {t['title']}." if t else ""
+    return taken[0] if taken else board.in_review(tickets).get(seat)
 
 
 def main() -> int:
@@ -31,13 +31,14 @@ def main() -> int:
     run, seat = os.environ.get("TEAM_RUN"), os.environ.get("TEAM_SEAT")
     if call is None or not run or not seat:
         return 0
+    t, more = ticket(Path(run), seat), ""
     if seat == "orchestrator":
         lead, wanted = "You lead this run.", roles.orchestrator()
     else:
         lead = "The orchestrator leads this run: its messages are your assignments."
-        wanted = roles.table()["workers"]["everyone"]
+        wanted = roles.skills(t["class"]) if t else roles.table()["workers"]["everyone"]
+        more = "" if t else " `board take` names the rest for your ticket."
     files = "\n".join(f"- {roles.SKILLS / s / 'SKILL.md'}" for s in wanted)
-    more = "" if seat == "orchestrator" else " `board take` names the rest for your ticket."
     return calls.tell(
         call,
         f"You are seat {seat} of team run {Path(run).name}. {lead} The brief is {run}/brief.md; on how "
@@ -47,7 +48,7 @@ def main() -> int:
         "When you push or end a turn, a second AI checks what you said against what you ran. A "
         "mistake goes on the board and your report card; the same one again stops you.\n"
         "Nobody watches a PR: push, end your turn, and a message comes when yours needs you."
-        + ticket(Path(run), seat),
+        + (f"\nYour ticket is {t['id']}: {t['title']}." if t else ""),
     )
 
 

@@ -372,6 +372,7 @@ def test_the_runs_own_scripts_reach_the_seat_they_were_started_from(env, script)
     (env.state / "tree.json").write_text(json.dumps(tree(caller="surface:2")))
     screen(env, "surface:2", BUSY)
     assert team(env, "send", "opus1", "a mistake", "--from", script) == 0
+    assert any("surface:2" in call and f"[from {script}] a mistake" in call for call in map(str, sent(env)))
 
 
 def test_outside_cmux_the_guard_lets_the_send_through(env, capsys):
