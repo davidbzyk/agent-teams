@@ -211,8 +211,17 @@ def searched(w: list[str], at: Path) -> list[Path]:
     if not (name in SEARCHES or (name in GREPS and deep(args))):
         return []
     given, valued = SEARCH_OPTIONS.get(name, (PATTERN, VALUED))
-    if name == "fd" and "--search-path" in args:  # its paths are only those named so
-        return [place(b, at) for a, b in zip(args, args[1:]) if a == "--search-path"]
+    if name == "fd":  # it searches from --base-directory, and only in each --search-path when it has one
+
+        def given_as(option: str) -> list[str]:
+            return [b for a, b in zip(args, args[1:]) if a == option] + [
+                a.partition("=")[2] for a in args if a.startswith(f"{option}=")
+            ]
+
+        for d in given_as("--base-directory"):
+            at = place(d, at)
+        if paths := given_as("--search-path"):
+            return [place(p, at) for p in paths]
     words = [a for before, a in zip(["", *args], args) if not a.startswith("-") and before not in (*given, *valued)]
     if not {*given, "--files"} & set(args):
         words = words[1:]  # the first is what it looks for
