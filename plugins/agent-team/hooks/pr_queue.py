@@ -6,7 +6,7 @@
 Every minute it reads the repo's open PRs from GitHub in one query. The repo is $TEAM_REPO (OWNER/NAME),
 else the repo the run was started in. No model runs, and nothing is decided by one:
 
-  1. A PR is clear when GitHub is done with its head: it conflicts with its base, or a check failed, or
+  1. A PR of the repo's own people is clear when GitHub is done with its head: it conflicts with its base, or a check failed, or
      every check has finished and every review bot has reviewed the head (or ROUND has passed since the
      head was committed, for a bot that never does). Each clear PR is written to the board's "Clear on
      GitHub" column as a `clear` row: the PR, its head, what is left on it, and the time. Once per head
@@ -41,7 +41,8 @@ QUEUE = (  # one line: gh passes it as a field
     "query($owner: String!, $name: String!, $after: String) { repository(owner: $owner, name: $name) {"
     " defaultBranchRef { name target { oid ... on Commit { statusCheckRollup { state } } } }"
     " pullRequests(states: OPEN, first: 50, after: $after) { pageInfo { hasNextPage endCursor }"
-    " nodes { number title headRefName headRefOid mergeable reviewThreads(last: 100) { totalCount nodes { id isResolved } }"
+    " nodes { number headRefOid mergeable authorAssociation author { __typename }"
+    " reviewThreads(last: 100) { totalCount nodes { id isResolved } }"
     " commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state } } } } } } } }"
 )
 
@@ -107,12 +108,12 @@ def record(run: Path) -> None:
     events = [e for e in board.read_events(run)[0] if board.ours(e, run_id)]
     ref, prs = queue()
     minder.trunk(run, os.environ["GH_REPO"], ref, events)
-    for pr in prs:
-        got = clear(pr)
+    for pr in prs:  # a stranger's PR is not watched: anyone can open one on a public repo
+        got = clear(pr) if minder.insider(pr) else None
         if got and not seen(events, "clear", pr["number"], pr["headRefOid"], got[0]):
             e = board.event(
                 "pr-queue", "clear", board.NO_TICKET, pr=pr["number"], head=pr["headRefOid"], state=got[0],
-                branch=pr["headRefName"], text=f"PR {pr['number']} ({pr['title'][:80]}): {got[1]}",
+                text=f"PR {pr['number']}: {got[1]}",
             )  # fmt: skip
             board.change(run, lambda _, e=e: [e])
 
@@ -126,7 +127,7 @@ def ping(run: Path) -> None:
         if seen(events, "pinged", e["pr"], e["head"], e["state"]):
             continue
         t = next((t for t in tickets if str(t["pr"]) == str(e["pr"])), None)
-        whose = f"{t['id']}, {t['seat'] or t['owner']}'s" if t else f"branch {e.get('branch')}, on no ticket"
+        whose = f"{t['id']}, {t['seat'] or t['owner']}'s" if t else "on no ticket"
         text = f"Clear on GitHub at {e['head'][:10]} ({board.local(e['ts'])}): {e['text']} ({whose})."
         said = []
         if e["state"] == "threads":
