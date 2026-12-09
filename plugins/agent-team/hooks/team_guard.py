@@ -177,8 +177,8 @@ def deleted(w: list[str]) -> list[str]:
     if name == "find" and ("-delete" in args or any(Path(a).name == "rm" for a in args)):
         return starts(args)
     if name == "git" and (words := git(w)[0])[:1] == ["clean"]:
-        asked = takewhile(lambda a: a != "--", words)
-        dry = any(a == "--dry-run" or (a[:1] == "-" and "n" in a and set(a[1:]) <= set("dfinqxX")) for a in asked)
+        flags = [a.replace("--dry-run", "-n") for a in words if a.startswith("-")]
+        dry = "n" in "".join(flags) and all(set(a[1:]) <= set("dfinqxX") for a in flags)  # none takes a value
         return [] if dry else git(w)[1][-1:] or ["."]
     return []
 

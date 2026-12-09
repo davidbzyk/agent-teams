@@ -92,7 +92,7 @@ def checkout(tmp_path):
     "rm -rf out/x", 'rm -rf "$DIR"', 'rm -rf "$(mktemp -d)"', "cd ../.. && rm -rf src",
     "rm -rf out/*", "rm -rf out/", "rm -rf out/../src", "cd -- ../.. && rm -rf src", 'cd "$(pwd)/.." && rm -rf src',
     "rm -rf src ../../src", "find ../../src -delete", "find ../.. -name x -exec rm {} +", "cd ../.. && git clean -fdx",
-    "cd ../.. && git clean -fd -enode_modules", "cd ../.. && git clean -fd -- -n",
+    "cd ../.. && git clean -fd -enode_modules", "cd ../.. && git clean -fd -- -n", "cd ../.. && git clean -fde -n",
 ])  # fmt: skip
 def test_a_folder_is_deleted_only_in_a_worktree(run, checkout, command):
     got = guard(bash(command, str(checkout / ".worktrees" / "wt")), run)
