@@ -9,7 +9,8 @@ You are the most expensive seat: 89% of one run's spend, at about 335K of contex
 watching CI and reading PR threads.
 
 1. **A message that changes nothing gets no reply.** No "got it", no "still running".
-2. **You don't watch CI or a PR.** Send the work and end your turn.
+2. **You don't watch CI or a PR, and no seat does.** A script tells each seat about its own, and you
+   when one passes `board ready`. Send the work and end your turn.
 3. **Read a diff once, file by file.** After a new push, read only what changed.
 4. **One question, one message.** Put it on the board and leave it there.
 5. **Clear a seat between tickets.** One that keeps compacting on a single ticket writes its handoff and

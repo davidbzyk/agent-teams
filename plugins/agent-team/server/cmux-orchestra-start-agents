@@ -300,3 +300,4 @@ with (runtime / f"cmux-orchestra-agents-{team}.lock").open("w") as lock:
 
     if team_run and not options.dry_run:
         ensure_board(team_run)
+        orchestra.start_minder(team_run)

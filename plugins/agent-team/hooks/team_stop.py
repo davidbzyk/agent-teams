@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+"""team_stop: the agent-team plugin's hook for a seat about to end its turn.
+
+It starts the second AI on what the seat just did (scripts/checker.py), which the seat does not wait
+for. And it keeps the seat going, once a turn, while its open PR needs work or a server it started for
+a ticket in review still runs. A held seat may always stop.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+
+import calls
+import board
+import holds
+import pg
+from team_after import check
+
+
+def unfinished(run: Path, seat: str) -> str | None:
+    """What `seat` still has to do before it stops; None when it may."""
+    events = board.read_events(run)[0]
+    if seat in board.holds_now(run, events):
+        return None
+    todo = []
+    for t in board.fold(events).values():
+        if (t["seat"] or t["owner"]) != seat or t["state"] not in ("taken", "review"):
+            continue
+        if t["pr"] and board.unmerged(t) and (needs := board.pr_checked(run, t)):
+            todo.append(f"PR {t['pr']} ({t['id']}) has {needs}")
+        up = holds.left_running(t["worktree"], seat, run) if t["state"] == "review" and board.workdir(t) else []
+        if up:
+            todo.append(f"still running in {t['worktree']}: {', '.join(up)}")
+    return "; ".join(todo) or None
+
+
+def main() -> int:
+    call = calls.read()
+    run, seat = os.environ.get("TEAM_RUN"), os.environ.get("TEAM_SEAT")
+    if call is None or not run or not seat:
+        return 0
+    os.environ.setdefault("BOARD_LOCK_WAIT", "10")  # inside the hook's own time limit
+    check(Path(run), seat, call)
+    if call.again or seat == "orchestrator":
+        return 0
+    try:
+        todo = unfinished(Path(run), seat)
+    except (board.BoardError, pg.PgError, OSError, ValueError):  # the board cannot be read
+        return 0
+    if not todo:
+        return 0
+    return calls.keep_going(call, f"Not finished: {todo}. Do it now. If you are waiting for an answer, say whose, and stop.")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

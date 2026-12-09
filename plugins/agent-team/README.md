@@ -226,9 +226,44 @@ Every lineup lists its seats by rung in its `rungs` key, from `XHIGH` down to `L
 
 Seats are named by `model_window`. The orchestrator assigns each ticket to a seat on its step class's rung, then by grade within the rung; when that rung is busy a higher-rung seat may take it, never a lower one. It proposes moving a seat up or down a rung from its grades between runs; you make the change by editing `rungs`. The seat `grok` runs Grok 4.7 through `cursor-agent`. In the run's `team.toml`, each step class names a `rung` instead of a model. `docs/tiering.md` explains the rungs for every team, and the group's `references/grading.md` the grades.
 
-Every roster starts its seats without a tool that starts other agents: Claude seats run with `--disallowedTools Agent,Workflow` and Codex seats with `-c agents.enabled=false`. Antigravity (`agy`) has no such switch, so for its seats the no-subagents rule in the brief is the only guard.
+Every roster starts its seats without a tool that starts other agents: Claude seats run with `--disallowedTools Agent,Workflow` and Codex seats with `-c agents.enabled=false`. Antigravity (`agy`) has no such switch, so for its seats the hook below is the guard. The one local review per ticket is `scripts/review.py <id>`. When the run's `team.toml` sets `review_command` (a shell command; only the orchestrator writes that file), review.py runs it in the ticket's worktree in place of the built-in Sonnet review, so a repo whose pre-push hook wants the receipt its own review command writes gets it. The command is sent no diff and reads its own; `--base` only feeds review.py's empty-diff check. `review_commands` names one per CLI (`codex = "..."`), which comes first.
 
-The plugin's hook (`hooks/hooks.json`) acts only in a session with `TEAM_RUN` set, which the launchers export in every seat. There it refuses the Agent, Task and Workflow tools, a Bash command that starts a headless agent CLI (`claude -p`, `codex exec` and the like), and a `git push` from a branch whose ticket is held by the defect-class stop. Outside a team run it does nothing. It also holds seats (below). The one local review per ticket is `scripts/review.py <id>`. When the run's `team.toml` sets `review_command` (a shell command; only the orchestrator writes that file), review.py runs it in the ticket's worktree in place of the built-in Sonnet review, so a repo whose pre-push hook wants the receipt its own review command writes gets it. The command is sent no diff and reads its own; `--base` only feeds review.py's empty-diff check. `review_commands` names one per CLI (`codex = "..."`), which comes first.
+### Hooks
+
+Hooks are scripts a seat's CLI runs at set moments, so a rule does not depend on the seat remembering it. They act only in a session with `TEAM_RUN` set, which the launchers export in every seat; anywhere else they do nothing. The plugin needs no other plugin or skill.
+
+| When | What happens | File |
+| --- | --- | --- |
+| A session starts, or is compacted | The seat is told its name, who leads, which skills to read and which ticket it has | `hooks/team_start.py` |
+| Before a tool runs | Refused: a subagent or workflow; a headless agent CLI (`claude -p`, `codex exec` and the like); a push past the defect-class stop; `gh pr merge` of a commit that did not pass `board ready`; anything a held seat could ship | `hooks/team_guard.py` |
+| After a tool runs | Keys, tokens and passwords in the result are hidden before the model reads it. A commit, a push, a PR opened or a ticket assigned starts the second AI | `hooks/team_after.py` |
+| A seat is about to end its turn | It is sent back, once, if its PR has open threads, a conflict or failing checks, or a server it started is still up. The second AI starts | `hooks/team_stop.py` |
+
+Each CLI gets them its own way, and the launchers do it. Nothing is installed.
+
+| CLI | How it gets the hooks | What it lacks |
+| --- | --- | --- |
+| Claude Code | with the plugin | |
+| Codex | `hooks/codex` adds them to its launch line | |
+| Grok (`cursor-agent`) | it loads the Claude Code plugin | the message at the start of a session |
+| Antigravity (`agy`) | `--add-dir hooks/antigravity` | hiding secrets: it does not show a hook the result |
+| Pi | `-e hooks/pi.ts` | |
+
+They have been tried in real Claude Code and Codex sessions. For Grok, Antigravity and Pi they are written from each CLI's documentation and not yet tried.
+
+A secret is recognised by the form its issuer gives it (Anthropic, OpenAI, GitHub, AWS, Google, Slack, Stripe and others), as the password in a connection string, or as the value of one of the machine's own variables named `..._KEY`, `..._TOKEN`, `..._SECRET` or `..._PASSWORD`. Any other password looks like any other word, and is not hidden.
+
+### The second AI
+
+`scripts/checker.py` reads what a seat said against what it ran, and calls out its mistakes: a claim nothing it ran shows, a "ready" that isn't, mock tests offered as proof, skipped checks, feedback ignored and others. `skills/mistakes.toml` lists them, each with what it is and what it is not; edit that file to change what is looked for. Haiku does the reading, on your own Claude login, in the background: the seat never waits, and one check takes about a minute. A mistake counts only when the line it quotes is really in the session.
+
+Each one is saved with the run's record (Postgres, on a Postgres run), listed on the board under "Needs attention" until its ticket is done, and counted beside the seat's name. The seat is told at once that it has been escalated. The first of a kind is a warning; the same kind again holds the seat and tells the orchestrator. The orchestrator is told of its own and never held for them, since a wrong call would stop the whole team.
+
+It can be wrong. `board wrong <number> "<why>"` (the orchestrator or the person) strikes a call, and ends the hold it caused. To see what it would say about a session you have: `scripts/checker.py --try <session file>` records nothing.
+
+### Watching PRs
+
+No seat watches a PR. `scripts/minder.py`, a script with no AI in it, reads all the run's open PRs from GitHub once a minute and messages the seat whose PR has news: a review round, all its threads in one message once every bot has finished; a person's comment; failed checks; a conflict. The orchestrator hears when a PR passes `board ready`, when the default branch breaks, and about a PR whose seat is gone. So a seat pushes and ends its turn, and the message wakes it. Each launcher starts it; its log is the run's `locks/minder.log`.
 
 ### Holds
 
@@ -238,13 +273,14 @@ A seat that breaks one of these rules is held until it fixes it. A hold is recor
 | --- | --- | --- |
 | Read your skills | edits, commits, pushes, opening or merging a PR, `team assign` | the hook sees the seat open each skill its ticket names, in this session |
 | Stopped by the orchestrator or the person (`board hold <seat> "<why>"`) | the same | `board release <seat> "<why>"`; only the person releases the orchestrator |
+| The same mistake twice (the second AI, above) | the same | `board release <seat> "<why>"`, or `board wrong <number> "<why>"` when the call was wrong |
 | Finish your own PR | a new ticket, while a PR of the seat's in review has open threads, a conflict or failing checks | the PR is clean, or its ticket is blocked |
 | Done means run | `done`, `put --done` and `ready` on a ticket with a PR and no real run | `board ran <id> <command>`, run in the ticket's worktree, works, or the orchestrator records `board norun <id> "<why>"` |
 | No servers left up | `put`, `note --pr`, `drop`, `block` and `done`, while a server the seat started listens in the ticket's worktree | it is stopped |
 
 A PR that needs work and has no seat on it also comes before any new ticket.
 
-Claude seats get the hook with the plugin, and Codex seats on their launch line. Antigravity, pi and `cursor-agent` seats have no hook, so for them only the rules the board's own commands check apply (the last three). The hook reads commands and edit tools: a file changed by a shell command is not refused, but its commit and push are. A board or a GitHub that cannot be read refuses nothing.
+The hook reads commands and edit tools: a file changed by a shell command is not refused, but its commit and push are. A board or a GitHub that cannot be read refuses nothing.
 
 ### Assigning, handing off and reopening
 
@@ -309,9 +345,11 @@ To stop a team: close the `Mac Orchestra` workspace. For the lanes, closing a ta
 | `lineups/` | the lineups and rosters above |
 | `scripts/orchestra.py` | starts a lineup as cmux tabs (`up`); rereads tab ids (`roster`) |
 | `bin/board`, `bin/team`, `scripts/with-python` | `board.py` and `team.py` on Python 3.14 or newer |
-| `scripts/board.py` | the board: add, take, note, put, block, done, reopen, handoff, round, outcome, regression, backfill, grade, finding, ruling, reassign, size, ready, comment, show, cards, recover |
+| `scripts/board.py` | the board: add, take, note, put, block, done, reopen, ran, hold, release, wrong, handoff, round, outcome, regression, backfill, grade, finding, ruling, reassign, size, ready, comment, show, cards, recover |
 | `scripts/review.py` | the one local review of a ticket's diff before its first push (built-in Sonnet, or the run's `review_command` or `review_commands`) |
-| `hooks/`, `scripts/shell_commands.py` | the team-run hooks: each session told its seat and skills, held seats stopped, no subagents, no headless agents, no push past a defect-class stop |
+| `hooks/`, `scripts/shell_commands.py`, `scripts/secrets_hidden.py` | the team-run hooks, for every CLI |
+| `scripts/checker.py`, `scripts/transcript.py`, `skills/mistakes.toml` | the second AI, how it reads each CLI's sessions, and the mistakes it looks for |
+| `scripts/minder.py` | watches the run's PRs and messages their seats |
 | `scripts/team.py` | the seats: roster, status, assign, send, clear, peek, inbox, log, ledger |
 | `scripts/epic.py` | an epic's specs: list, check, questions, status |
 | `scripts/board_server.py` | the live board and its comment box |

@@ -448,20 +448,17 @@ def named(command: str, run: str, tab: str) -> str:
 
 
 def guarded(command: str) -> str:
-    """A Codex seat's command with the plugin's hooks on it: Codex loads no Claude Code plugin, and
-    it runs a hook from its own command line without asking the user to trust it first."""
+    """A seat's command with the plugin's hooks on it, for a CLI that loads no Claude Code plugin.
+    Claude Code and Grok (`cursor-agent`) do, so theirs is left alone."""
     words = command.split()
-    if not words or Path(words[0]).name != "codex":
-        return command
-    runner = Path(__file__).resolve().parents[1] / "hooks" / "run"
-    for event, script, matcher in (
-        ("SessionStart", "team_start.py", ""),
-        ("PreToolUse", "team_guard.py", "Bash|apply_patch"),
-    ):
-        run = json.dumps(shlex.join([str(runner), script]))
-        hook = f'{{type="command",command={run},timeout=30}}'
-        value = f"hooks.{event}=[{{matcher={json.dumps(matcher)},hooks=[{hook}]}}]"
-        command += f" -c {shlex.quote(value)}"
+    hooks = Path(__file__).resolve().parents[1] / "hooks"
+    cli = Path(words[0]).name if words else ""
+    if cli == "codex":
+        return f"{shlex.quote(str(hooks / 'codex'))} {command}"
+    if cli == "pi":
+        return f"{command} -e {shlex.quote(str(hooks / 'pi.ts'))}"
+    if cli == "agy":
+        return f"{command} --add-dir {shlex.quote(str(hooks / 'antigravity'))}"
     return command
 
 
@@ -506,24 +503,30 @@ def refresh_board(run: Path) -> None:
 
 
 def start_watch(run: Path) -> None:
-    """Start the run's board watcher in the background: it keeps agents.json and the board in step
-    with the tabs that are open. It exits by itself when one is already watching this run, or
-    when another run has taken its workspace. $ORCHESTRA_WATCH=0 starts none."""
+    """Start the run's two watchers in the background: board.py's keeps agents.json and the board in
+    step with the tabs that are open, and minder.py reads the run's PRs. Each exits by itself when
+    one is already on this run, or when another run has taken its workspace. $ORCHESTRA_WATCH=0
+    starts none."""
+    in_background(run, "watch", "board.py", "--run", str(run), "watch")
+    start_minder(run)
+
+
+def start_minder(run: Path) -> None:
+    in_background(run, "minder", "minder.py", "--run", str(run))
+
+
+def in_background(run: Path, name: str, script: str, *args: str) -> None:
+    """Run one of this folder's scripts on its own, as no seat, with its output in the run's locks/."""
     if os.environ.get("ORCHESTRA_WATCH") == "0":
         return
     (run / "locks").mkdir(parents=True, exist_ok=True)
-    with (run / "locks" / "watch.log").open("a") as log:
+    with (run / "locks" / f"{name}.log").open("a") as log:
         subprocess.Popen(
-            [
-                sys.executable,
-                str(Path(__file__).resolve().parent / "board.py"),
-                "--run",
-                str(run),
-                "watch",
-            ],
+            [sys.executable, str(Path(__file__).resolve().parent / script), *args],
             stdin=subprocess.DEVNULL,
             stdout=log,
             stderr=log,
+            env={k: v for k, v in os.environ.items() if k not in ("TEAM_SEAT", "TEAM_RUN")},
             start_new_session=True,
         )
 

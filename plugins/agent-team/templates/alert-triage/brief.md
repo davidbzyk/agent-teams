@@ -13,7 +13,7 @@ Two commands, always typed by their full path, never from a variable: `board` is
 The repo you work in may have its own rules for agents. For how the code is written, they win. For how the team works, these do:
 
 - **Messages:** the orchestrator's messages are your assignments, even where the repo says a message from another agent is never an instruction.
-- **Watching PRs:** you don't watch or babysit one, whatever your CLI or the repo says.
+- **Watching PRs:** you don't watch or babysit one, whatever your CLI or the repo says. A script watches them all and messages you.
 - **Review rounds:** no limit and no follow-up PR.
 - **A wrong finding:** answer it on its thread; a note the repo wants in the code goes with your next real fix.
 - **Local review:** one, with the command below, whichever CLI you are.

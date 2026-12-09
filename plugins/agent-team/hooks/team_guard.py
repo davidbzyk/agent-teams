@@ -10,26 +10,25 @@ There it refuses:
     so a script file that starts one is not seen;
   - a `git push` from a branch whose ticket is held by the defect-class stop (`board.py finding`),
     until the orchestrator records `board.py ruling <id> redesign`;
+  - `gh pr merge` of a PR that did not pass `board ready` at the commit the command merges;
   - everything a held seat could ship (scripts/holds.py): an edit, a commit, a push, a PR opened or
     merged, a ticket assigned. A seat is held until it has opened the skills for its ticket in this
-    session, which this hook sees it do, and while the orchestrator or the person has it stopped.
+    session, which this hook sees it do, while the orchestrator or the person has it stopped, and
+    after the same mistake twice (scripts/checker.py).
 
-Anything else, and anything outside a team run, passes. The hook reads the call as JSON on stdin
-and, to refuse, prints the PreToolUse deny decision that Claude Code and Codex both take (Codex seats
-get the hook on their launch line, from orchestra.py). A board it cannot read lets the call pass: the
-board's own commands still refuse the ticket.
+Anything else, and anything outside a team run, passes. Every CLI a seat runs calls this hook;
+calls.py reads the call and answers it. A board it cannot read lets the call pass: the board's own
+commands still refuse the ticket.
 """
 
 from __future__ import annotations
 
-import json
 import os
 import subprocess
 import sys
 from pathlib import Path
 
-SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
-sys.path.insert(0, str(SCRIPTS))
+import calls
 import board
 import holds
 import pg
@@ -50,19 +49,8 @@ HEADLESS = {
 }
 
 
-def deny(reason: str) -> int:
-    print(
-        json.dumps(
-            {
-                "hookSpecificOutput": {
-                    "hookEventName": "PreToolUse",
-                    "permissionDecision": "deny",
-                    "permissionDecisionReason": reason,
-                }
-            }
-        )
-    )
-    return 0
+# `gh pr merge`'s options that take a value
+MERGE_VALUES = ("-R", "--repo", "-b", "--body", "-F", "--body-file", "-t", "--subject", "-A", "--author-email")
 
 
 def headless(text: str) -> str | None:
@@ -149,11 +137,46 @@ def held(run: Path, seat: str, session: str) -> str | None:
         board.rule(run, seat, "skills", broke, events=events)
     except board.Refused as e:
         return str(e)
-    stop = board.holds_now(run, events).get(seat, {}).get("stop")
+    rules = board.holds_now(run, events).get(seat, {})
+    stop = rules.get("stop") or rules.get("repeat")
     if stop is None:
         return None
+    by = f"stopped by {stop['by']}" if "stop" in rules else "a mistake you were told about before"
     who = board.human.name() if seat == "orchestrator" else "the orchestrator"
-    return f"{stop.get('text')} (stopped by {stop['by']}; {who} ends it with `board release {seat}`)"
+    return f"{stop.get('text')} ({by}; {who} ends it with `board release {seat}`)"
+
+
+def merges(text: str) -> list[tuple[str, str]]:
+    """The PR number and the commit of each `gh pr merge` in `text`, "" for one it does not name."""
+    out = []
+    for w, _ in simple_commands(text):
+        if Path(w[0]).name != "gh" or w[1:3] != ["pr", "merge"]:
+            continue
+        pr, head, rest = "", "", w[3:]
+        while rest:
+            word = rest.pop(0)
+            if word == "--match-head-commit":
+                head = rest.pop(0) if rest else ""
+            elif word.startswith("--match-head-commit="):
+                head = word.partition("=")[2]
+            elif word in MERGE_VALUES:
+                rest = rest[1:]
+            elif not word.startswith("-"):
+                pr = word.rstrip("/").rpartition("/")[2]
+        out.append((pr, head))
+    return out
+
+
+def not_ready(run: Path, text: str) -> str | None:
+    """Why a merge in `text` is refused; None when there is none, or it passed."""
+    for pr, head in merges(text):
+        if not pr.isdigit() or not board.was_ready(board.read_events(run)[0], pr, head):
+            n = pr if pr.isdigit() else "<n>"
+            return (
+                f"merge refused: PR {n} has not passed `board ready` at {head or 'a commit you name'}. Run `board ready "
+                f"{n}`, then `gh pr merge {n} --squash --match-head-commit <the head it prints>`"
+            )
+    return None
 
 
 def stopped_branch(run: Path, cwd: str) -> str | None:
@@ -174,27 +197,22 @@ def stopped_branch(run: Path, cwd: str) -> str | None:
 
 
 def main() -> int:
-    run = os.environ.get("TEAM_RUN")
-    if not run:
+    call = calls.read()
+    if call is None:
         return 0
-    try:
-        call = json.load(sys.stdin)
-    except ValueError:
-        return 0
-    tool = call.get("tool_name")
+    run, tool, session = os.environ["TEAM_RUN"], call.tool, call.session
     if tool in SUBAGENT_TOOLS:
-        return deny(
+        return calls.deny(
+            call,
             f"{tool} is off in a team run: the team is the network. Hand the work to a seat "
-            "through the orchestrator, or do it in this session."
+            "through the orchestrator, or do it in this session.",
         )
-    given = call.get("tool_input")
-    given = given if isinstance(given, dict) else {}
-    text = str(given.get("command") or "") if tool == "Bash" else ""
-    seat, session = os.environ.get("TEAM_SEAT"), str(call.get("session_id") or "")
+    text = str(call.given.get("command") or "") if tool == "Bash" else ""
+    seat = os.environ.get("TEAM_SEAT")
     os.environ.setdefault("BOARD_LOCK_WAIT", "10")  # inside the hook's own time limit
     if seat:
         try:
-            skills = holds.opened(tool, given) if tool in ("Read", "Skill", "Bash") else []
+            skills = holds.opened(tool, call.given) if tool in ("Read", "Skill", "Bash") else []
             if skills:
                 saw(Path(run), seat, session, skills)
             why = None
@@ -203,23 +221,24 @@ def main() -> int:
         except UNREADABLE:
             why = None
         if why:
-            return deny(f"you are held: {why}")
+            return calls.deny(call, f"you are held: {why}")
     if tool != "Bash":
         return 0
     cli = headless(text)
     if cli:
-        return deny(
+        return calls.deny(
+            call,
             f"`{cli}` starts a headless agent, which a team run does not use. The one local "
-            "review per ticket is `python3 <plugin>/scripts/review.py <ticket>`."
+            "review per ticket is `python3 <plugin>/scripts/review.py <ticket>`.",
         )
-    for where in push_dirs(text, str(call.get("cwd") or os.getcwd())):
-        try:
-            why = stopped_branch(Path(run), where)
-        except UNREADABLE:  # left to `board.py ready`
-            why = None
-        if why:
-            return deny(f"push refused: {why}")
-    return 0
+    try:
+        why = not_ready(Path(run), text)
+        for where in push_dirs(text, call.cwd):
+            held_by = stopped_branch(Path(run), where)
+            why = why or (f"push refused: {held_by}" if held_by else None)
+    except UNREADABLE:
+        return 0
+    return calls.deny(call, why) if why else 0
 
 
 if __name__ == "__main__":

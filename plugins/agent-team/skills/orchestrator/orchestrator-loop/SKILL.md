@@ -66,7 +66,8 @@ When `merge_by = "orchestrator"`, on every PR, a seat's or nobody's:
    now.
 3. `board ready <pr>`: the head, every review thread, every check, and `main` green.
 4. `gh pr merge <pr> --squash --match-head-commit <sha>`, one PR at a time, only after the release
-   before it succeeded. A failed release stops the line. A PR pushed with `--no-verify` is tested at its
+   before it succeeded. The hook refuses a commit that did not pass `board ready`. A failed release
+   stops the line. A PR pushed with `--no-verify` is tested at its
    head first.
 5. In the same step: `team log`, `board done <ticket>`, the outcome and deductions (the `report-cards`
    skill), the epic's lane-order row when there is one, and "Pick up here" (the `wind-down` skill). Then

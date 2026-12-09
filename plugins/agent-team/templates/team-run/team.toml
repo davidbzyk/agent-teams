@@ -28,7 +28,7 @@ rung = "HIGH"
 tabs = []
 
 [steps.mechanical]
-does = "simple lookups, renames, one-file fixes, boilerplate, data work, watching CI and PR review threads, board and logbook upkeep, trials and watches"
+does = "simple lookups, renames, one-file fixes, boilerplate, data work, board and logbook upkeep, trials"
 rung = "LOW"
 tabs = []
 

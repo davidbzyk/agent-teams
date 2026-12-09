@@ -158,13 +158,12 @@ def test_up_starts_every_seat_and_the_board_and_writes_the_roster(env, capsys):
     titles = [s["title"] for s in surfaces(env)]
     assert titles == ["orchestrator", *(f"agent{i}" for i in range(1, 11)), "board"]
     by = {s["title"]: s for s in surfaces(env)}
-    line, *hooks = by["agent4"]["command"].split(" -c 'hooks.")
-    assert line == (
-        f"export TEAM_SEAT=agent4 TEAM_RUN={run}; codex --dangerously-bypass-approvals-and-sandbox"
+    assert by["agent4"]["command"] == (
+        f"export TEAM_SEAT=agent4 TEAM_RUN={run}; {Path(orchestra.__file__).resolve().parents[1]}/hooks/codex"
+        " codex --dangerously-bypass-approvals-and-sandbox"
         " -c agents.enabled=false --model gpt-6.2-sol -c 'model_reasoning_effort=\"high\"'"
     )
-    assert [h.split("=")[0] for h in hooks] == ["SessionStart", "PreToolUse"]
-    assert "hooks." not in by["agent1"]["command"]  # Claude Code loads them with the plugin
+    assert "/hooks/" not in by["agent1"]["command"]  # Claude Code loads them with the plugin
     assert (
         by["board"]["type"] == "browser"
         and by["board"]["url"] == (run / "board.html").as_uri()
@@ -337,8 +336,8 @@ def test_the_rosters_reasoning_is_what_runs(env, capsys):
     by = {s["title"]: s["command"] for s in surfaces(env)}
     assert "--model claude-opus-5-5 --effort medium" in by["orchestrator"]
     assert by["agent1"].endswith(f"--model claude-opus-5-5 --effort high --name {run.name}-agent1")
-    assert "--model gpt-6.2-sol -c 'model_reasoning_effort=\"low\"' " in by["agent4"]
-    assert by["agent7"].endswith("--model gemini-4-hydrogen-low")
+    assert by["agent4"].endswith("--model gpt-6.2-sol -c 'model_reasoning_effort=\"low\"'")
+    assert " --model gemini-4-hydrogen-low --add-dir " in by["agent7"]
     roster = json.loads((run / "agents.json").read_text())["agents"]
     assert (roster["agent1"]["reasoning"], roster["agent7"]["model"]) == (
         "high",

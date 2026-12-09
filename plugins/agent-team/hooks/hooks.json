@@ -1,5 +1,5 @@
 {
-  "description": "Inside a team run (TEAM_RUN set): tells each session its seat and its skills; refuses the Agent, Task and Workflow tools, Bash commands that start a headless agent CLI (the one local review per ticket goes through scripts/review.py), a git push from a branch whose ticket is held by the defect-class stop, and everything a held seat could ship. Outside a team run it does nothing.",
+  "description": "Inside a team run (TEAM_RUN set): tells each session its seat and its skills; refuses the Agent, Task and Workflow tools, Bash commands that start a headless agent CLI (the one local review per ticket goes through scripts/review.py), a git push from a branch whose ticket is held by the defect-class stop, a merge that did not pass `board ready`, and everything a held seat could ship; hides secrets in what a tool gives back; and, when a seat ships something or ends its turn, starts the second AI that checks it. Outside a team run it does nothing.",
   "hooks": {
     "SessionStart": [
       {
@@ -19,6 +19,29 @@
           {
             "type": "command",
             "command": "[ -z \"$TEAM_RUN\" ] || \"${CLAUDE_PLUGIN_ROOT}/hooks/run\" team_guard.py",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash|Read|Grep|WebFetch|mcp__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -z \"$TEAM_RUN\" ] || \"${CLAUDE_PLUGIN_ROOT}/hooks/run\" team_after.py",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -z \"$TEAM_RUN\" ] || \"${CLAUDE_PLUGIN_ROOT}/hooks/run\" team_stop.py",
             "timeout": 30
           }
         ]

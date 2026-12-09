@@ -218,8 +218,16 @@ OP_TEXT = {
     "read": "read a skill",
     "hold": "held",
     "release": "released",
+    "check": "checked",
+    "mistake": "mistake called out",
+    "wrong": "call struck",
+    "pr": "told its seat about a PR",
+    "trunk": "default branch",
+    "ready": "passed ready",
 }
 NO_TICKET = "-"  # the id of an event about a seat
+HELPERS = ("minder", "checker")  # the run's scripts: they record events and are no seat
+UNSHOWN = ("read", "check")  # ops the activity list leaves out: one for every file or turn
 
 NOT_RUN = ("qa", "research")  # step classes whose own work is the run, or that build nothing
 F_ROUNDS = 5  # a PR's review rounds that alone make its grade an F (score)
@@ -1144,8 +1152,13 @@ def may_take(
 PR_NOW = (  # one line: gh passes it as a field
     "query($owner: String!, $name: String!, $number: Int!) {"
     " repository(owner: $owner, name: $name) { pullRequest(number: $number) { state mergeable"
-    " reviewThreads(first: 100) { nodes { isResolved } }"
     " commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } } } }"
+)
+THREADS = (
+    "query($owner: String!, $name: String!, $number: Int!, $after: String) {"
+    " repository(owner: $owner, name: $name) { pullRequest(number: $number) {"
+    " reviewThreads(first: 100, after: $after) { nodes { id isResolved }"
+    " pageInfo { hasNextPage endCursor } } } } }"
 )
 
 
@@ -1215,6 +1228,22 @@ def wanted_skills(tickets: dict[str, dict[str, Any]], seat: str) -> list[str]:
     return roles.skills(t["class"]) if t else []
 
 
+def open_threads(number: int, cwd: str | None) -> list[str]:
+    """The id of each unresolved review thread on PR `number`, read to the last page."""
+    out: list[str] = []
+    after: dict[str, str] = {}
+    while True:
+        got = gh_graphql({"number": number, **after}, cwd, None, THREADS)
+        pr = ((got.get("data") or {}).get("repository") or {}).get("pullRequest")
+        if not pr:
+            raise BoardError(f"GitHub has no PR {number} in that repo")
+        page = pr["reviewThreads"]
+        out += [n["id"] for n in page["nodes"] if not n["isResolved"]]
+        if not page["pageInfo"]["hasNextPage"]:
+            return out
+        after = {"after": page["pageInfo"]["endCursor"]}
+
+
 def pr_needs(t: dict[str, Any], cwd: str | None) -> str | None:
     """What ticket `t`'s open PR still needs from its seat, read from GitHub (`cwd` is in its repo),
     which works out whether a PR conflicts only once asked: an unknown is asked again."""
@@ -1226,7 +1255,7 @@ def pr_needs(t: dict[str, Any], cwd: str | None) -> str | None:
         if p["mergeable"] != "UNKNOWN":
             break
         time.sleep(wait)
-    threads = sum(not n["isResolved"] for n in p["reviewThreads"]["nodes"])
+    threads = len(open_threads(int(t["pr"]), cwd))
     tips = p["commits"]["nodes"]
     needs = [f"{plural(threads, 'open review thread')}"] if threads else []
     needs += ["a conflict with its base"] if p["mergeable"] == "CONFLICTING" else []
@@ -1465,12 +1494,14 @@ def must_have_run(run: Path, seat: str, t: dict[str, Any], pr: Any) -> None:
 
 
 def must_be_down(run: Path, seat: str, t: dict[str, Any]) -> None:
-    """Refused while something `seat` started still runs in ticket `t`'s worktree."""
-    if seat not in (t["seat"], t["owner"]) or not workdir(t):
+    """Refused while something the seat whose ticket `t` is started still runs in its worktree. That
+    seat is held, whoever asked; the person is not refused."""
+    whose = t["seat"] or t["owner"]
+    if not whose or not workdir(t) or seat == human.seat():
         return
-    up = holds.left_running(t["worktree"], seat, run)
-    broke = f"still running in {t['worktree']}: {', '.join(up)}. Stop it first" if up else None
-    rule(run, seat, "running", broke, t["id"])
+    up = holds.left_running(t["worktree"], whose, run)
+    broke = f"{whose} left this running in {t['worktree']}: {', '.join(up)}. Stop it first" if up else None
+    rule(run, whose, "running", broke, t["id"])
 
 
 def cmd_ran(run: Path, args: argparse.Namespace) -> int:
@@ -1484,10 +1515,10 @@ def cmd_ran(run: Path, args: argparse.Namespace) -> int:
     if where_ is None:  # a run in some other folder says nothing about this ticket
         raise Refused(f"{t['id']} has no worktree on this machine: `board note {t['id']} \"<line>\" --worktree <path>` first")
     line = argv[0] if len(argv) == 1 else shlex.join(argv)  # one quoted string is a shell line
-    try:
-        code = subprocess.run(line, shell=True, cwd=where_, check=False).returncode
+    try:  # pipefail: `tests | tail` failed when the tests did
+        code = subprocess.run(["bash", "-o", "pipefail", "-c", line], cwd=where_, check=False).returncode
     except OSError as e:
-        raise BoardError(f"cannot run {argv[0]}: {e.strerror}")
+        raise BoardError(f"cannot run bash: {e.strerror}")
     head = ask(["git", "-C", where_, "rev-parse", "HEAD"])
     text = f"ran `{' '.join(line.split())}`: exit {code}"
     e = event(seat, "ran", t["id"], text=text, code=code, head=(head or "").strip())
@@ -1531,6 +1562,38 @@ def cmd_release(run: Path, args: argparse.Namespace) -> int:
         raise Refused(f"{args.to} is not held")
     change(run, lambda _: [event(seat, "release", NO_TICKET, for_seat=args.to, text=why)])
     print(f"{args.to}: released ({why})")
+    return 0
+
+
+def mistakes(run: Path, events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The mistakes the second AI (checker.py) called out in this run and nobody struck. Each one's
+    `n` is its place among all of them, so striking one renumbers none."""
+    mine = store.store_for(run).run_id
+    struck = {e.get("n") for e in events if e["op"] == "wrong" and ours(e, mine)}
+    called = [e for e in events if e["op"] == "mistake" and ours(e, mine)]
+    return [e | {"n": n} for n, e in enumerate(called, 1) if n not in struck]
+
+
+def cmd_wrong(run: Path, args: argparse.Namespace) -> int:
+    """`wrong N WHY`: strike a mistake the second AI got wrong. It ends the hold on the seat when no
+    other mistake of that kind was repeated."""
+    seat = seat_of(args, run)
+    chief(seat, "strikes a mistake")
+    why = one_line(args.why, "why")
+    events, _ = read_events(run)
+    called = mistakes(run, events)
+    m = next((e for e in called if e["n"] == args.n), None)
+    if m is None:
+        raise Refused(f"there is no mistake {args.n}; the board lists them")
+    to = str(m["for_seat"])
+    if to == seat:
+        raise Refused(f"mistake {args.n} is {seat}'s own: only {human.name()} strikes it")
+    new = [event(seat, "wrong", NO_TICKET, n=args.n, for_seat=to, text=f"mistake {args.n} struck: {why}")]
+    left = [e["kind"] for e in called if e["for_seat"] == to and e["n"] != args.n]
+    if "repeat" in holds_now(run, events).get(to, {}) and len(left) == len(set(left)):
+        new.append(event(seat, "release", NO_TICKET, rule="repeat", for_seat=to, text=f"mistake {args.n} struck"))
+    change(run, lambda _: new)
+    print(f"mistake {args.n} ({to}) struck: {why}")
     return 0
 
 
@@ -2440,6 +2503,48 @@ def rollup(commit: dict[str, Any] | None) -> str:
     return str(((commit or {}).get("statusCheckRollup") or {}).get("state") or "none")
 
 
+def whole_pr(
+    number: int, cwd: str | None, repo: str | None
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    """READY_QUERY's repository, PR `number` in it, and the PR's last commit. The PR's threads, reviews,
+    comments and check suites are read to the last page: a bot whose summary sits past comment 100
+    still counts."""
+    paged = {
+        "reviewThreads": "threads",
+        "reviews": "reviews",
+        "comments": "comments",
+        "checkSuites": "suites",
+    }
+    seen: dict[str, list[dict[str, Any]]] = {k: [] for k in paged}
+    cursors: dict[str, str] = {}
+    left = set(paged)
+    seen_head = None
+    while left:
+        got = ready_page({"number": number, **cursors}, cwd, repo)
+        r = (got.get("data") or {}).get("repository") or {}
+        p = r.get("pullRequest")
+        if not p:
+            raise BoardError(f"GitHub has no PR {number} in that repo")
+        if seen_head not in (None, p["headRefOid"]):  # the pages must all describe one head
+            raise BoardError(f"PR {number}: the head moved while reading; run it again")
+        seen_head = p["headRefOid"]
+        nodes = p["commits"]["nodes"]
+        tip = nodes[0]["commit"] if nodes else {}  # the suites hang off the PR's last commit
+        no_suites = {"nodes": [], "pageInfo": {"hasNextPage": False}}
+        lists = p | {"checkSuites": tip.get("checkSuites") or no_suites}
+        for k in sorted(left):  # a list already read to its end is not counted again
+            seen[k] += lists[k]["nodes"]
+            info = lists[k]["pageInfo"]
+            if info["hasNextPage"]:
+                cursors[paged[k]] = info["endCursor"]
+            else:
+                left.discard(k)
+    p = p | {k: {"nodes": v} for k, v in seen.items()}
+    if tip.get("oid") != p["headRefOid"]:  # another commit's suites prove nothing about the head
+        p["checkSuites"] = {"nodes": []}
+    return r, p, tip
+
+
 def cmd_ready(run: Path, args: argparse.Namespace) -> int:
     """The facts a ready claim rests on, read from GitHub: the PR's head, its unresolved review
     threads, whether every review bot finished at the head (`unreviewed`, from its reviews,
@@ -2465,48 +2570,15 @@ def cmd_ready(run: Path, args: argparse.Namespace) -> int:
     cwd = workdir(t) if t else None
     if cwd is None and not (repo or os.environ.get("GH_REPO")):
         raise BoardError(f"PR {args.pr}: pass --repo OWNER/NAME or set GH_REPO")
-    # every page of each list: a bot whose summary sits past comment 100 still counts
-    paged = {
-        "reviewThreads": "threads",
-        "reviews": "reviews",
-        "comments": "comments",
-        "checkSuites": "suites",
-    }
-    seen: dict[str, list[dict[str, Any]]] = {k: [] for k in paged}
-    cursors: dict[str, str] = {}
-    left = set(paged)
-    seen_head = None
-    while left:
-        got = ready_page({"number": args.pr, **cursors}, cwd, repo)
-        r = (got.get("data") or {}).get("repository") or {}
-        p = r.get("pullRequest")
-        if not p:
-            raise BoardError(f"GitHub has no PR {args.pr} in that repo")
-        if seen_head not in (None, p["headRefOid"]):  # the pages must all describe one head
-            raise BoardError(f"PR {args.pr}: the head moved while reading; run it again")
-        seen_head = p["headRefOid"]
-        nodes = p["commits"]["nodes"]
-        tip = nodes[0]["commit"] if nodes else {}  # the suites hang off the PR's last commit
-        no_suites = {"nodes": [], "pageInfo": {"hasNextPage": False}}
-        lists = p | {"checkSuites": tip.get("checkSuites") or no_suites}
-        for k in sorted(left):  # a list already read to its end is not counted again
-            seen[k] += lists[k]["nodes"]
-            info = lists[k]["pageInfo"]
-            if info["hasNextPage"]:
-                cursors[paged[k]] = info["endCursor"]
-            else:
-                left.discard(k)
-    p = p | {k: {"nodes": v} for k, v in seen.items()}
-    if tip.get("oid") != p["headRefOid"]:  # another commit's suites prove nothing about the head
-        p["checkSuites"] = {"nodes": []}
-    unresolved = sum(not n["isResolved"] for n in seen["reviewThreads"])
+    r, p, tip = whole_pr(args.pr, cwd, repo)
+    unresolved = sum(not n["isResolved"] for n in p["reviewThreads"]["nodes"])
     checks = rollup(tip)
     base = r.get("defaultBranchRef") or {}
     main_state = rollup(base.get("target"))
     bots = {
         a["login"]
         for k in ("reviews", "comments")
-        for n in seen[k]
+        for n in p[k]["nodes"]
         if (a := n.get("author") or {}).get("__typename") == "Bot"
     }
     unknown = sorted(set(args.without) - bots)
@@ -2553,7 +2625,16 @@ def cmd_ready(run: Path, args: argparse.Namespace) -> int:
     if nots:
         raise Refused(f"PR {args.pr} is not ready: {'; '.join(nots)}")
     print(f"PR {args.pr} is ready at {p['headRefOid']}")
+    if not was_ready(read_events(run)[0], str(args.pr), p["headRefOid"]):
+        by = os.environ.get("TEAM_SEAT") or "orchestrator"
+        e = event(by, "ready", NO_TICKET, pr=args.pr, head=p["headRefOid"], text=f"PR {args.pr} passed ready")
+        change(run, lambda _: [e])
     return 0
+
+
+def was_ready(events: list[dict[str, Any]], pr: str, head: str | None) -> bool:
+    """Whether `board ready` passed for PR `pr` at commit `head`."""
+    return any(e["op"] == "ready" and str(e.get("pr")) == pr and e.get("head") == head for e in events)
 
 
 def tickets_now(run: Path) -> dict[str, dict[str, Any]]:
@@ -2655,7 +2736,7 @@ def cards(
             str(e.get("by") or ""),
             str(e.get("ts") or ""),
         )
-        if by and by != human.seat():
+        if by and by not in (human.seat(), *HELPERS):
             card = seats.setdefault(by, blank())
             card["last"] = max(card["last"], ts)
         if op == "take":
@@ -2999,9 +3080,15 @@ def board_view(
     mine = [e for e in events if ours(e, st.run_id)]
     for s in seat_rows:
         s["held"] = sum(e["op"] == "hold" and e.get("for_seat") == s["seat"] for e in mine)
+    called = mistakes(run, events)
+    for s in seat_rows:
+        s["mistakes"] = sum(m["for_seat"] == s["seat"] for m in called)
+    trunks = {e.get("repo"): e for e in mine if e["op"] == "trunk"}  # each repo's last
     return {
         "run": run.name,
         "holds": holds_now(run, events),
+        "mistakes": called,
+        "broken": [e for e in trunks.values() if e.get("red")],
         "left_prs": left_prs(run, tickets),
         "at": at,
         "live": live,
@@ -3094,13 +3181,18 @@ def pr_text(p: dict[str, Any]) -> str:
 
 
 def alerts(v: dict[str, Any]) -> list[tuple[str, str, str | None]]:
-    """What needs someone now, worst first, as (kind, sentence, since when): held seats, questions for
-    the person, PRs nobody is on, PRs past F_ROUNDS, tickets in review with no PR, and free seats
-    beside ready work."""
-    out: list[tuple[str, str, str | None]] = []
+    """What needs someone now, worst first, as (kind, sentence, since when): a default branch that
+    fails its checks, held seats, mistakes on tickets not done yet, questions for the person, PRs
+    nobody is on, PRs past F_ROUNDS, tickets in review with no PR, and free seats beside ready work."""
+    out: list[tuple[str, str, str | None]] = [("trunk", str(e["text"]), e["ts"]) for e in v["broken"]]
     for seat, rules in v["holds"].items():
         for e in rules.values():
             out.append(("held", f"{seat} is held: {e.get('text')}", e["ts"]))
+    for m in v["mistakes"]:
+        t = v["tickets"].get(str(m.get("about")))
+        if t is None or t["state"] != "done":
+            on = f" on {t['id']}" if t else ""
+            out.append(("mistake", f"mistake {m['n']}, {m['for_seat']}{on}: {m['text']}", m["ts"]))
     for t in v["cols"]["waiting"]:
         out.append(("ask", f"{t['id']} waits on {human.name()}: {t['last']['text']}", t["last"]["ts"]))
     open_prs = [t for t in v["tickets"].values() if unmerged(t)]
@@ -3223,6 +3315,8 @@ def render_md(v: dict[str, Any]) -> str:
             now_ += f" · in tab {s['tab']}"
         if s["held"]:
             now_ += f" · held {plural(s['held'], 'time')}"
+        if s["mistakes"]:
+            now_ += f" · {plural(s['mistakes'], 'mistake')}"
         out.append(
             f"| {s['seat']} | {s['model']} | {now_} | {s['taken']} | {s['put']} | {s['done']} | {s['dropped']} | {s['blocked']} | {merges(s)} | {grades(s)} | {med} |"
         )
@@ -3283,7 +3377,7 @@ td.n{text-align:right;font-family:var(--mono);font-variant-numeric:tabular-nums}
 .quiet{color:var(--quiet);font-weight:600}
 .alerts{list-style:none;margin:0;padding:0;display:grid;gap:6px;max-width:calc(100vw - 32px)}
 .alerts li{background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--waiting);border-radius:4px;padding:6px 10px;overflow-wrap:anywhere}
-.held,.alerts .al-held{border-color:var(--held);color:var(--held);font-weight:600}
+.held,.alerts .al-held,.alerts .al-trunk{border-color:var(--held);color:var(--held);font-weight:600}
 .feed{list-style:none;margin:0;padding:0;font-size:12.5px}
 .feed li{display:grid;grid-template-columns:7.5em 7em minmax(0,1fr);gap:8px;padding:4px 0;border-bottom:1px solid var(--line)}
 .feed li>*{min-width:0;overflow-wrap:anywhere}
@@ -3409,6 +3503,8 @@ def render_html(v: dict[str, Any]) -> str:
             gone = f' <span class="mono">in tab {esc(s["tab"])}</span>'
         if s["held"]:
             gone += f' <span class="held">held {plural(s["held"], "time")}</span>'
+        if s["mistakes"]:
+            gone += f' <span class="quiet">{plural(s["mistakes"], "mistake")}</span>'
         seat_rows.append(
             f'<tr><td><b>{esc(s["seat"])}</b>{gone}</td><td class="mono">{esc(s["model"])}</td><td>{now_}</td>'
             + "".join(
@@ -3453,7 +3549,7 @@ def render_html(v: dict[str, Any]) -> str:
             f'<li><span class="mono">{esc(local(e["ts"]))}</span><span class="mono">{esc(e["by"])}</span>'
             f"<span><b>{esc(e['id'])}</b> {esc(e.get('text') or OP_TEXT[e['op']])}"
             + "</span></li>"
-            for e in reversed([e for e in v["events"] if e["op"] != "read"][-40:])
+            for e in reversed([e for e in v["events"] if e["op"] not in UNSHOWN][-40:])
         )
         or '<li class="empty">no activity yet</li>'
     )
@@ -4016,6 +4112,9 @@ def build_parser() -> argparse.ArgumentParser:
         c = command(name, help)
         c.add_argument("to", metavar="SEAT")
         c.add_argument("why")
+    c = command("wrong", "strike a mistake the second AI got wrong (orchestrator or the person)")
+    c.add_argument("n", type=int, help="its number on the board")
+    c.add_argument("why")
     c = command("round", "a review round that ended, and its cause (orchestrator or the person)")
     c.add_argument("id")
     c.add_argument("cause", choices=CAUSES)
@@ -4132,6 +4231,7 @@ HANDLERS = {
     "norun": cmd_norun,
     "hold": cmd_hold,
     "release": cmd_release,
+    "wrong": cmd_wrong,
     "round": cmd_round,
     "handoff": cmd_handoff,
     "outcome": cmd_outcome,
