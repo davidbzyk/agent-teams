@@ -246,6 +246,7 @@ OP_TEXT = {
     "pr": "told its seat about a PR",
     "trunk": "default branch",
     "ready": "passed ready",
+    "unready": "failed ready",
     "clear": "clear on GitHub",
     "pinged": "orchestrator told a PR is clear",
 }
@@ -1877,14 +1878,15 @@ def workdir(t: dict[str, Any]) -> str | None:
 def gh_graphql(
     variables: dict[str, Any], cwd: str | None, repo: str | None, query: str = PR_QUERY
 ) -> dict[str, Any]:
-    """One `gh api graphql` read of `query`; gh fills {owner} and {repo} from GH_REPO (`repo`) or
-    from the git remote of `cwd`."""
+    """One `gh api graphql` read of `query`; gh fills {owner} and {repo} from `repo`, else from the
+    git remote of `cwd`, else from the GH_REPO this process has."""
     argv = ["gh", "api", "graphql", "-f", f"query={query}"]
     argv += ["-F", "owner={owner}", "-F", "name={repo}"]
     # -F types the number; -f keeps a cursor a plain string
     for k, v in variables.items():
         argv += ["-F" if isinstance(v, int) else "-f", f"{k}={v}"]
-    env = {**os.environ, **({"GH_REPO": repo} if repo else {})}
+    env = {k: v for k, v in os.environ.items() if k != "GH_REPO" or not cwd}  # gh reads it before cwd
+    env |= {"GH_REPO": repo} if repo else {}
     try:
         r = subprocess.run(
             argv,
@@ -2402,7 +2404,7 @@ SUITES_QUERY = (  # one line: gh passes it as a field
 READY_QUERY = (  # one line: gh passes it as a field
     "query($owner: String!, $name: String!, $number: Int!, $threads: String, $reviews: String,"
     " $comments: String, $suites: String) {"
-    " repository(owner: $owner, name: $name) {"
+    " repository(owner: $owner, name: $name) { nameWithOwner"
     " defaultBranchRef { name target { ... on Commit { oid statusCheckRollup { state } } } }"
     " pullRequest(number: $number) { number state headRefOid baseRefName mergeable"
     " commits(last: 1) { nodes { commit { oid statusCheckRollup { state }"
@@ -2702,8 +2704,9 @@ def cmd_ready(run: Path, args: argparse.Namespace) -> int:
         raise Refused(
             f"{t['id']} is held by regression audit {t['held_by']}: its PR merges after that audit is done"
         )
+    by = args.seat or os.environ.get("TEAM_SEAT") or "orchestrator"  # `board --seat S ready N`
     if t:
-        must_have_run(run, os.environ.get("TEAM_SEAT") or "orchestrator", t, args.pr)
+        must_have_run(run, by, t, args.pr)
     repo = repo_of(args)
     cwd = workdir(t) if t else None
     if cwd is None and not (repo or os.environ.get("GH_REPO")):
@@ -2760,19 +2763,36 @@ def cmd_ready(run: Path, args: argparse.Namespace) -> int:
         nots.append(f"checks {checks.lower()}")
     if main_state not in ("SUCCESS", "none"):
         nots.append(f"{base.get('name') or 'the default branch'} is {main_state.lower()}")
+    here = str(r.get("nameWithOwner") or "").lower() or None  # the repo gh read: PR numbers repeat across repos
+    why = f"PR {args.pr} is not ready: {'; '.join(nots)}"
+    # every check is recorded: the last one at a head is the PR's result there, whatever held its ticket meanwhile
+    op, text = ("unready", why) if nots else ("ready", f"PR {args.pr} passed ready")
+    e = event(by, op, NO_TICKET, pr=args.pr, head=p["headRefOid"], repo=here, text=text)
+    change(run, lambda _: [e])
     if nots:
-        raise Refused(f"PR {args.pr} is not ready: {'; '.join(nots)}")
+        raise Refused(why)
     print(f"PR {args.pr} is ready at {p['headRefOid']}")
-    if not was_ready(read_events(run)[0], str(args.pr), p["headRefOid"]):
-        by = os.environ.get("TEAM_SEAT") or "orchestrator"
-        e = event(by, "ready", NO_TICKET, pr=args.pr, head=p["headRefOid"], text=f"PR {args.pr} passed ready")
-        change(run, lambda _: [e])
+    print(f"merge it with: gh pr merge {args.pr} --repo {here} --squash --match-head-commit {p['headRefOid']}")
     return 0
 
 
-def was_ready(events: list[dict[str, Any]], pr: str, head: str | None) -> bool:
-    """Whether `board ready` passed for PR `pr` at commit `head`."""
-    return any(e["op"] == "ready" and str(e.get("pr")) == pr and e.get("head") == head for e in events)
+def was_ready(events: list[dict[str, Any]], pr: str, head: str | None, repo: str) -> bool:
+    """Whether the last `board ready` for PR `pr` at commit `head` passed, in `repo` (owner/name): a later
+    failed check at the same head (a thread opened since, say) takes it back, as does a stop or
+    regression audit its ticket is held by now. One recorded with no repo is in none."""
+
+    def named(r: Any) -> bool:
+        return str(r or "").lower() == repo.lower()
+
+    for t in fold(events).values():  # a ticket recorded with no repo may be in any
+        if str(t["pr"]) == pr and (not t["repo"] or named(t["repo"])) and (t["stop"] or t["held_by"]):
+            return False  # what `board ready` refuses at once
+    said = [
+        e["op"]
+        for e in events
+        if e["op"] in ("ready", "unready") and str(e.get("pr")) == pr and e.get("head") == head and named(e.get("repo"))
+    ]  # fmt: skip
+    return said[-1:] == ["ready"]
 
 
 def tickets_now(run: Path) -> dict[str, dict[str, Any]]:

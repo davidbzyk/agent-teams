@@ -29,7 +29,7 @@ import team_after
 import team_guard
 import team_start
 import team_stop
-from test_board_rules import b, run, tickets  # noqa: F401  (run is a fixture)
+from test_board_rules import b, ready_github, run, tickets  # noqa: F401  (run is a fixture)
 
 PR_NEEDS = board.pr_needs  # conftest.py stands in for it
 ORCH = ("--seat", "orchestrator")
@@ -226,6 +226,30 @@ def test_a_pr_is_read_in_its_own_repo_never_the_callers(run, monkeypatch, tmp_pa
     board.pr_checked(run, t)
     board.pr_checked(run, t | {"worktree": str(run)})
     assert asked == [str(tmp_path), str(run)]
+
+
+def test_a_pr_is_checked_in_its_worktrees_repo_not_an_inherited_gh_repo(run, monkeypatch, tmp_path):
+    asked = []
+
+    def gh(argv, **kwargs):  # the other repo has no PR 7; the worktree's has one with a thread open
+        asked.append(kwargs["env"].get("GH_REPO"))
+        threads = {"nodes": [{"id": "x", "isResolved": False}], "pageInfo": {"hasNextPage": False, "endCursor": None}}
+        pr = {"state": "OPEN", "mergeable": "MERGEABLE", "commits": {"nodes": []}, "reviewThreads": threads}
+        got = {"pullRequest": None if kwargs["env"].get("GH_REPO") else pr}
+        return subprocess.CompletedProcess(argv, 0, json.dumps({"data": {"repository": got}}), "")
+
+    monkeypatch.setenv("GH_REPO", "other/repo")
+    b(run, "add", "guard", "--class", "build", "--worktree", str(tmp_path), *ORCH)
+    b(run, "take", "T1", "--seat", "agent2")
+    b(run, "put", "T1", "--pr", "7", "--seat", "agent2")
+    monkeypatch.setattr(board, "pr_needs", PR_NEEDS)
+    monkeypatch.setattr(board.subprocess, "run", gh)
+    assert board.pr_checked(run, tickets(run)["T1"]) == "1 open review thread"
+    assert set(asked) == {None}
+    asked.clear()
+    with pytest.raises(board.BoardError, match="no PR 7"):  # with no folder to read, GH_REPO says which repo
+        board.open_threads(7, None)
+    assert asked == ["other/repo"]
 
 
 def test_an_unknown_conflict_is_asked_about_again(run, monkeypatch):
@@ -514,7 +538,7 @@ def test_a_slow_github_lets_the_seat_stop_inside_the_hooks_time(run, heard, monk
 @pytest.mark.parametrize(
     ("command", "passes"),
     [
-        ("gh pr merge 7 --squash --match-head-commit abc", True),
+        ("gh pr merge 7 --repo o/r --squash --match-head-commit abc", True),
         ("gh pr merge --match-head-commit=abc -R o/r https://github.com/o/r/pull/7", True),
         ("gh pr merge 7 --squash", False),
         ("gh pr merge 7 --squash --match-head-commit other", False),
@@ -523,12 +547,66 @@ def test_a_slow_github_lets_the_seat_stop_inside_the_hooks_time(run, heard, monk
         ("gh pr -R o/r merge 8", False),
         ("gh pr --repo=o/r merge 7 --match-head-commit abc", True),
         ("gh pr view 8", True),
+        # PR numbers repeat across repos: the ready was for o/r, and these name another
+        ("gh pr merge 7 --repo other/x --match-head-commit abc", False),
+        ("gh pr merge https://github.com/other/x/pull/7 --match-head-commit abc", False),
+        ("gh pr merge 7 -R github.com/O/R --match-head-commit abc", True),
+        # an option's value is not an option: gh merges other/x#7, or names no repo at all
+        ("gh pr merge --repo other/x 7 --match-head-commit abc --subject '--repo=o/r'", False),
+        ("gh pr merge -R other/x 7 --match-head-commit abc -b -Ro/r", False),
+        ("gh pr merge 7 --match-head-commit abc --subject --repo=o/r", False),
+        ("gh pr merge 7 --match-head-commit abc -t x -R o/r", True),
+        ("gh pr merge 7 -R=o/r --match-head-commit abc", True),
+        # short options bundle as gh reads them: the first that takes a value takes the rest
+        ("gh pr merge -sR o/r 7 --match-head-commit abc", True),
+        ("gh pr merge -dsRo/r 7 --match-head-commit=abc", True),
+        ("gh pr merge -tR o/r 7 --match-head-commit abc", False),  # a subject of "R"; o/r is the PR
+        # gh merges the PR its URL names, whatever --repo says
+        ("gh pr merge https://github.com/o/r/pull/7 --repo other/x --match-head-commit abc", True),
+        ("gh pr merge --repo o/r https://github.com/other/x/pull/7 --match-head-commit abc", False),
     ],
 )
-def test_a_merge_needs_a_passing_ready_at_the_head_it_merges(run, hook, command, passes):
-    board.change(run, lambda _: [board.event("orchestrator", "ready", board.NO_TICKET, pr=7, head="abc")])
+def test_a_merge_needs_a_passing_ready_at_the_head_it_merges(run, hook, monkeypatch, command, passes):
+    board.change(run, lambda _: [board.event("orchestrator", "ready", board.NO_TICKET, pr=7, head="abc", repo="o/r")])
+    (run / "x").mkdir()
     why = hook("agent1", "Bash", command=command)
     assert (why is None) is passes and (passes or "board ready" in why)
+
+
+def test_a_merge_waits_on_the_latest_ready_and_on_no_stop(run, hook, monkeypatch):
+    started(run, pr=7)
+    b(run, "norun", "T1", "a comment", *ORCH)
+    merge = "gh pr merge 7 --repo o/r --squash --match-head-commit abc123"
+    ready_github(monkeypatch, [True], "SUCCESS", "SUCCESS")
+    assert b(run, "ready", "7") == 0 and hook("agent1", "Bash", command=merge) is None
+    ready_github(monkeypatch, [True, False], "SUCCESS", "SUCCESS")  # a thread opened, the head did not move
+    assert b(run, "ready", "7") == 1 and "board ready" in hook("agent1", "Bash", command=merge)
+    ready_github(monkeypatch, [True, True], "SUCCESS", "SUCCESS")
+    assert b(run, "ready", "7") == 0 and hook("agent1", "Bash", command=merge) is None
+    b(run, "finding", "T1", "quoting", "--seat", "agent2")
+    b(run, "finding", "T1", "quoting", "--seat", "agent2")  # the defect-class stop: `board ready` now refuses at once
+    assert "board ready" in hook("agent1", "Bash", command=merge)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "gh pr merge 7 --squash --match-head-commit abc",
+        "GH_REPO=o/r gh pr merge 7 --match-head-commit abc",
+        "cd x && gh pr merge 7 --match-head-commit abc",
+    ],
+)
+def test_a_merge_that_names_no_repo_is_refused(run, hook, command):
+    """gh would pick the repo, and a fork's PR of that number can be at the commit that passed."""
+    board.change(run, lambda _: [board.event("orchestrator", "ready", board.NO_TICKET, pr=7, head="abc", repo="o/r")])
+    (run / "x").mkdir()
+    assert "gh pr merge 7 --repo OWNER/NAME" in hook("agent1", "Bash", command=command)
+
+
+def test_a_ready_recorded_with_no_repo_counts_for_no_merge(run, hook):
+    board.change(run, lambda _: [board.event("orchestrator", "ready", board.NO_TICKET, pr=7, head="abc")])  # from before
+    got = hook("agent1", "Bash", command="gh pr merge 7 --repo o/r --match-head-commit abc")
+    assert "board ready 7 --repo o/r" in got
 
 
 # ------------------------------------------------------------------------------------ secrets

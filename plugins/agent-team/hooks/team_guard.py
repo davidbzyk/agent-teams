@@ -10,7 +10,9 @@ There it refuses:
     so a script file that starts one is not seen;
   - a `git push` from a branch whose ticket is held by the defect-class stop (`board.py finding`),
     until the orchestrator records `board.py ruling <id> redesign`;
-  - `gh pr merge` of a PR that did not pass `board ready` at the commit the command merges;
+  - `gh pr merge` of a PR whose last `board ready` at the commit the command merges (in the repo the
+    command names, when it names one) did not pass, or whose ticket is stopped or held by a regression
+    audit since;
   - deleting a folder that is not in a git worktree, a main checkout's included, or one only a variable
     names; a forced push to main or master, or deleting it; writing over a disk; reading a private key;
   - searching the home folder, one above it or one right in it that is no repo, and, with `grep -r` or
@@ -74,7 +76,9 @@ AG_VALUED = (*VALUED, "-G", "--file-search-regex", "--depth", "--ignore", "--ign
 SEARCH_OPTIONS = {"rg": (PATTERN, RG_VALUED), "fd": (("--search-path",), FD_VALUED), "ag": (("-g",), AG_VALUED)}
 DISKS = tuple(f"/dev/{d}" for d in ("disk", "rdisk", "sd", "nvme", "vd", "hd", "xvd", "mmcblk", "mapper"))
 # `gh pr merge`'s options that take a value
-MERGE_VALUES = ("-b", "--body", "-F", "--body-file", "-t", "--subject", "-A", "--author-email")
+# `gh pr merge`'s options that take a value, as gh's flag parser reads them
+MERGE_VALUES = ("--repo", "--match-head-commit", "--body", "--body-file", "--subject", "--author-email")
+MERGE_SHORT_VALUES = "RbFtA"  # -R repo, -b body, -F body file, -t subject, -A author email
 
 
 def headless(text: str) -> str | None:
@@ -371,36 +375,59 @@ def held(run: Path, seat: str, session: str) -> str | None:
     return f"{stop.get('text')} (stopped by {stop['by']}; {who} ends it with `board release {seat}`)"
 
 
-def merges(text: str) -> list[tuple[str, str]]:
-    """The PR number and the commit of each `gh pr merge` in `text`, "" for one it does not name."""
+def merges(text: str) -> list[tuple[str, str, str | None]]:
+    """The PR number, the commit and the repo of each `gh pr merge` in `text`: "" for a number or commit
+    it does not name, and the repo (owner/name) its PR's URL names, else -R/--repo, else None. Words are
+    read once, as gh reads them: an option's value (a --subject of `--repo=o/r`, say) is not an option."""
     out = []
     for w, _ in simple_commands(text):
-        words = no_repo(w[1:])
-        if Path(w[0]).name != "gh" or words[:2] != ["pr", "merge"]:
+        if Path(w[0]).name != "gh":
             continue
-        pr, head, rest = "", "", words[2:]
+        verb, pr, head, repo, url, rest = [], "", "", None, None, list(w[1:])
         while rest:
             word = rest.pop(0)
-            if word == "--match-head-commit":
-                head = rest.pop(0) if rest else ""
-            elif word.startswith("--match-head-commit="):
-                head = word.partition("=")[2]
-            elif word in MERGE_VALUES:
-                rest = rest[1:]
-            elif not word.startswith("-"):
+            if word.startswith("--") and word != "--":  # --name, --name=value or --name value
+                name, eq, value = word.partition("=")
+                if name in MERGE_VALUES and not eq:
+                    value = rest.pop(0) if rest else ""
+                if name == "--repo":
+                    repo = value
+                elif name == "--match-head-commit":
+                    head = value
+            elif word.startswith("-") and len(word) > 1:  # short options bundled: -s, -sR o/r, -Ro/r, -R=o/r
+                at = next((i for i, c in enumerate(word) if i and c in MERGE_SHORT_VALUES), 0)
+                if at:
+                    value = word[at + 1 :].removeprefix("=") or (rest.pop(0) if rest else "")
+                    repo = value if word[at] == "R" else repo
+            elif word == "--":
+                continue
+            elif len(verb) < 2:
+                verb.append(word)
+            else:
                 pr = word.rstrip("/").rpartition("/")[2]
-        out.append((pr, head))
+                if "/pull/" in word:  # a PR's URL names its repo, before or after any --repo
+                    url = word.partition("/pull/")[0]
+        repo = url or repo
+        if verb == ["pr", "merge"]:
+            out.append((pr, head, "/".join(repo.lower().split("/")[-2:]) if repo else None))  # past a HOST/
     return out
 
 
 def not_ready(run: Path, text: str) -> str | None:
-    """Why a merge in `text` is refused; None when there is none, or it passed."""
-    for pr, head in merges(text):
-        if not pr.isdigit() or not board.was_ready(board.read_events(run)[0], pr, head):
-            n = pr if pr.isdigit() else "<n>"
+    """Why a merge in `text` is refused; None when there is none, or it passed. A merge must name its
+    repo: gh would pick one from GH_REPO, `gh repo set-default` or a remote, which no reading of the
+    line can be sure of, and a fork's PR of that number can be at the same commit."""
+    for pr, head, repo in merges(text):
+        n = pr if pr.isdigit() else "<n>"
+        if not repo:
             return (
-                f"merge refused: PR {n} has not passed `board ready` at {head or 'a commit you name'}. Run `board ready "
-                f"{n}`, then `gh pr merge {n} --squash --match-head-commit <the head it prints>`"
+                f"merge refused: name the PR's repo, as `board ready {n}` prints it: "
+                f"`gh pr merge {n} --repo OWNER/NAME --squash --match-head-commit <the head it prints>`"
+            )
+        if not pr.isdigit() or not board.was_ready(board.read_events(run)[0], pr, head, repo):
+            return (
+                f"merge refused: PR {n} of {repo} has not passed `board ready` at {head or 'a commit you name'}. Run `board ready "
+                f"{n} --repo {repo}`, then the merge it prints"
             )
     return None
 
