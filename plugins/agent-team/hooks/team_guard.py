@@ -177,7 +177,8 @@ def deleted(w: list[str]) -> list[str]:
     if name == "find" and ("-delete" in args or any(Path(a).name == "rm" for a in args)):
         return starts(args)
     if name == "git" and (words := git(w)[0])[:1] == ["clean"]:
-        return git(w)[1][-1:] or ["."]
+        dry = any(a == "--dry-run" or (a[:1] == "-" and a[1:2] != "-" and "n" in a) for a in words)
+        return [] if dry else git(w)[1][-1:] or ["."]
     return []
 
 
@@ -368,6 +369,7 @@ def main() -> int:
     if tool in ("Grep", "Glob"):
         path = place(str(call.given.get("path") or call.given.get("file_path") or "."), Path(call.cwd))
         why = f"searching all of {path} is refused in a team run. Search your worktree" if too_wide(path, False) else None
+        why = f"opening {path} is refused in a team run" if secret(path) else why
     if why:
         return calls.deny(call, f"{why}. If the work needs it, ask {board.human.name()}.")
     seat = os.environ.get("TEAM_SEAT")

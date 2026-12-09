@@ -101,6 +101,7 @@ def test_a_folder_is_deleted_only_in_a_worktree(run, checkout, command):
 @pytest.mark.parametrize("command", [
     "rm -rf src", "rm -rf *", "rm -rf ./src/*", "cd src && rm -rf ../src", "cd ../.. && rm -rf .worktrees/wt",
     "find . -name '*.pyc' -delete", "git clean -fdx", "rm -f /tmp/x.log", "rm -rf out",
+    "cd ../.. && git clean -nd", "cd ../.. && git clean --dry-run -d",
 ])  # fmt: skip
 def test_in_one_it_is(run, checkout, command):
     assert guard(bash(command, str(checkout / ".worktrees" / "wt")), run) is None
@@ -135,6 +136,7 @@ def test_nor_may_the_search_tools(run, checkout):
         call = {"tool_name": tool, "cwd": str(checkout), "tool_input": {"pattern": "x"}}
         assert guard(call, run) is None
         assert guard(call | {"cwd": str(Path.home())}, run)
+        assert guard(call | {"tool_input": {"pattern": "x", "path": "~/.ssh/id_rsa"}}, run)
 
 
 @pytest.mark.parametrize("command", [
