@@ -115,11 +115,15 @@ def test_a_ticket_whose_worktree_is_gone_is_not_matched_through_the_run_folder(
     )
 
 
-def test_a_ticket_whose_worktree_is_gone_is_matched_by_its_branch(monkeypatch):
-    """A seat that cleaned up its worktree while its PR is in review still has the PR watched."""
-    gone = [{"id": "A", "pr": 7, "worktree": "/gone", "branch": "a"}]
-    assert match(monkeypatch, gone, {"/home": "o/r"}, head="a") == "A"
-    assert match(monkeypatch, gone, {"/home": "o/r"}, head="b") is None
+def test_a_ticket_whose_worktree_is_gone_is_matched_by_its_repo_and_branch(monkeypatch):
+    """A seat that cleaned up its worktree while its PR is in review still has the PR watched, and a
+    PR of another repo with the same number and branch is not it."""
+    gone = {"id": "A", "pr": 7, "worktree": "/gone", "branch": "a", "repo": "o/r"}
+    assert match(monkeypatch, [gone], {"/home": "o/r"}, head="a") == "A"
+    assert match(monkeypatch, [gone], {"/home": "o/r"}, head="b") is None
+    assert match(monkeypatch, [{**gone, "repo": "o/other"}], {"/home": "o/r"}, head="a") is None
+    # a ticket recorded before its repo was: which repo its PR is in cannot be told
+    assert match(monkeypatch, [{**gone, "repo": None}], {"/home": "o/r"}, head="a") is None
 
 
 def test_a_ticket_with_no_worktree_is_matched_through_the_run_folder(monkeypatch):

@@ -28,7 +28,6 @@ from __future__ import annotations
 import argparse
 import fcntl
 import os
-import re
 import sys
 import time
 import uuid
@@ -53,10 +52,7 @@ QUEUE = (  # one line: gh passes it as a field
 )
 
 
-def slug(cwd: str | None) -> str | None:
-    """OWNER/NAME of the repo a folder is in (its URL can hold a login), or None."""
-    url = board.git(cwd, "remote", "get-url", "origin") if cwd else None
-    return "/".join(re.split("[:/]", url.removesuffix(".git"))[-2:]) if url else None
+slug = board.slug
 
 
 def repo_of(run: Path, given: str | None) -> str:
@@ -156,10 +152,10 @@ def ticket(run: Path, tickets: Any, number: int, head: str | None) -> dict[str, 
     want = os.environ["GH_REPO"].lower()
 
     def here(t: dict[str, Any]) -> bool:
-        # a ticket's own worktree decides; once it is gone, the ticket's branch; the run's folder only
-        # for a ticket that never had one
+        # a ticket's own worktree decides; once it is gone, the repo recorded with it and the ticket's
+        # branch; the run's folder only for a ticket that never had one
         if t["worktree"] and not board.workdir(t):
-            return bool(head) and t.get("branch") == head
+            return bool(head) and t.get("branch") == head and (t.get("repo") or "").lower() == want
         return (slug(board.workdir(t) if t["worktree"] else home) or "").lower() == want
 
     return next((t for t in tickets if str(t["pr"]) == str(number) and here(t)), None)

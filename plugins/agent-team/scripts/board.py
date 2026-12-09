@@ -404,6 +404,7 @@ def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
                 "spec": e.get("spec"),
                 "branch": e.get("branch"),
                 "worktree": e.get("worktree"),
+                "repo": e.get("repo"),
                 "pr": e.get("pr"),
                 "class": e.get("class"),
                 "followup_of": e.get("followup_of"),
@@ -437,7 +438,7 @@ def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
         t = tickets.get(tid)
         if t is None:
             continue
-        for key in ("branch", "worktree", "pr", "class"):
+        for key in ("branch", "worktree", "repo", "pr", "class"):
             if e.get(key) not in (None, ""):
                 t[key] = e[key]
         if op == "take":
@@ -1038,6 +1039,8 @@ def where(args: argparse.Namespace) -> dict[str, Any]:
         out["branch"] = one_line(args.branch, "branch", 200)
     if getattr(args, "worktree", None):
         out["worktree"] = str(Path(args.worktree).expanduser().resolve())
+        if repo := slug(out["worktree"]):  # kept for when the folder is gone: its PR's repo
+            out["repo"] = repo
     if getattr(args, "pr", None) is not None:
         out["pr"] = args.pr
     return out
@@ -3861,6 +3864,12 @@ def git(path: str | Path, *args: str) -> str | None:
     return r.stdout.strip() if r.returncode == 0 else None
 
 
+def slug(path: str | None) -> str | None:
+    """OWNER/NAME of the repo a folder is in (its URL can hold a login), or None."""
+    url = git(path, "remote", "get-url", "origin") if path else None
+    return "/".join(re.split("[:/]", url.removesuffix(".git"))[-2:]) if url else None
+
+
 def list_worktrees(repo: Path) -> list[dict[str, Any]]:
     out = git(repo, "worktree", "list", "--porcelain")
     if out is None:
@@ -4130,6 +4139,7 @@ def cmd_recover(run: Path | None, args: argparse.Namespace) -> int:
                         prio=0,
                         branch=r["branch"],
                         worktree=r["worktree"],
+                        repo=slug(r["worktree"]),
                         pr=r["pr"],
                     )
                 )
