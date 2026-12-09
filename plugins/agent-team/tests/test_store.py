@@ -176,3 +176,9 @@ def test_a_server_lineups_own_templates_replace_the_shared_ones(tmp_path, pg_dsn
     run = teamrun.start(tmp_path / "l.json", lineup, b"{}").run
     assert (run / "brief.md").read_text() == "The backlog of ours\n"
     assert (run / "team.toml").is_file()
+
+
+def test_a_file_roster_saved_with_a_bom_is_read(tmp_path):
+    roster = {"dir": "/repo", "agents": {"lead": {"role": "orchestrator"}}}
+    (tmp_path / "agents.json").write_bytes(b"\xef\xbb\xbf" + json.dumps(roster).encode())
+    assert store.FileStore(tmp_path).roster_data() == roster
