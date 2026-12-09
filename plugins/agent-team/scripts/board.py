@@ -1209,11 +1209,11 @@ def wanted_skills(tickets: dict[str, dict[str, Any]], seat: str) -> list[str]:
     return roles.skills(t["class"]) if t else []
 
 
-def pr_needs(t: dict[str, Any]) -> str | None:
-    """What ticket `t`'s open PR still needs from its seat, read from GitHub, which works out whether
-    a PR conflicts only once asked: an unknown is asked again."""
+def pr_needs(t: dict[str, Any], cwd: str | None) -> str | None:
+    """What ticket `t`'s open PR still needs from its seat, read from GitHub (`cwd` is in its repo),
+    which works out whether a PR conflicts only once asked: an unknown is asked again."""
     for wait in (2, 2, 0):
-        got = gh_graphql({"number": int(t["pr"])}, workdir(t), None, PR_NOW)
+        got = gh_graphql({"number": int(t["pr"])}, cwd, None, PR_NOW)
         p = ((got.get("data") or {}).get("repository") or {}).get("pullRequest")
         if not p or p["state"] != "OPEN":
             return None
@@ -1244,10 +1244,16 @@ def left_prs(run: Path, tickets: dict[str, dict[str, Any]]) -> list[dict[str, An
     ]
 
 
-def pr_checked(t: dict[str, Any]) -> str | None:
-    """pr_needs, or None with a warning when GitHub cannot be read."""
+def pr_checked(run: Path, t: dict[str, Any]) -> str | None:
+    """pr_needs, or None with a warning when GitHub cannot be read. The repo is the ticket's
+    worktree's, else the one the run's seats were started in, never that of whatever folder the
+    caller is in."""
+    home = str(roster_file(run).get("dir") or "")
+    cwd = workdir(t) or (home if home and Path(home).is_dir() else None)
     try:
-        return pr_needs(t)
+        if cwd is None and not os.environ.get("GH_REPO"):
+            raise BoardError("its worktree is not on this machine; set GH_REPO")
+        return pr_needs(t, cwd)
     except BoardError as e:
         print(f"warning: PR {t['pr']} ({t['id']}) was not checked ({e})", file=sys.stderr)
         return None
@@ -1259,13 +1265,13 @@ def before_take(run: Path, seat: str, t: dict[str, Any] | None) -> None:
     seat. A PR that cannot move is blocked (`board block`), which clears the way."""
     tickets = tickets_now(run)
     for x in tickets.values():
-        if unmerged(x) and x["state"] == "review" and x["owner"] == seat and (needs := pr_checked(x)):
+        if unmerged(x) and x["state"] == "review" and x["owner"] == seat and (needs := pr_checked(run, x)):
             broke = f"PR {x['pr']} ({x['id']}) is {seat}'s and has {needs}: finish it before another ticket"
             rule(run, seat, "own-pr", broke, x["id"])
     rule(run, seat, "own-pr", None)
     if t and t["pr"]:
         return
-    left = [f"PR {x['pr']} ({x['id']}) has {needs}" for x in left_prs(run, tickets) if (needs := pr_checked(x))]
+    left = [f"PR {x['pr']} ({x['id']}) has {needs}" for x in left_prs(run, tickets) if (needs := pr_checked(run, x))]
     if left:
         raise Refused(
             f"nobody is on these, and they come before new work: {'; '.join(left)}. The orchestrator "
@@ -1421,6 +1427,9 @@ def cmd_note(run: Path, args: argparse.Namespace) -> int:
     seat = seat_of(args, run)
     text = one_line(args.text, "note")
     fields = where(args) | {"class": step_class(run, args.cls)}
+    held = ticket(tickets_now(run), args.id)
+    if args.pr is not None and held["state"] == "taken":  # moves it to review, as `put` does
+        must_be_down(run, seat, held)
 
     def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
         ticket(tickets, args.id)
@@ -1466,11 +1475,13 @@ def cmd_ran(run: Path, args: argparse.Namespace) -> int:
     if not argv:
         raise BoardError("say what to run: board ran ID COMMAND...")
     where_ = workdir(t)
+    if where_ is None:  # a run in some other folder says nothing about this ticket
+        raise Refused(f"{t['id']} has no worktree on this machine: `board note {t['id']} \"<line>\" --worktree <path>` first")
     try:
         code = subprocess.run(argv, cwd=where_, check=False).returncode
     except OSError as e:
         raise BoardError(f"cannot run {argv[0]}: {e.strerror}")
-    head = ask(["git", "-C", where_ or ".", "rev-parse", "HEAD"])
+    head = ask(["git", "-C", where_, "rev-parse", "HEAD"])
     text = f"ran `{' '.join(shlex.join(argv).split())}`: exit {code}"
     e = event(seat, "ran", t["id"], text=text, code=code, head=(head or "").strip())
     change(run, lambda _: [e])
@@ -1563,6 +1574,9 @@ def cmd_drop(run: Path, args: argparse.Namespace) -> int:
 def cmd_block(run: Path, args: argparse.Namespace) -> int:
     seat = seat_of(args, run)
     why = one_line(args.why, "why")
+    held = ticket(tickets_now(run), args.id)
+    if held["state"] == "taken":
+        must_be_down(run, seat, held)
 
     def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
         t = ticket(tickets, args.id)

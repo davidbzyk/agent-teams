@@ -52,7 +52,7 @@ def no_real_github(monkeypatch):
     sys.path.insert(0, str(SCRIPTS))
     import board
 
-    monkeypatch.setattr(board, "pr_needs", lambda t: None)
+    monkeypatch.setattr(board, "pr_needs", lambda t, cwd: None)
     monkeypatch.setattr(board, "tell_orchestrator", lambda run, seat, text: None)
 
 

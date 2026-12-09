@@ -81,6 +81,13 @@ def test_a_shell_command_that_opens_a_skill_counts_once(run, hook):
     assert [e["skill"] for e in reads] == roles.skills("build")
 
 
+@pytest.mark.parametrize("command", ["ls {}", "test -f {}", "echo 'cat {}'", "wc -l {}"])
+def test_naming_a_skill_is_not_reading_it(command):
+    path = roles.SKILLS / "everyone/seat-basics/SKILL.md"
+    assert holds.opened("Bash", {"command": command.format(path)}) == []
+    assert holds.opened("Bash", {"command": f"cd / && sed -n 1,200p {path}"}) == ["everyone/seat-basics"]
+
+
 def test_a_seat_with_no_ticket_is_not_held_and_the_orchestrator_reads_its_own(run, hook):
     assert hook("agent2", "Edit", file_path="x.py") is None
     assert "orchestrator/orchestrator-loop" in hook("orchestrator", "Bash", command="bin/team assign agent2 T1")
@@ -125,11 +132,11 @@ def test_only_the_person_releases_the_orchestrator(run):
 def test_a_seat_finishes_its_own_pr_first(run, monkeypatch, capsys):
     started(run, pr=7)
     b(run, "add", "work 2", "--class", "build", *ORCH)
-    monkeypatch.setattr(board, "pr_needs", lambda t: "failing checks")
+    monkeypatch.setattr(board, "pr_needs", lambda t, cwd: "failing checks")
     assert b(run, "take", "T2", "--seat", "agent2") == 1
     assert "PR 7 (T1) is agent2's and has failing checks" in capsys.readouterr().err
     assert held(run) == {"agent2": ["own-pr"]}
-    monkeypatch.setattr(board, "pr_needs", lambda t: None)
+    monkeypatch.setattr(board, "pr_needs", lambda t, cwd: None)
     assert b(run, "take", "T2", "--seat", "agent2") == 0
     assert held(run) == {}
 
@@ -137,7 +144,7 @@ def test_a_seat_finishes_its_own_pr_first(run, monkeypatch, capsys):
 def test_a_blocked_pr_does_not_stop_its_seat(run, monkeypatch):
     started(run, pr=7)
     b(run, "add", "work 2", "--class", "build", *ORCH)
-    monkeypatch.setattr(board, "pr_needs", lambda t: "failing checks")
+    monkeypatch.setattr(board, "pr_needs", lambda t, cwd: "failing checks")
     b(run, "block", "T1", "main is red", *ORCH)
     assert b(run, "take", "T2", "--seat", "agent2") == 0
 
@@ -147,20 +154,33 @@ def test_a_pr_nobody_is_on_comes_before_new_work(run, monkeypatch, capsys):
     b(run, "note", "T1", "up", "--pr", "7", "--seat", "agent2")
     b(run, "reopen", "T1", "not done", *ORCH)
     b(run, "add", "work 2", "--class", "build", *ORCH)
-    monkeypatch.setattr(board, "pr_needs", lambda t: "2 open review threads")
+    monkeypatch.setattr(board, "pr_needs", lambda t, cwd: "2 open review threads")
     assert b(run, "take", "T2", "--seat", "agent1") == 1
     assert "PR 7 (T1) has 2 open review threads" in capsys.readouterr().err
     assert b(run, "take", "T1", "--seat", "agent1") == 0
 
 
 def test_github_down_stops_nobody(run, monkeypatch):
-    def down(t):
+    def down(t, cwd):
         raise board.BoardError("no network")
 
     started(run, pr=7)
     b(run, "add", "work 2", "--class", "build", *ORCH)
     monkeypatch.setattr(board, "pr_needs", down)
     assert b(run, "take", "T2", "--seat", "agent2") == 0
+
+
+def test_a_pr_is_read_in_its_own_repo_never_the_callers(run, monkeypatch, tmp_path, capsys):
+    asked = []
+    monkeypatch.setattr(board, "pr_needs", lambda t, cwd: asked.append(cwd))
+    t = {"id": "T1", "pr": 7, "worktree": str(tmp_path / "gone")}
+    monkeypatch.delenv("GH_REPO")
+    board.pr_checked(run, t)
+    assert asked == [] and "was not checked" in capsys.readouterr().err
+    monkeypatch.setattr(board, "roster_file", lambda r: {"dir": str(tmp_path)})
+    board.pr_checked(run, t)
+    board.pr_checked(run, t | {"worktree": str(run)})
+    assert asked == [str(tmp_path), str(run)]
 
 
 def test_an_unknown_conflict_is_asked_about_again(run, monkeypatch):
@@ -173,7 +193,7 @@ def test_an_unknown_conflict_is_asked_about_again(run, monkeypatch):
 
     monkeypatch.setattr(board, "gh_graphql", github)
     monkeypatch.setattr(board.time, "sleep", lambda s: None)
-    got = PR_NEEDS({"pr": 7, "worktree": None})
+    got = PR_NEEDS({"pr": 7}, None)
     assert got == "1 open review thread, a conflict with its base, failing checks"
 
 
@@ -185,6 +205,8 @@ def test_a_pr_is_done_only_after_a_run_that_worked(run, capsys):
     assert b(run, "done", "T1", *ORCH) == 1
     assert held(run) == {"agent2": ["no-run"]}  # whose ticket it is
     assert b(run, "ready", "7") == 1
+    assert b(run, "--seat", "agent2", "ran", "T1", "true") == 1  # no worktree: run where?
+    b(run, "note", "T1", "here", "--worktree", str(run), "--seat", "agent2")
     assert b(run, "--seat", "agent2", "ran", "T1", "false") == 1
     assert b(run, "done", "T1", *ORCH) == 1
     assert b(run, "--seat", "agent2", "ran", "T1", "true", "--quick") == 0
@@ -212,8 +234,9 @@ def test_a_seat_stops_its_servers_before_it_puts_a_ticket_back(run, monkeypatch,
     started(run)
     b(run, "note", "T1", "here", "--worktree", str(run), "--seat", "agent2")
     monkeypatch.setattr(holds, "left_running", lambda worktree, seat, r: ["41 node"])
-    assert b(run, "put", "T1", "--pr", "7", "--seat", "agent2") == 1
-    assert "41 node" in capsys.readouterr().err and held(run) == {"agent2": ["running"]}
+    for command in (("put", "T1"), ("note", "T1", "up", "--pr", "7"), ("drop", "T1", "x"), ("block", "T1", "x")):
+        assert b(run, *command, "--seat", "agent2") == 1
+        assert "41 node" in capsys.readouterr().err and held(run) == {"agent2": ["running"]}
     monkeypatch.setattr(holds, "left_running", lambda worktree, seat, r: [])
     assert b(run, "put", "T1", "--pr", "7", "--seat", "agent2") == 0
     assert held(run) == {}

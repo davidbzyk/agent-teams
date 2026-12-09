@@ -239,8 +239,8 @@ A seat that breaks one of these rules is held until it fixes it. A hold is recor
 | Read your skills | edits, commits, pushes, opening or merging a PR, `team assign` | the hook sees the seat open each skill its ticket names, in this session |
 | Stopped by the orchestrator or the person (`board hold <seat> "<why>"`) | the same | `board release <seat> "<why>"`; only the person releases the orchestrator |
 | Finish your own PR | a new ticket, while a PR of the seat's in review has open threads, a conflict or failing checks | the PR is clean, or its ticket is blocked |
-| Done means run | `done`, `put --done` and `ready` on a ticket with a PR and no real run | `board ran <id> <command>` works, or the orchestrator records `board norun <id> "<why>"` |
-| No servers left up | `put`, `drop` and `done`, while a server the seat started listens in the ticket's worktree | it is stopped |
+| Done means run | `done`, `put --done` and `ready` on a ticket with a PR and no real run | `board ran <id> <command>`, run in the ticket's worktree, works, or the orchestrator records `board norun <id> "<why>"` |
+| No servers left up | `put`, `note --pr`, `drop`, `block` and `done`, while a server the seat started listens in the ticket's worktree | it is stopped |
 
 A PR that needs work and has no seat on it also comes before any new ticket.
 

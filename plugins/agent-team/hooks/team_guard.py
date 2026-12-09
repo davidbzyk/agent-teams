@@ -142,7 +142,9 @@ def held(run: Path, seat: str, session: str) -> str | None:
     events = board.read_events(run)[0]
     left = holds.unread(events, seat, session, board.wanted_skills(board.fold(events), seat))
     files = ", ".join(f"{s}/SKILL.md" for s in left)
-    broke = f"read these, under {board.roles.SKILLS}, then carry on: {files}" if left else None
+    broke = None
+    if left:
+        broke = f"read these in full (your read tool, or cat), under {board.roles.SKILLS}, then carry on: {files}"
     try:
         board.rule(run, seat, "skills", broke, events=events)
     except board.Refused as e:

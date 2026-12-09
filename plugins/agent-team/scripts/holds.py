@@ -15,7 +15,9 @@ from pathlib import Path
 from typing import Any
 
 import roles
+from shell_commands import simple_commands
 
+READERS = {"cat", "bat", "nl", "less", "more", "sed"}  # commands that print a file
 # rule -> what the board says of a seat it holds
 RULES = {
     "skills": "has not read its skills",
@@ -53,10 +55,18 @@ def unread(
 
 
 def opened(tool: str, given: dict[str, Any]) -> list[str]:
-    """The skills a tool call opens: by name, or by the path of the file."""
+    """The skills a tool call opens: by name, or by the path of a file it reads. A command that only
+    names the path (`ls`, `test -f`) opens nothing."""
     name = str(given.get("skill") or "").split(":")[-1] if tool == "Skill" else ""
-    text = str(given.get("file_path") or given.get("command") or "")
-    return [s for s in roles.every() if Path(s).name == name or f"{Path(s).name}/SKILL.md" in text]
+    files = [str(given.get("file_path") or "")] if tool == "Read" else []
+    if tool == "Bash":
+        commands = simple_commands(str(given.get("command") or ""))
+        files = [f for w, _ in commands if Path(w[0]).name in READERS for f in w[1:]]
+    return [
+        s
+        for s in roles.every()
+        if Path(s).name == name or any(f.endswith(f"{Path(s).name}/SKILL.md") for f in files)
+    ]
 
 
 def output(argv: list[str]) -> str:
