@@ -55,7 +55,8 @@ if argv[:2] == ["local-tmux", "start"]:
     ws = next(w for w in st["workspaces"] if w["id"] == os.environ["CMUX_WORKSPACE_ID"])
     sess = next((s for s in st["sessions"] if s["name"] == name), None)
     if not sess:
-        sess = {"name": name, "cwd": cwd, "typed": "", "entered": False, "surface": None}
+        sess = {"name": name, "cwd": cwd, "typed": "", "entered": False, "surface": None,
+                "created": str(1000 + st["n"])}  # tmux's session_created, one per session
         st["sessions"].append(sess)
     if not any(s["id"] == sess["surface"] for s in surfaces()):
         sid = "UUID-" + ref("s")
@@ -243,6 +244,48 @@ def test_a_run_with_a_store_keeps_its_record_in_postgres(on_pg, capsys):
     assert lanes_up.store.store_for(newest).roster_data()["agents"]
     assert up(on_pg, *elsewhere, "--fresh") == 0  # another root, its own run
     assert Path(capsys.readouterr().out.splitlines()[0]).parent == on_pg["tmp"] / "elsewhere"
+
+
+def test_it_does_not_take_seats_running_on_a_run_that_kept_them(on_pg, capsys):
+    other = on_pg["tmp"] / "other"
+    assert up(on_pg) == 0
+    first = Path(capsys.readouterr().out.splitlines()[0])
+    assert up(on_pg, "--runs-root", str(other), "--fresh") == 0  # restarts every seat on another run
+    capsys.readouterr()
+    before = state(on_pg)
+    assert up(on_pg) == 2  # this root's newest run exists, but did not start these seats
+    assert "--fresh" in capsys.readouterr().err and state(on_pg) == before
+    assert up(on_pg, "--run", first.name) == 2
+    capsys.readouterr()
+    assert up(on_pg, "--runs-root", str(other)) == 0  # the run that started them goes on
+
+
+def test_seats_whose_roster_write_failed_are_recorded_by_the_next_start(on_pg, capsys, monkeypatch):
+    write = lanes_up.orchestra.write_roster
+
+    def down(*args, **kwargs):
+        raise OSError("the store is down")
+
+    monkeypatch.setattr(lanes_up.orchestra, "write_roster", down)
+    with pytest.raises(OSError):
+        up(on_pg)  # the seats started, and their roster was not written
+    monkeypatch.setattr(lanes_up.orchestra, "write_roster", write)
+    run = max(on_pg["runs"].iterdir(), key=lambda d: d.stat().st_mtime)
+    capsys.readouterr()
+    assert up(on_pg, "--run", run.name) == 0  # no run records them, so they are this one's
+    assert "started 0" in capsys.readouterr().out
+    assert set(lanes_up.orchestra.roster_agents(run)) == set(SEATS) and set(sessions(on_pg)) == set(ALL)
+
+
+def test_seats_start_again_on_their_run_when_only_its_board_is_left(on_pg, capsys):
+    assert up(on_pg) == 0
+    first = Path(capsys.readouterr().out.splitlines()[0])
+    st = state(on_pg)
+    st["sessions"] = [s for s in st["sessions"] if s["name"] == "board"]  # the roster records no board
+    save(on_pg, st)
+    assert up(on_pg) == 0
+    assert Path(capsys.readouterr().out.splitlines()[0]) == first
+    assert set(sessions(on_pg)) == {*ALL, "board"}
 
 
 def test_its_seats_started_by_hand_are_on_record_there_too(on_pg, capsys):

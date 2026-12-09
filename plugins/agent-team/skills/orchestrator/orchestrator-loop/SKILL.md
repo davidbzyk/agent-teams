@@ -10,9 +10,9 @@ skill wins where it is stricter.
 
 ## Each time you wake, in this order
 
-The board's "Needs attention" lists most of it. A held seat fixes its own hold; you step in when it
-doesn't, or stop one yourself (`board hold <seat> "<why>"`, then
-`board release <seat> "<why>"`).
+The board's "Needs attention" lists most of it. A seat under a rule's hold fixes it itself, and the hold
+ends when the board sees it fixed; you step in when it doesn't. A hold you put on with
+`board hold <seat> "<why>"` stays until you run `board release <seat> "<why>"`.
 
 1. **What waits on the user.** Ask once, with your recommendation, then work on something else. A
    question from the user is not a yes.

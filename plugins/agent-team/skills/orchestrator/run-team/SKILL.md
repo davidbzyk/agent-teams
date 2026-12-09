@@ -62,7 +62,7 @@ Seats must run Claude through cmux's wrapper: type `claude` in a cmux terminal. 
 
 **Your replies arrive the same way.** A seat's message wakes you, so never poll and never sleep-wait. Send the work, end your turn, and read replies as they come. Use `team status`, `team inbox` or `team peek` only when a seat has been silent for a long time.
 
-**Before the first task,** `team send <seat> "ping: run <plugin>/bin/team send orchestrator pong --from <seat>"` to every seat: one told only to reply looks for a way. Each send must say `delivered`, and each seat must answer. A seat that doesn't is fixed before it gets work.
+**Before the first task,** `team send <seat> "ping: run <plugin>/bin/team send orchestrator pong --from <seat> --run '<RUN_DIR>'"` to every seat: one told only to reply looks for a way. Each send must say `delivered`, and each seat must answer. A seat that doesn't is fixed before it gets work.
 
 Anything longer than a line goes in a file under `plans/`, and the line names it. `team send` does this itself for text with a newline or over 600 characters.
 

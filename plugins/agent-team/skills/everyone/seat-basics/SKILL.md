@@ -21,7 +21,7 @@ Each item here cost a seat a turn or more in an earlier run.
    suite by mistake, stop it and file a ticket in the tracker's tests project (with no tracker access,
    ask the orchestrator to).
 6. Say "ready" only after `board ready` passes, in notes too.
-7. Stop what you started before you put the ticket back. The board refuses while your server is up.
+7. Stop what you started before you put the ticket back. The board refuses only while a server you started listens in the ticket's worktree (one that listens on a port, works in that folder, and was started with your seat and run), so stop the rest yourself.
 8. macOS has no `timeout`. Use your tool's own time limit.
 
 ## The shell on a Mac

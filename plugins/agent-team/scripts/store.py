@@ -315,6 +315,17 @@ def run_for_lanes(dsn: str, team: str, title: str, root: Path) -> Path | None:
     return next((p for p in runs if p.parent == root and (p / STORE_FILE).is_file()), None)
 
 
+def seat_runs(dsn: str, team: str) -> list[dict[str, Any]]:
+    """Each of the team's seats on a run: its tab, the run's scratch folder and the seat's agents.json
+    entry. A seat is on one run at a time."""
+    return pg.rows(
+        dsn,
+        "select s.tab, r.scratch, s.body from seats s join runs r on r.team = s.team and r.id = s.run_id "
+        "where s.team = :'team'",
+        team=team,
+    )
+
+
 def team_has_runs(dsn: str, team: str) -> bool:
     return bool(pg.rows(dsn, "select 1 as x from runs where team = :'team' limit 1", team=team))
 

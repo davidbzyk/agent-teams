@@ -237,6 +237,16 @@ def pick_run(root: Path, name: str | None, title: str, tag: str, opts: dict[str,
     return on_files(root, title) or new_name(root, tag, opts)
 
 
+def recorded_on(opts: dict[str, Any], born: dict[str, Any]) -> set[Path]:
+    """The runs whose rosters hold a running session (`born`: tab -> when it started, which tells it
+    from an older session of that name). A seat is on one run at a time."""
+    return {
+        Path(r["scratch"]).resolve()
+        for r in store.seat_runs(opts["store"], opts["team"])
+        if born.get(r["tab"]) and (r["body"] or {}).get("tmux_session_created") == born[r["tab"]]
+    }
+
+
 def on_files(root: Path, title: str) -> Path | None:
     """The newest run of this workspace's lanes that keeps its roster in a file."""
     rosters = sorted(
@@ -511,7 +521,10 @@ def up(a: argparse.Namespace) -> int:
     }
     if orchestra.BOARD_TAB not in have:
         lines[orchestra.BOARD_TAB] = board_line(run, web, live)
-    if live and have and not run.exists():  # its roster would take their seats from the run they are on
+    # its roster would take their seats from the run they are on, which may be under another root;
+    # seats no run records (their roster write failed) are this run's to record
+    on = recorded_on(opts, {t: lanes.born(t) for t in have}) if live and have else set()
+    if live and have and (not run.exists() or (on and on != {run.resolve()})):
         raise Error(
             f"{len(have)} seats are running on another run: --fresh ends them and starts every seat"
             f" on {run.name}, or pass that run's --run and --runs-root"

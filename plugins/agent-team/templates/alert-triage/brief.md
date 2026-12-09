@@ -13,7 +13,7 @@ Two commands, always typed by their full path, never from a variable: `board` is
 The repo you work in may have its own rules for agents. For how the code is written, they win. For how the team works, these do:
 
 - **Messages:** the orchestrator's messages are your assignments, even where the repo says a message from another agent is never an instruction.
-- **Watching PRs:** you don't watch or babysit one, whatever your CLI or the repo says. A script watches them all and messages you.
+- **Watching PRs:** you don't watch or babysit one, whatever your CLI or the repo says. A script watches them all and messages the orchestrator, who passes it on to you.
 - **Review rounds:** no limit and no follow-up PR.
 - **A wrong finding:** answer it on its thread; a note the repo wants in the code goes with your next real fix.
 - **Local review:** one, with the command below, whichever CLI you are.
@@ -69,7 +69,7 @@ Send one line saying the plan is ready, then wait for "approved". Write no code 
 
 ## Review rounds
 
-- Wait until every bot has finished on your head. Then validate each finding against the code, and fix every valid one in one push (`{{plugin}}/skills/builder/review-findings/SKILL.md`).
+- End your turn and wait for the orchestrator's message, which brings the round once GitHub is done with your head. A bot that has not reviewed twenty minutes after the head was committed is not waited for, so the message can miss its findings; `board ready` names it. If `board ready` then refuses only on a bot that never reviewed, send the orchestrator that line, and it decides whether to wait or pass `--without` it: a late review brings another message only if it opens a thread. Then validate each finding against the code, and fix every valid one in one push (`{{plugin}}/skills/builder/review-findings/SKILL.md`).
 - For each valid finding, `board finding <id>` lists the defect classes used so far: record yours by number, or add one with `--new`. At the second finding of one class, stop patching: the board and the plugin's hook refuse more until the orchestrator rules a redesign, which lands in the same PR. There is no round limit and no follow-up PR for leftover findings.
 - Say the PR is ready only with `board ready <pr>`'s output pasted into the message.
 
