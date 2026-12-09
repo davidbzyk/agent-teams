@@ -207,7 +207,7 @@ LOG_EVENT = re.compile(r"^[A-Za-z][\w -]{0,40}$")
 TEMPLATE_DIR = Path(__file__).resolve().parents[1] / "templates" / "team-run"
 
 
-HELPERS = ("minder", "checker")  # the run's scripts: they record events and are no seat
+HELPERS = ("minder", "checker", "pr-queue")  # the run's scripts: they record events and are no seat
 UNSEEN = 3  # send's exit code for a message that went and was not seen to land
 
 

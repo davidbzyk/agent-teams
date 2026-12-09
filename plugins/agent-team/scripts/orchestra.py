@@ -504,15 +504,17 @@ def refresh_board(run: Path) -> None:
 
 def start_watch(run: Path) -> None:
     """Start the run's two watchers in the background: board.py's keeps agents.json and the board in
-    step with the tabs that are open, and minder.py reads the run's PRs. Each exits by itself when
-    one is already on this run, or when another run has taken its workspace. $ORCHESTRA_WATCH=0
-    starts none."""
+    step with the tabs that are open, and minder.py tells seats the mistakes the second AI called out.
+    hooks/pr_queue.py watches the repo's PRs (start_minder). Each exits by itself when one is already
+    on this run, or when another run has taken its workspace. $ORCHESTRA_WATCH=0 starts none."""
     in_background(run, "watch", "board.py", "--run", str(run), "watch")
     start_minder(run)
 
 
 def start_minder(run: Path) -> None:
+    """The minder, and the PR queue's watcher with its ping to the orchestrator."""
     in_background(run, "minder", "minder.py", "--run", str(run))
+    in_background(run, "pr_queue", "../hooks/pr_queue.py", "--run", str(run))
 
 
 def in_background(run: Path, name: str, script: str, *args: str) -> None:

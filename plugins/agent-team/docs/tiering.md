@@ -40,7 +40,7 @@ rung may take it; a seat on a lower rung never does. `board.py take` refuses a c
 above the seat's.
 
 The orchestrator is never the runner. Trials, prunes, CPU pinning and publish loops go to a LOW seat,
-even when the orchestrator could do them faster. No seat watches PRs: `scripts/minder.py` does.
+even when the orchestrator could do them faster. No seat watches PRs: `hooks/pr_queue.py` does.
 
 Lessons that set this table: security reviews and security-critical builds on LOW seats were missed
 or wrong; a XHIGH builder spent a day on bulk metadata rewrites; a HIGH seat spent a day on a

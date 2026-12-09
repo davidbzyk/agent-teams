@@ -271,7 +271,9 @@ from events where team = :'team' and body->>'op' = 'mistake' order by n desc;
 
 ### Watching PRs
 
-No seat watches a PR. `scripts/minder.py`, a script with no AI in it, reads all the run's open PRs from GitHub once a minute and messages the seat whose PR has news: a review round, all its threads in one message once every bot has finished; a comment or review by one of the repo's people; failed checks; a conflict. It passes on what a reviewer wrote only when that is a bot installed on the repo or one of its people (owner, member or collaborator), because what reaches a seat instructs it, and anyone can comment on a public repo. A comment from your own GitHub account is not passed on: the seats share it. The orchestrator hears when a PR passes `board ready`, when one waits on a review bot that has not finished after twenty minutes, when the default branch breaks, and about a PR whose seat is gone. So a seat pushes and ends its turn, and the message wakes it. Each launcher starts it; its log is the run's `locks/minder.log`.
+No seat watches a PR. `hooks/pr_queue.py`, a script with no AI in it, reads the open PRs of the repo (`TEAM_REPO=OWNER/NAME`, else the repo the run was started in) once a minute. Each PR GitHub is done with at its head (every check finished and every review bot reviewed, or a check failed, or a conflict) is written to the board's "Clear on GitHub" column with the time, and a second step messages the orchestrator about each row it has not been told, with the open threads' text, and records that it did. The orchestrator passes it to the seat. So a seat pushes and ends its turn. Its log is the run's `locks/pr_queue.log`.
+
+The open threads' text is passed on only when a bot installed on the repo or one of its people (owner, member or collaborator) wrote it, because what reaches a seat instructs it, and anyone can comment on a public repo. When the default branch breaks, the orchestrator hears it too. `scripts/minder.py`, also with no AI in it, tells a seat each mistake the second AI called out, and the orchestrator about a server a seat left running. Each launcher starts both.
 
 ### Holds
 
@@ -359,7 +361,8 @@ To stop a team: close the `Mac Orchestra` workspace. For the lanes, closing a ta
 | `hooks/`, `scripts/shell_commands.py`, `scripts/secrets_hidden.py` | the team-run hooks, for every CLI |
 | `scripts/holds.py` | the rules a seat is held by |
 | `scripts/checker.py`, `scripts/transcript.py`, `skills/mistakes.toml` | the second AI, how it reads each CLI's sessions, and the mistakes it looks for |
-| `scripts/minder.py` | watches the run's PRs and messages their seats |
+| `hooks/pr_queue.py` | watches the repo's PRs, writes each one GitHub is done with to the board, and tells the orchestrator |
+| `scripts/minder.py` | tells seats the mistakes the second AI called out, and the orchestrator about servers left running |
 | `scripts/team.py` | the seats: roster, status, assign, send, clear, peek, inbox, log, ledger |
 | `scripts/epic.py` | an epic's specs: list, check, questions, status |
 | `scripts/board_server.py` | the live board and its comment box |

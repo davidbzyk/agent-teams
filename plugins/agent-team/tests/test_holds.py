@@ -795,175 +795,11 @@ def test_the_orchestrator_is_told_and_never_held(run, second):
 # -------------------------------------------------------------------------------- the PR watcher
 
 
-@pytest.fixture
-def look(run, monkeypatch):
-    """One read of PR 7, agent2's: the messages it sent."""
-    sent = []
-    pr = {"number": 7, "headRefOid": "abc", "mergeable": "MERGEABLE", "reviewThreads": {"totalCount": 0, "nodes": []},
-          "comments": {"nodes": []}, "reviews": {"nodes": []}, "commits": checks("PENDING")}  # fmt: skip
-    ref = {"name": "main", "target": {"oid": "f" * 40, "statusCheckRollup": {"state": "SUCCESS"}}}
-    repo = {"defaultBranchRef": ref, "pullRequests": {"nodes": [pr]}}
-    started(run, pr=7)
-    monkeypatch.setattr(board, "git", lambda cwd, *args: "origin")
-    monkeypatch.setattr(board, "roster_file", lambda run: {"dir": "/"})
-    monkeypatch.setattr(board, "roster", lambda run: {"agent2": {}, "orchestrator": {}})
-    monkeypatch.setattr(board, "live_reading", lambda run: (None, False))
-    monkeypatch.setattr(board, "gh_graphql", lambda *a: {"data": {"repository": json.loads(json.dumps(repo))}})
-    monkeypatch.setattr(minder, "words", lambda key, cwd: f"what {key} says")
-    monkeypatch.setattr(minder, "passes", lambda run, number, remote: True)
-    monkeypatch.setattr(minder, "reviewed", lambda number, cwd: call.reviewed)
-    monkeypatch.setattr(minder, "age", lambda key, cwd: call.age)
-    monkeypatch.setattr(minder, "send", lambda run, seat, text: sent.append((seat, text)) or call.works)
-
-    def call(**change) -> list:
-        pr.update(change)
-        sent.clear()
-        minder.look(run)
-        return list(sent)
-
-    call.works, call.reviewed, call.age, call.ref = True, True, 60, ref
-    return call
-
-
-OPEN_THREAD = {"totalCount": 1, "nodes": [{"id": "T_a", "isResolved": False}]}
-
-
-def checks(state):
-    return {"nodes": [{"commit": {"committedDate": board.now(), "statusCheckRollup": {"state": state}}}]}
-
-
-def test_a_seat_hears_what_is_new_on_its_pr_once(look):
-    assert look() == []
-    look.reviewed = False
-    assert look(reviewThreads=OPEN_THREAD) == []  # a bot is still reviewing
-    look.reviewed = True
-    ((seat, text),) = look()
-    assert seat == "agent2" and "review threads are open" in text and "what T_a says" in text
-    assert look() == []
-    ((_, text),) = look(commits=checks("FAILURE"), mergeable="CONFLICTING")
-    assert "its checks failed; it conflicts with its base" in text
-    assert look() == []
-    assert look(headRefOid="def")  # a push that fixed neither
-
-
-def test_what_an_earlier_run_was_told_is_still_news_to_this_one(look, monkeypatch):
-    look.ref["target"]["statusCheckRollup"]["state"] = "FAILURE"
-    assert len(look(reviewThreads=OPEN_THREAD)) == 2 and look() == []
-    monkeypatch.setattr(board, "ours", lambda e, run_id: False)  # as a new run sees them
-    assert {seat for seat, _ in look()} == {"agent2", "orchestrator"}
-
-
-def test_a_thread_still_open_after_a_push_is_news_once_the_bots_have_finished(look):
-    assert look(reviewThreads=OPEN_THREAD) and not look()
-    look.reviewed = False
-    look.age = minder.ROUND
-    assert look(headRefOid="def") == []
-    look.reviewed = True
-    ((_, text),) = look()
-    assert "still open" in text and "what T_a says" in text
-    assert look() == []
-
-
-def test_a_bot_that_never_finishes_holds_a_round_up_only_so_long(look):
-    look.reviewed = False
-    assert look(reviewThreads=OPEN_THREAD) == []
-    look.age = minder.ROUND
-    assert look()
-
-
-def test_the_orchestrator_hears_of_a_bot_that_never_finishes_with_no_thread_open(look):
-    look.reviewed = False
-    assert look() == []
-    old = {"committedDate": "2026-01-01T00:00:00Z", "statusCheckRollup": {"state": "PENDING"}}
-    assert look(commits={"nodes": [{"commit": old}]}, reviewThreads=OPEN_THREAD) == []
-    ((seat, text),) = look(reviewThreads={"totalCount": 0, "nodes": []})
-    assert seat == "orchestrator" and "a review bot has not finished" in text and "`board ready 7`" in text
-    assert look() == []
-    look.reviewed = True
-    assert look(headRefOid="def") == []
-
-
-def test_the_watcher_reads_the_repo_of_the_folder_it_asks_in(run, monkeypatch):
-    monkeypatch.setenv("GH_REPO", "o/home")
-    monkeypatch.setattr(board, "live_reading", lambda run: (None, False))
-    asked = []
-    monkeypatch.setattr(minder, "look", lambda run: asked.append(os.environ.get("GH_REPO")))
-    assert minder.main(["--run", str(run), "--once"]) == 0
-    assert asked == [None]
-
-
-def test_a_message_that_did_not_go_is_sent_again(look):
-    look.works = False
-    assert look(commits=checks("FAILURE"))
-    look.works = True
-    assert look() and not look()
-
-
-def test_the_orchestrator_hears_that_a_pr_passes_ready_and_that_main_broke(run, look):
-    ((seat, text),) = look(commits=checks("SUCCESS"))
-    assert seat == "agent2" and "no real run of it is recorded" in text
-    b(run, "norun", "T1", "a comment", *ORCH)
-    ((seat, text),) = look()
-    assert seat == "orchestrator" and "PR 7 (T1) (agent2's): it passes `board ready`" in text
-    look.ref["target"]["statusCheckRollup"]["state"] = "FAILURE"
-    ((seat, text),) = look()
-    assert seat == "orchestrator" and "main is failing its checks" in text
-    assert look() == []
-
-
 def test_a_message_that_went_and_was_not_seen_to_land_is_not_sent_again(run, monkeypatch):
     for code, went in ((0, True), (3, True), (1, False), (2, False)):
         done = subprocess.CompletedProcess([], code, "", "")
         monkeypatch.setattr(minder.subprocess, "run", lambda *a, **kw: done)  # noqa: B023
         assert minder.send(run, "agent2", "x") is went
-
-
-def test_two_tickets_on_one_pr_are_one_message(run, look, monkeypatch):
-    monkeypatch.setattr(board, "pr_needs", lambda t, cwd: None)
-    started(run, n=2, pr=7)
-    assert len(look(commits=checks("FAILURE"))) == 1
-
-
-def test_a_repo_that_cannot_be_read_does_not_hide_the_next(run, look, monkeypatch):
-    read = board.gh_graphql
-
-    def gh(variables, cwd, *rest):
-        if cwd == "/":
-            raise board.BoardError("not on GitHub")
-        return read(variables, cwd, *rest)
-
-    monkeypatch.setattr(board, "gh_graphql", gh)
-    monkeypatch.setattr(board, "git", lambda cwd, *args: f"origin of {cwd}")
-    monkeypatch.setattr(board, "workdir", lambda t: "/work")
-    assert len(look(commits=checks("FAILURE"))) == 1
-
-
-@pytest.mark.parametrize("login", ["git@github.com:", "https://github.com/", "https://me:" + "a-token@github.com/"])
-def test_a_repo_goes_by_its_name_and_not_by_a_url_with_a_login(run, monkeypatch, login):
-    monkeypatch.setattr(board, "git", lambda cwd, *args: f"{login}o/r.git")
-    monkeypatch.setattr(board, "roster_file", lambda run: {"dir": "/"})
-    assert list(minder.repos(run, [])) == ["o/r"]
-
-
-def test_ready_is_asked_of_the_tickets_own_repo(run, monkeypatch):
-    asked = []
-    done = subprocess.CompletedProcess([], 0, "", "")
-    monkeypatch.setattr(minder.subprocess, "run", lambda argv, **kw: asked.append(argv) or done)
-    assert minder.passes(run, 7, "o/r")
-    assert asked[0][-2:] == ["--repo", "o/r"]
-
-
-def test_a_pr_past_the_first_page_is_read_too(run, look, monkeypatch):
-    read = board.gh_graphql
-
-    def gh(variables, *rest):
-        got = read(variables, *rest)
-        if "after" not in variables:
-            got["data"]["repository"]["pullRequests"] = {"nodes": [], "pageInfo": {"hasNextPage": True, "endCursor": "x"}}
-        return got
-
-    monkeypatch.setattr(board, "gh_graphql", gh)
-    assert len(look(commits=checks("FAILURE"))) == 1
 
 
 def test_an_ssh_run_is_over_once_a_later_one_has_its_workspace(run, monkeypatch):
@@ -981,16 +817,6 @@ def test_an_ssh_run_is_over_once_a_later_one_has_its_workspace(run, monkeypatch)
     assert board.live_reading(later) == (None, False)
 
 
-@pytest.mark.parametrize("where", ["comments", "reviews"])
-def test_only_people_of_the_repo_reach_a_seat(look, where):
-    def said(**change):
-        one = {"id": "C_a", "body": "x", "viewerDidAuthor": False, "authorAssociation": "MEMBER", "author": {"__typename": "User"}}
-        return look(**{where: {"nodes": [one | change]}})
-
-    assert said(authorAssociation="NONE") == said(author={"__typename": "Bot"}) == said(viewerDidAuthor=True) == []
-    assert said()
-
-
 def test_a_strangers_words_are_not_passed_on(monkeypatch):
     def comment(who, kind, role):
         return {"url": "u", "body": f"{who} says", "authorAssociation": role, "author": {"__typename": kind, "login": who}}
@@ -1000,21 +826,3 @@ def test_a_strangers_words_are_not_passed_on(monkeypatch):
     monkeypatch.setattr(board, "gh_graphql", lambda *a: {"data": {"node": node}})
     text = minder.words("T_a", "/")
     assert "bot says" in text and "owner says" in text and "stranger says" not in text and "stranger" in text
-
-
-def test_main_is_watched_after_the_last_pr_merged(run, look):
-    b(run, "norun", "T1", "a comment", *ORCH)
-    assert b(run, "done", "T1", *ORCH) == 0
-    look.ref["target"]["statusCheckRollup"]["state"] = "FAILURE"
-    ((_, text),) = look()
-    assert "main is failing its checks" in text
-
-
-def test_the_orchestrator_hears_for_a_seat_that_is_gone(look, monkeypatch):
-    monkeypatch.setattr(board, "live_reading", lambda run: ({"orchestrator": "x"}, False))
-    assert [seat for seat, _ in look(commits=checks("FAILURE"))] == ["orchestrator"]
-
-
-def test_nothing_is_asked_when_nobody_is_there(look, monkeypatch):
-    monkeypatch.setattr(board, "live_reading", lambda run: ({"notes": "x"}, False))
-    assert look(commits=checks("FAILURE")) == []

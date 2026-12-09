@@ -9,8 +9,8 @@ In the run this skill came from, single tickets ran to nine and twelve review ro
 once per thread, committed every nit, and patched one defect class finding by finding while each
 patch opened the edge the next round found. This is the way a round goes instead.
 
-1. **Wait for the whole round.** Bots finish minutes apart. Push nothing and end your turn: one message brings every
-   thread, once every bot has finished on your head.
+1. **Wait for the whole round.** Bots finish minutes apart. Push nothing and end your turn: the orchestrator sends
+   every thread in one message, once every bot has finished on your head.
 2. **Validate each finding** against the code and the app, not the bot's description. A finding is
    valid when you can name the input that goes wrong. `references/code-quality.md` has how to tell.
 3. **Record its defect class,** every valid finding, the local review's too. `board finding <id>` lists

@@ -15,7 +15,8 @@ Every turn a seat spends waiting re-reads its whole context. Wait so the wait co
 - Sleep loops (`while ...; do sleep N; done`) in the foreground.
 - Re-arming a monitor every time it expires. One earlier lane re-armed one 27 times; a codex lane
   made 166 wait calls in two hours.
-- Watching PR checks or review threads yourself. A script does (`minder.py`), and messages the seat whose PR it is.
+- Watching PR checks or review threads yourself. A script does (`hooks/pr_queue.py`): it messages the
+  orchestrator, who messages the seat whose PR it is.
 
 ## Messages
 
