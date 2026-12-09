@@ -3,6 +3,7 @@ closed tab, dry run, lineup checks, picking the run, and the roster team.py and 
 
 from __future__ import annotations
 
+import io
 import json
 import stat
 import sys
@@ -499,6 +500,15 @@ def test_ssh_up_puts_the_seats_and_the_run_folder_on_the_other_mac(ssh_env, caps
     assert (run / "logbook.md").exists() and (run / "board.md").exists()
     # files, files --write, save-roster: every run-folder write went through the host
     assert (env["tmp"] / "ssh.log").read_text().split() == ["studio"] * 3
+
+
+def test_the_prs_of_an_ssh_run_are_watched_from_its_own_mac(tmp_path, monkeypatch):
+    run, watched = tmp_path / "run", []
+    run.mkdir()
+    monkeypatch.setattr(orchestra, "start_minder", watched.append)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"transport": "cmux", "ssh": "studio", "agents": {}})))
+    assert orchestra.main(["save-roster", "--run", str(run)]) == 0
+    assert watched == [run.resolve()]
 
 
 def test_ssh_dry_run_says_what_would_start_and_changes_nothing(ssh_env, capsys):

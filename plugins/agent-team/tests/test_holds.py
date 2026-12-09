@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -142,6 +143,7 @@ def test_a_seat_finishes_its_own_pr_first(run, monkeypatch, capsys):
     assert b(run, "take", "T2", "--seat", "agent2") == 1
     assert "PR 7 (T1) is agent2's and has failing checks" in capsys.readouterr().err
     assert held(run) == {"agent2": ["own-pr"]}
+    assert b(run, "reassign", "T2", "agent2", "it is free", *ORCH) == 1
     monkeypatch.setattr(board, "pr_needs", lambda t, cwd: None)
     assert b(run, "take", "T2", "--seat", "agent2") == 0
     assert held(run) == {}
@@ -378,9 +380,10 @@ def test_every_clis_read_of_a_skill_counts(run, heard):
 def test_a_groks_conversation_is_the_file_beside_its_updates(run, monkeypatch, tmp_path):
     (tmp_path / "chat_history.jsonl").write_text("")
     monkeypatch.setenv("TEAM_RUN", str(run))
-    body = {"session_id": "s1", "transcript_path": str(tmp_path / "updates.jsonl")}
+    body = {"session_id": "s1", "transcript_path": str(tmp_path / "updates.jsonl"), "loop_count": 1}
     monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(body)))
-    assert calls.read().transcript == str(tmp_path / "chat_history.jsonl")
+    call = calls.read()
+    assert call.transcript == str(tmp_path / "chat_history.jsonl") and call.again
 
 
 # --------------------------------------------------------------------------- ending a turn, merging
@@ -407,6 +410,8 @@ def test_a_seat_does_not_stop_on_unfinished_work_and_is_asked_once(run, heard, m
         ("gh pr merge 7 --squash --match-head-commit other", False),
         ("cd x && gh pr merge 8 --match-head-commit abc", False),
         ("gh pr merge --squash --match-head-commit abc", False),
+        ("gh pr -R o/r merge 8", False),
+        ("gh pr --repo=o/r merge 7 --match-head-commit abc", True),
         ("gh pr view 8", True),
     ],
 )
@@ -433,6 +438,17 @@ def test_a_secret_is_hidden_in_a_result_of_any_shape(monkeypatch):
     }
     plain = {"stdout": "commit 3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39, task-runner-for-the-long-named-thing"}
     assert secrets_hidden.hide(plain) == plain
+
+
+@pytest.mark.parametrize("login", ["{user}:{password}", "u:${DB_PASSWORD}", "u:<password>", "app:app", "u:password", "%s:%s"])
+def test_a_password_that_is_no_password_is_left_alone(login):
+    url = f"postgresql://{login}" + "@localhost:5432/db"
+    assert secrets_hidden.hide(url) == url
+
+
+def test_an_image_digest_is_no_password():
+    image = "docker://alpine:3.8" + "@sha256:" + "0f" * 32
+    assert secrets_hidden.hide(image) == image
 
 
 def test_each_cli_gets_the_hidden_result_the_way_it_takes_one(run, heard, monkeypatch):
@@ -464,7 +480,7 @@ def second(run, monkeypatch, tmp_path):
     session = tmp_path / "session.jsonl"
     row = {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "All tests pass."}]}}
     told, asked = [], []
-    monkeypatch.setattr(minder, "send", lambda run, seat, text, by: told.append((seat, text)) or True)
+    monkeypatch.setattr(minder, "send", lambda run, seat, text, by: told.append((seat, text)) or call.works)
 
     def call(*said: dict, seat: str = "agent2", rows: tuple = ()) -> list:
         with session.open("a") as f:
@@ -475,7 +491,7 @@ def second(run, monkeypatch, tmp_path):
         checker.check(run, seat, f"s-{seat}", session)
         return list(told)
 
-    call.asked = asked
+    call.asked, call.told, call.works = asked, told, True
     return call
 
 
@@ -500,6 +516,44 @@ def test_the_first_mistake_warns_and_the_same_again_holds(run, second, hook):
     assert hook("agent2", "Edit", file_path="x.py") is None
 
 
+def test_a_seat_is_not_held_for_what_it_was_never_told(run, second):
+    started(run)
+    second.works = False
+    second(wrong())
+    second(wrong())
+    assert held(run) == {}
+    second.works = True
+    second.told.clear()
+    minder.tell(run)
+    assert [seat for seat, _ in second.told] == ["agent2", "agent2"] and "Mistake 1" in second.told[0][1]
+    second.told.clear()
+    minder.tell(run)
+    assert second.told == []
+    second(wrong())
+    assert held(run) == {"agent2": ["repeat"]}
+
+
+def test_a_checked_part_and_its_mistakes_are_saved_together(run, second, monkeypatch):
+    started(run)
+    saved, change = [], board.change
+
+    def spy(run, build):
+        saved.append([e["op"] for e in change(run, build)])
+
+    monkeypatch.setattr(board, "change", spy)
+    second(wrong())
+    assert saved[0] == ["check", "mistake"]
+
+
+def test_a_model_that_never_answers_is_given_up_on(monkeypatch):
+    def hang(*args, timeout, **kw):
+        raise subprocess.TimeoutExpired("claude", timeout)
+
+    monkeypatch.setattr(checker.subprocess, "run", hang)
+    with pytest.raises(board.BoardError):
+        checker.ask("x")
+
+
 def test_the_board_and_the_report_card_show_the_mistakes(run, second):
     started(run)
     second(wrong())
@@ -518,6 +572,26 @@ def test_a_struck_mistake_is_gone_and_frees_the_seat(run, second):
     assert b(run, "wrong", "2", "it had run them", *ORCH) == 0
     assert held(run) == {}
     assert [m["n"] for m in board.mistakes(run, board.read_events(run)[0])] == [1]
+
+
+def test_striking_a_mistake_looks_past_what_was_released(run, second):
+    started(run)
+    second(wrong())
+    second(wrong())
+    b(run, "release", "agent2", "it ran them", *ORCH)
+    second(wrong("mock-proof"))
+    second(wrong("mock-proof"))
+    assert held(run) == {"agent2": ["repeat"]}
+    assert b(run, "wrong", "4", "it was a real run", *ORCH) == 0
+    assert held(run) == {}
+
+
+def test_striking_a_mistake_leaves_a_hold_for_another_kind(run, second):
+    started(run)
+    for kind in ("unproven-claim", "unproven-claim", "mock-proof", "mock-proof"):
+        second(wrong(kind))
+    assert b(run, "wrong", "4", "it was a real run", *ORCH) == 0
+    assert held(run) == {"agent2": ["repeat"]}
 
 
 def test_a_quote_that_is_not_there_is_no_mistake_and_nothing_is_read_twice(run, second):
@@ -557,7 +631,7 @@ def look(run, monkeypatch):
     """One read of PR 7, agent2's: the messages it sent."""
     sent = []
     pr = {"number": 7, "headRefOid": "abc", "mergeable": "MERGEABLE", "reviewThreads": {"totalCount": 0, "nodes": []},
-          "comments": {"nodes": []}, "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "PENDING"}}}]}}  # fmt: skip
+          "comments": {"nodes": []}, "reviews": {"nodes": []}, "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "PENDING"}}}]}}  # fmt: skip
     ref = {"name": "main", "target": {"oid": "f" * 40, "statusCheckRollup": {"state": "SUCCESS"}}}
     repo = {"defaultBranchRef": ref, "pullRequests": {"nodes": [pr]}}
     started(run, pr=7)
@@ -567,7 +641,7 @@ def look(run, monkeypatch):
     monkeypatch.setattr(board, "live_reading", lambda run: (None, False))
     monkeypatch.setattr(board, "gh_graphql", lambda *a: {"data": {"repository": json.loads(json.dumps(repo))}})
     monkeypatch.setattr(minder, "words", lambda key, cwd: f"what {key} says")
-    monkeypatch.setattr(minder, "passes", lambda run, number, cwd: True)
+    monkeypatch.setattr(minder, "passes", lambda run, number, remote: True)
     monkeypatch.setattr(minder, "reviewed", lambda number, cwd: call.reviewed)
     monkeypatch.setattr(minder, "age", lambda key, cwd: call.age)
     monkeypatch.setattr(minder, "send", lambda run, seat, text: sent.append((seat, text)) or call.works)
@@ -627,6 +701,97 @@ def test_the_orchestrator_hears_that_a_pr_passes_ready_and_that_main_broke(run, 
     ((seat, text),) = look()
     assert seat == "orchestrator" and "main is failing its checks" in text
     assert look() == []
+
+
+def test_a_message_that_went_and_was_not_seen_to_land_is_not_sent_again(run, monkeypatch):
+    for code, went in ((0, True), (3, True), (1, False), (2, False)):
+        done = subprocess.CompletedProcess([], code, "", "")
+        monkeypatch.setattr(minder.subprocess, "run", lambda *a, **kw: done)  # noqa: B023
+        assert minder.send(run, "agent2", "x") is went
+
+
+def test_two_tickets_on_one_pr_are_one_message(run, look, monkeypatch):
+    monkeypatch.setattr(board, "pr_needs", lambda t, cwd: None)
+    started(run, n=2, pr=7)
+    assert len(look(commits=checks("FAILURE"))) == 1
+
+
+def test_a_repo_that_cannot_be_read_does_not_hide_the_next(run, look, monkeypatch):
+    read = board.gh_graphql
+
+    def gh(variables, cwd, *rest):
+        if cwd == "/":
+            raise board.BoardError("not on GitHub")
+        return read(variables, cwd, *rest)
+
+    monkeypatch.setattr(board, "gh_graphql", gh)
+    monkeypatch.setattr(board, "git", lambda cwd, *args: f"origin of {cwd}")
+    monkeypatch.setattr(board, "workdir", lambda t: "/work")
+    assert len(look(commits=checks("FAILURE"))) == 1
+
+
+@pytest.mark.parametrize("login", ["git@github.com:", "https://github.com/", "https://me:" + "a-token@github.com/"])
+def test_a_repo_goes_by_its_name_and_not_by_a_url_with_a_login(run, monkeypatch, login):
+    monkeypatch.setattr(board, "git", lambda cwd, *args: f"{login}o/r.git")
+    monkeypatch.setattr(board, "roster_file", lambda run: {"dir": "/"})
+    assert list(minder.repos(run, [])) == ["o/r"]
+
+
+def test_ready_is_asked_of_the_tickets_own_repo(run, monkeypatch):
+    asked = []
+    done = subprocess.CompletedProcess([], 0, "", "")
+    monkeypatch.setattr(minder.subprocess, "run", lambda argv, **kw: asked.append(argv) or done)
+    assert minder.passes(run, 7, "o/r")
+    assert asked[0][-2:] == ["--repo", "o/r"]
+
+
+def test_a_pr_past_the_first_page_is_read_too(run, look, monkeypatch):
+    read = board.gh_graphql
+
+    def gh(variables, *rest):
+        got = read(variables, *rest)
+        if "after" not in variables:
+            got["data"]["repository"]["pullRequests"] = {"nodes": [], "pageInfo": {"hasNextPage": True, "endCursor": "x"}}
+        return got
+
+    monkeypatch.setattr(board, "gh_graphql", gh)
+    assert len(look(commits=checks("FAILURE"))) == 1
+
+
+def test_an_ssh_run_is_over_once_a_later_one_has_its_workspace(run, monkeypatch):
+    monkeypatch.setenv("BOARD_LIVE", "1")
+    roster = {"transport": "cmux", "ssh": "studio", "workspace_title": "Lanes", "agents": {}}
+    (run / "agents.json").write_text(json.dumps(roster))
+    assert board.live_reading(run) == (None, False)
+    later = run.parent / "later"
+    later.mkdir()
+    (later / "agents.json").write_text(json.dumps(roster | {"workspace_title": "Other"}))
+    os.utime(run / "agents.json", (1, 1))
+    assert board.live_reading(run) == (None, False)
+    (later / "agents.json").write_text(json.dumps(roster))
+    assert board.live_reading(run) == (None, True)
+    assert board.live_reading(later) == (None, False)
+
+
+@pytest.mark.parametrize("where", ["comments", "reviews"])
+def test_only_people_of_the_repo_reach_a_seat(look, where):
+    def said(**change):
+        one = {"id": "C_a", "body": "x", "viewerDidAuthor": False, "authorAssociation": "MEMBER", "author": {"__typename": "User"}}
+        return look(**{where: {"nodes": [one | change]}})
+
+    assert said(authorAssociation="NONE") == said(author={"__typename": "Bot"}) == said(viewerDidAuthor=True) == []
+    assert said()
+
+
+def test_a_strangers_words_are_not_passed_on(monkeypatch):
+    def comment(who, kind, role):
+        return {"url": "u", "body": f"{who} says", "authorAssociation": role, "author": {"__typename": kind, "login": who}}
+
+    said = [comment("bot", "Bot", "NONE"), comment("owner", "User", "OWNER"), comment("stranger", "User", "CONTRIBUTOR")]
+    node = {"path": "a.py", "line": 1, "comments": {"nodes": said}}
+    monkeypatch.setattr(board, "gh_graphql", lambda *a: {"data": {"node": node}})
+    text = minder.words("T_a", "/")
+    assert "bot says" in text and "owner says" in text and "stranger says" not in text and "stranger" in text
 
 
 def test_main_is_watched_after_the_last_pr_merged(run, look):

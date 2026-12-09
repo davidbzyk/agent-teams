@@ -724,7 +724,8 @@ def cmd_files(args: argparse.Namespace) -> int:
 
 
 def cmd_save_roster(args: argparse.Namespace) -> int:
-    """Run on the seats' host by `up --ssh`: write agents.json from stdin and rebuild the board."""
+    """Run on the seats' host by `up --ssh`: write agents.json from stdin, rebuild the board and
+    watch the run's PRs."""
     run = Path(args.run).expanduser().resolve()
     try:
         roster = json.loads(sys.stdin.read())
@@ -732,6 +733,7 @@ def cmd_save_roster(args: argparse.Namespace) -> int:
         raise OrchestraError(f"the roster on stdin is not JSON: {e}")
     kept = write_roster(run, roster)
     refresh_board(run)
+    start_minder(run)
     print(RESULT + json.dumps({"kept": kept}))
     return 0
 

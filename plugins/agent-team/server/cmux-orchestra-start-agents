@@ -283,6 +283,7 @@ with (runtime / f"cmux-orchestra-agents-{team}.lock").open("w") as lock:
                             tmux_socket="default")
             store.store_for(team_run).write_roster({
                 "transport": "tmux", "tmux_socket": "default", "run": team_run.name,
+                "dir": str(options.directory.resolve()),
                 "agents": {name: entries[name] for name in ours},
             })
         updated = json.dumps(registry, indent=2) + "\n"

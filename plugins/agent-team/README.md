@@ -236,34 +236,34 @@ Hooks are scripts a seat's CLI runs at set moments, so a rule does not depend on
 | --- | --- | --- |
 | A session starts, or is compacted | The seat is told its name, who leads, which skills to read and which ticket it has | `hooks/team_start.py` |
 | Before a tool runs | Refused: a subagent or workflow; a headless agent CLI (`claude -p`, `codex exec` and the like); a push past the defect-class stop; `gh pr merge` of a commit that did not pass `board ready`; anything a held seat could ship | `hooks/team_guard.py` |
-| After a tool runs | Keys, tokens and passwords in the result are hidden before the model reads it. A commit, a push, a PR opened or a ticket assigned starts the second AI | `hooks/team_after.py` |
+| After a tool runs | Keys, tokens and passwords in the result are hidden before the model reads it (in Claude Code, not in what a failed command printed). A commit, a push, a PR opened or a ticket assigned starts the second AI | `hooks/team_after.py` |
 | A seat is about to end its turn | It is sent back, once, if its PR has open threads, a conflict or failing checks, or a server it started is still up. The second AI starts | `hooks/team_stop.py` |
 
 Each CLI gets them its own way, and the launchers do it. Nothing is installed.
 
 | CLI | How it gets the hooks | What it lacks |
 | --- | --- | --- |
-| Claude Code | with the plugin | |
+| Claude Code | with the plugin | hiding secrets in what a failed command printed: it takes a changed result only from a tool that worked |
 | Codex | `hooks/codex` adds them to its launch line | |
-| Grok (`cursor-agent`) | it loads the Claude Code plugin | the message at the start of a session |
+| Grok (`cursor-agent`) | it loads the Claude Code plugin | the message at the start of a session; hiding secrets: it takes no change to a result |
 | Antigravity (`agy`) | `--add-dir hooks/antigravity` | hiding secrets: it does not show a hook the result |
 | Pi | `-e hooks/pi.ts` | |
 
 They have been tried in real Claude Code and Codex sessions. For Grok, Antigravity and Pi they are written from each CLI's documentation and not yet tried.
 
-A secret is recognised by the form its issuer gives it (Anthropic, OpenAI, GitHub, AWS, Google, Slack, Stripe and others), as the password in a connection string, or as the value of one of the machine's own variables named `..._KEY`, `..._TOKEN`, `..._SECRET` or `..._PASSWORD`. Any other password looks like any other word, and is not hidden.
+A secret is recognised by the form its issuer gives it (Anthropic, OpenAI, GitHub, AWS, Google, Slack, Stripe and others), as the password in a connection string (not a placeholder there, such as `{password}`), or as the value of one of the machine's own variables named `..._KEY`, `..._TOKEN`, `..._SECRET` or `..._PASSWORD`. Any other password looks like any other word, and is not hidden.
 
 ### The second AI
 
 `scripts/checker.py` reads what a seat said against what it ran, and calls out its mistakes: a claim nothing it ran shows, a "ready" that isn't, mock tests offered as proof, skipped checks, feedback ignored and others. `skills/mistakes.toml` lists them, each with what it is and what it is not; edit that file to change what is looked for. Haiku does the reading, on your own Claude login, in the background: the seat never waits, and one check takes about a minute. A mistake counts only when the line it quotes is really in the session.
 
-Each one is saved with the run's record (Postgres, on a Postgres run), listed on the board under "Needs attention" until its ticket is done, and counted beside the seat's name. The seat is told at once that it has been escalated. The first of a kind is a warning; the same kind again holds the seat and tells the orchestrator. The orchestrator is told of its own and never held for them, since a wrong call would stop the whole team.
+Each one is saved with the run's record (Postgres, on a Postgres run), listed on the board under "Needs attention" until its ticket is done (one on no ticket, until the run ends), and counted beside the seat's name. The seat is told at once that it has been escalated; a seat that cannot take the message is tried again each minute. The first of a kind is a warning; the same kind again, once the seat has been told, holds it and tells the orchestrator. The orchestrator is told of its own and never held for them, since a wrong call would stop the whole team.
 
 It can be wrong. `board wrong <number> "<why>"` (the orchestrator or the person) strikes a call, and ends the hold it caused. To see what it would say about a session you have: `scripts/checker.py --try <session file>` records nothing.
 
 ### Watching PRs
 
-No seat watches a PR. `scripts/minder.py`, a script with no AI in it, reads all the run's open PRs from GitHub once a minute and messages the seat whose PR has news: a review round, all its threads in one message once every bot has finished; a person's comment; failed checks; a conflict. The orchestrator hears when a PR passes `board ready`, when the default branch breaks, and about a PR whose seat is gone. So a seat pushes and ends its turn, and the message wakes it. Each launcher starts it; its log is the run's `locks/minder.log`.
+No seat watches a PR. `scripts/minder.py`, a script with no AI in it, reads all the run's open PRs from GitHub once a minute and messages the seat whose PR has news: a review round, all its threads in one message once every bot has finished; a comment or review by one of the repo's people; failed checks; a conflict. It passes on what a reviewer wrote only when that is a bot installed on the repo or one of its people (owner, member or collaborator), because what reaches a seat instructs it, and anyone can comment on a public repo. A comment from your own GitHub account is not passed on: the seats share it. The orchestrator hears when a PR passes `board ready`, when the default branch breaks, and about a PR whose seat is gone. So a seat pushes and ends its turn, and the message wakes it. Each launcher starts it; its log is the run's `locks/minder.log`.
 
 ### Holds
 

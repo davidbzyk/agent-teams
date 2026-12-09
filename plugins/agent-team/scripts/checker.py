@@ -11,8 +11,8 @@ mistakes, and the list in skills/mistakes.toml. A mistake it names counts only w
 is in the session.
 
 Each one is a `mistake` event in the run's record, so it shows under "Needs attention" on the board and on the
-seat's report card. The seat is told at once. The first of a kind is a warning; the same kind again
-holds the seat, and the orchestrator is told: `board release SEAT WHY` ends the hold, and
+seat's report card. The seat is told at once (minder.py tries again when it cannot take a message). The
+first of a kind is a warning; the same kind again, once the seat was told, holds it, and the orchestrator is told: `board release SEAT WHY` ends the hold, and
 `board wrong N WHY` strikes a call that was wrong. The orchestrator is told of its own mistakes and
 never held for them: a wrong call would stop the whole team.
 
@@ -43,6 +43,7 @@ import transcript
 MODEL = "haiku"
 PART = 240_000  # characters of a session in one reading, what Haiku takes; a longer part is several
 BEFORE = 60_000  # characters of the part already checked, for what its claims rest on
+HUNG = 900  # seconds after which a reading, which takes about sixty, is stuck: the next check reads it again
 SETTLE = 3  # seconds a CLI gets to save a turn's last message, which is where the claims are
 LABEL = {"told": "TOLD", "said": "SAID", "ran": "RAN", "got": "RESULT"}
 ASK = """You check the work of one AI coding agent, called a seat, in a team led by an orchestrator.
@@ -88,7 +89,10 @@ def ask(text: str) -> list[dict[str, str]]:
     argv = ["claude", "-p", "--model", MODEL, "--safe-mode", "--tools", "", "--no-session-persistence"]
     argv += ["--output-format", "json", "--json-schema", json.dumps(schema)]
     env = {k: v for k, v in os.environ.items() if not k.startswith("TEAM_")}
-    r = subprocess.run(argv, input=text, capture_output=True, text=True, env=env, check=False)
+    try:
+        r = subprocess.run(argv, input=text, capture_output=True, text=True, env=env, check=False, timeout=HUNG)
+    except subprocess.TimeoutExpired:
+        raise board.BoardError(f"the checker got no answer in {HUNG} s")
     try:
         answer = json.loads(r.stdout)
         if isinstance(answer, list):  # a user's verbose setting prints every message, the answer last
@@ -112,26 +116,17 @@ def found(before: str, new: str, ticket: str = "", past: list[str] | None = None
     return list(out.values())
 
 
-def call_out(run: Path, seat: str, m: dict[str, str], about: str | None) -> None:
-    """Record a mistake and tell the seat; the second of its kind holds the seat."""
-    text = " ".join(f"{m['kind']}: {m['what']}".split())
-    e = board.event("checker", "mistake", board.NO_TICKET, for_seat=seat, about=about, text=text, **m)
-    board.change(run, lambda _: [e])
-    called = board.mistakes(run, board.read_events(run)[0])
-    mine = [x for x in called if x["for_seat"] == seat and x["kind"] == m["kind"]]
-    told = f"Mistake {mine[-1]['n']}, escalated to the board: {m['what']} The line: {m['quote']!r}. Now: {m['fix']}"
-    if seat == "orchestrator":
+def hold(run: Path, seat: str) -> None:
+    """Hold a seat that made a mistake it had been told about."""
+    events = board.read_events(run)[0]
+    again = board.made_again(run, events, board.mistakes(run, events), seat)
+    if not again or seat == "orchestrator":
+        return
+    try:
+        # no ticket: the hold outlives the one it happened on
+        board.rule(run, seat, "repeat", f"{again[-1]['text']} (mistake {again[-1]['n']})")
+    except board.Refused:
         pass
-    elif len(mine) > 1:
-        told += " You were told about this before, so you are held until the orchestrator releases you."
-        try:
-            # no ticket: the hold outlives the one it happened on
-            board.rule(run, seat, "repeat", f"{text} (time {len(mine)}, mistake {mine[-1]['n']})")
-        except board.Refused:
-            pass
-    else:
-        told += " The same again holds you."
-    minder.send(run, seat, " ".join(told.split()), "checker")
 
 
 def check(run: Path, seat: str, session: str, path: Path) -> None:
@@ -158,10 +153,15 @@ def check(run: Path, seat: str, session: str, path: Path) -> None:
                 got.setdefault(m["kind"], m)
             before = f"{before}\n{piece}"
         text = f"checked: {board.plural(len(got), 'mistake')}"
-        e = board.event("checker", "check", board.NO_TICKET, for_seat=seat, session=session, to=end, text=text)
-        board.change(run, lambda _: [e])
+        new = [board.event("checker", "check", board.NO_TICKET, for_seat=seat, session=session, to=end, text=text)]
         for m in got.values():
-            call_out(run, seat, m, t["id"] if t else None)
+            text = " ".join(f"{m['kind']}: {m['what']}".split())
+            about = t["id"] if t else None
+            new.append(board.event("checker", "mistake", board.NO_TICKET, for_seat=seat, about=about, text=text, **m))
+        board.change(run, lambda _: new)
+        if got:
+            hold(run, seat)
+            minder.tell(run)
 
 
 def parts(whole: list[tuple[str, str]]) -> list[list[tuple[str, str]]]:

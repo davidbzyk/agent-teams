@@ -70,7 +70,8 @@ def read() -> Call | None:
         # Grok names its stream of updates; the conversation is the file beside it
         transcript=str(grok if grok.is_file() else saved) if saved.name else "",
         result=raw.get("tool_response"),
-        again=bool(raw.get("continuationActive" if agy else "stop_hook_active")),
+        # Grok counts the times instead
+        again=bool(raw.get("continuationActive" if agy else "stop_hook_active") or raw.get("loop_count")),
         agy=agy,
     )
 

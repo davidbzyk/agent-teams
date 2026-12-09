@@ -221,13 +221,14 @@ OP_TEXT = {
     "check": "checked",
     "mistake": "mistake called out",
     "wrong": "call struck",
+    "told": "told its mistake",
     "pr": "told its seat about a PR",
     "trunk": "default branch",
     "ready": "passed ready",
 }
 NO_TICKET = "-"  # the id of an event about a seat
-HELPERS = ("minder", "checker")  # the run's scripts: they record events and are no seat
-UNSHOWN = ("read", "check")  # ops the activity list leaves out: one for every file or turn
+
+UNSHOWN = ("read", "check", "told")  # ops the activity list leaves out: one for every file or turn
 
 NOT_RUN = ("qa", "research")  # step classes whose own work is the run, or that build nothing
 F_ROUNDS = 5  # a PR's review rounds that alone make its grade an F (score)
@@ -715,9 +716,25 @@ def live_tabs(run: Path) -> dict[str, str] | None:
     return live_reading(run)[0]
 
 
+def replaced(run: Path, data: dict[str, Any]) -> bool:
+    """Whether a run beside this one, whose roster is `data`, was put in a workspace of its title later."""
+    mine = run / "agents.json"
+    for path in run.parent.glob("*/agents.json"):
+        try:
+            if path.stat().st_mtime <= mine.stat().st_mtime:
+                continue
+            other = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if isinstance(other, dict) and other.get("workspace_title") == data.get("workspace_title"):
+            return True
+    return False
+
+
 def live_reading(run: Path) -> tuple[dict[str, str] | None, bool]:
     """live_tabs, and whether the run is over: its own workspace is not open and the open one
-    that carries its title is another run's, so there is nothing left for its watcher to keep."""
+    that carries its title is another run's (in tmux, the sessions of its seats are; over ssh, a
+    later run has one of that title), so there is nothing left for its watcher to keep."""
     data = roster_file(run)
     if not data or os.environ.get("BOARD_LIVE") == "0":
         return None, False
@@ -735,17 +752,29 @@ def live_reading(run: Path) -> tuple[dict[str, str] | None, bool]:
         # a seat's tmux_target is a session name (issue lanes) or a pane id (the server's %N); a
         # seat is live when its target or its own session is. Its session is the one the roster
         # records (`tmux_session`, prefixed when two teams share the server), else its tab name.
-        out = ask([*exe, flag, sock, "list-panes", "-a", "-F", "#{session_name}\t#{pane_id}"])
+        fmt = "#{session_name}\t#{pane_id}\t#{session_created}\t#{@team-run}"
+        out = ask([*exe, flag, sock, "list-panes", "-a", "-F", fmt])
         if out is None:
             return None, False
-        alive = {part for line in out.splitlines() for part in line.split("\t") if part}
-        return {
-            tab: str(a.get("tmux_target") or tab)
-            for tab, a in roster(run).items()
-            if str(a.get("tmux_session") or tab) in alive
-            or str(a.get("tmux_target") or "") in alive
-        }, False
-    if data.get("transport") != "cmux" or data.get("ssh"):
+        at: dict[str, tuple[str, str]] = {}  # session or pane -> when it was made, and for which run
+        for line in out.splitlines():
+            name, pane, born, owner = (line.split("\t") + [""] * 4)[:4]
+            at[name] = at[pane] = born, owner
+        tabs, taken = {}, False
+        for tab, a in roster(run).items():
+            found = at.get(str(a.get("tmux_session") or tab)) or at.get(str(a.get("tmux_target") or ""))
+            if found is None:
+                continue
+            born, owner = found
+            made = a.get("tmux_session_created")
+            if (owner and Path(owner).resolve() != run.resolve()) or (made and born and made != born):
+                taken = True
+            else:
+                tabs[tab] = str(a.get("tmux_target") or tab)
+        return tabs, taken and not tabs
+    if data.get("ssh"):  # the other Mac's cmux: only the rosters here tell
+        return None, replaced(run, data)
+    if data.get("transport") != "cmux":
         return None, False
     exe = team.cmux_base("ORCHESTRA_CMUX")
     out = ask([*exe, "tree", "--all", "--json", "--id-format", "both"])
@@ -1567,16 +1596,49 @@ def cmd_release(run: Path, args: argparse.Namespace) -> int:
 
 def mistakes(run: Path, events: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The mistakes the second AI (checker.py) called out in this run and nobody struck. Each one's
-    `n` is its place among all of them, so striking one renumbers none."""
+    `n` is its place among all of them, so striking one renumbers none; `at` is its place among the
+    events, and `told` whether its seat has heard of it."""
     mine = store.store_for(run).run_id
-    struck = {e.get("n") for e in events if e["op"] == "wrong" and ours(e, mine)}
-    called = [e for e in events if e["op"] == "mistake" and ours(e, mine)]
-    return [e | {"n": n} for n, e in enumerate(called, 1) if n not in struck]
+    struck, told = (
+        {e.get("n") for e in events if e["op"] == op and ours(e, mine)} for op in ("wrong", "told")
+    )
+    called = [(i, e) for i, e in enumerate(events) if e["op"] == "mistake" and ours(e, mine)]
+    return [
+        e | {"n": n, "at": i, "told": n in told}
+        for n, (i, e) in enumerate(called, 1)
+        if n not in struck
+    ]
+
+
+def made_again(
+    run: Path, events: list[dict[str, Any]], called: list[dict[str, Any]], seat: str
+) -> list[dict[str, Any]]:
+    """Those of the mistakes `called` that `seat` made after it was told of one of the same kind, since
+    it was last released: what holds it."""
+    mine = store.store_for(run).run_id
+    freed = max(
+        (
+            i
+            for i, e in enumerate(events)
+            if e["op"] == "release"
+            and e.get("for_seat") == seat
+            and e.get("rule") in (None, "repeat")
+            and ours(e, mine)
+        ),
+        default=-1,
+    )
+    its = [m for m in called if m["for_seat"] == seat]
+    return [
+        m
+        for m in its
+        if m["at"] > freed
+        and any(x["told"] and x["kind"] == m["kind"] and x["n"] < m["n"] for x in its)
+    ]
 
 
 def cmd_wrong(run: Path, args: argparse.Namespace) -> int:
     """`wrong N WHY`: strike a mistake the second AI got wrong. It ends the hold on the seat when no
-    other mistake of that kind was repeated."""
+    other mistake was repeated."""
     seat = seat_of(args, run)
     chief(seat, "strikes a mistake")
     why = one_line(args.why, "why")
@@ -1589,8 +1651,8 @@ def cmd_wrong(run: Path, args: argparse.Namespace) -> int:
     if to == seat:
         raise Refused(f"mistake {args.n} is {seat}'s own: only {human.name()} strikes it")
     new = [event(seat, "wrong", NO_TICKET, n=args.n, for_seat=to, text=f"mistake {args.n} struck: {why}")]
-    left = [e["kind"] for e in called if e["for_seat"] == to and e["n"] != args.n]
-    if "repeat" in holds_now(run, events).get(to, {}) and len(left) == len(set(left)):
+    left = made_again(run, events, [e for e in called if e["n"] != args.n], to)
+    if "repeat" in holds_now(run, events).get(to, {}) and not left:
         new.append(event(seat, "release", NO_TICKET, rule="repeat", for_seat=to, text=f"mistake {args.n} struck"))
     change(run, lambda _: new)
     print(f"mistake {args.n} ({to}) struck: {why}")
@@ -2172,16 +2234,19 @@ def cmd_ruling(run: Path, args: argparse.Namespace) -> int:
 def cmd_reassign(run: Path, args: argparse.Namespace) -> int:
     """`reassign ID SEAT WHY`: a chief moves an open, taken or in-review ticket to another seat, with
     its branch and PR. The seat that held it, or put it in review, scores an F for the attempt, as a
-    drop taken over by another seat does. An open ticket gets the checks
-    `take` makes: its `needs` done, and its outside PRs merged (--outside-merged)."""
+    drop taken over by another seat does. An open ticket gets the checks `take` makes: its `needs`
+    done, its outside PRs merged (--outside-merged), and no PR that comes before it."""
     seat = seat_of(args, run)
     why = one_line(args.why, "why")
     agents = roster(run)
     if agents and args.to not in agents:
         raise BoardError(f"{args.to!r} is not a seat of this run")
+    chief(seat, "reassigns tickets")
+    now = tickets_now(run).get(args.id)
+    if now and now["state"] == "open":
+        before_take(run, args.to, now)
 
     def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
-        chief(seat, "reassigns tickets")
         t = ticket(tickets, args.id)
         what = "merged" if t["state"] == "review" and merged_pr(t) else t["state"]
         if what not in ("open", "taken", "review"):
@@ -2736,7 +2801,7 @@ def cards(
             str(e.get("by") or ""),
             str(e.get("ts") or ""),
         )
-        if by and by not in (human.seat(), *HELPERS):
+        if by and by not in (human.seat(), *team.HELPERS):
             card = seats.setdefault(by, blank())
             card["last"] = max(card["last"], ts)
         if op == "take":

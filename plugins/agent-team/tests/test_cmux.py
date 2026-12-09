@@ -256,9 +256,9 @@ def test_idle_claude_seat_gets_a_cmux_message_and_nothing_is_typed(env, capsys):
     assert log["to"] == "opus1" and log["how"] == "cmux message 00000001, delivered"
 
 
-def test_a_message_an_idle_seat_has_not_taken_exits_1(env, capsys):
+def test_a_message_an_idle_seat_has_not_taken_exits_3(env, capsys):
     screen(env, "surface:2", IDLE)
-    assert team(env, "send", "opus1", "go") == 1
+    assert team(env, "send", "opus1", "go") == 3
     out = capsys.readouterr().out
     assert "still queued" in out and "wrapper" in out and "peek opus1" in out
 
@@ -301,9 +301,9 @@ def test_busy_codex_seat_gets_a_message_and_an_idle_one_is_typed(
     ]
 
 
-def test_an_idle_codex_that_stays_idle_or_holds_a_draft_exits_1(env, capsys):
+def test_an_idle_codex_that_stays_idle_exits_3_and_one_with_a_draft_1(env, capsys):
     screen(env, "surface:3", IDLE)
-    assert team(env, "send", "codex1", "go") == 1
+    assert team(env, "send", "codex1", "go") == 3
     assert "still looks idle" in capsys.readouterr().out
     listed(env, "drafts", "surface:3")
     assert team(env, "send", "codex1", "go") == 1
@@ -365,6 +365,13 @@ def test_send_and_clear_never_go_into_the_callers_own_surface(env, capsys):
     assert team(env, "clear", "opus1") == 1
     assert capsys.readouterr().err.count("your own surface") == 2
     assert sent(env) == []
+
+
+@pytest.mark.parametrize("script", ["minder", "checker"])
+def test_the_runs_own_scripts_reach_the_seat_they_were_started_from(env, script):
+    (env.state / "tree.json").write_text(json.dumps(tree(caller="surface:2")))
+    screen(env, "surface:2", BUSY)
+    assert team(env, "send", "opus1", "a mistake", "--from", script) == 0
 
 
 def test_outside_cmux_the_guard_lets_the_send_through(env, capsys):

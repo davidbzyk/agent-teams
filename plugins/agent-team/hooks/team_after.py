@@ -4,8 +4,10 @@
 It hides secrets in what the tool gave back before the model reads it (scripts/secrets_hidden.py), and it
 starts the second AI (scripts/checker.py) after a command that ships something.
 
-Claude Code, Grok and Pi take a changed result. Codex takes only a message in its place, so it gets the
-hidden result as one. Antigravity does not show a hook the result, so nothing is hidden there.
+Claude Code and Pi take a changed result, Claude Code only that of a tool that worked: what a failed
+command printed is not hidden. Codex takes only a message in its place, so it gets the hidden result as
+one. Antigravity does not show a hook the result, and Grok takes no change to one, so nothing is hidden
+there.
 """
 
 from __future__ import annotations
@@ -26,8 +28,9 @@ def check(run: Path, seat: str, call: calls.Call) -> None:
     script = Path(__file__).resolve().parents[1] / "scripts" / "checker.py"
     argv = [sys.executable, str(script), "--run", str(run), "--seat", seat, "--session", call.session, call.transcript]
     (run / "locks").mkdir(exist_ok=True)
+    env = {k: v for k, v in os.environ.items() if k != "BOARD_LOCK_WAIT"}  # the hook's own time limit
     with (run / "locks" / "checker.log").open("a") as log:
-        subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+        subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=env, start_new_session=True)
 
 
 def main() -> int:

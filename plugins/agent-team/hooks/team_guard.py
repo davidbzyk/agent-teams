@@ -50,7 +50,7 @@ HEADLESS = {
 
 
 # `gh pr merge`'s options that take a value
-MERGE_VALUES = ("-R", "--repo", "-b", "--body", "-F", "--body-file", "-t", "--subject", "-A", "--author-email")
+MERGE_VALUES = ("-b", "--body", "-F", "--body-file", "-t", "--subject", "-A", "--author-email")
 
 
 def headless(text: str) -> str | None:
@@ -98,6 +98,18 @@ def push_dirs(text: str, cwd: str) -> list[str]:
     return out
 
 
+def no_repo(words: list[str]) -> list[str]:
+    """A gh command's words without the repo it names, which may stand before its verb."""
+    out, rest = [], list(words)
+    while rest:
+        word = rest.pop(0)
+        if word in ("-R", "--repo"):
+            rest = rest[1:]
+        elif not word.startswith(("-R", "--repo=")):
+            out.append(word)
+    return out
+
+
 def ships(text: str) -> bool:
     """Whether a command line commits, pushes, opens or merges a PR, or assigns a ticket."""
     for w, _ in simple_commands(text):
@@ -106,7 +118,7 @@ def ships(text: str) -> bool:
             rest = rest[2:]
         if name == "git" and rest[:1] in (["commit"], ["push"]):
             return True
-        if name == "gh" and rest[:2] in (["pr", "create"], ["pr", "merge"]):
+        if name == "gh" and no_repo(rest)[:2] in (["pr", "create"], ["pr", "merge"]):
             return True
         if name in ("team", "team.py") and "assign" in rest:
             return True
@@ -150,9 +162,10 @@ def merges(text: str) -> list[tuple[str, str]]:
     """The PR number and the commit of each `gh pr merge` in `text`, "" for one it does not name."""
     out = []
     for w, _ in simple_commands(text):
-        if Path(w[0]).name != "gh" or w[1:3] != ["pr", "merge"]:
+        words = no_repo(w[1:])
+        if Path(w[0]).name != "gh" or words[:2] != ["pr", "merge"]:
             continue
-        pr, head, rest = "", "", w[3:]
+        pr, head, rest = "", "", words[2:]
         while rest:
             word = rest.pop(0)
             if word == "--match-head-commit":
