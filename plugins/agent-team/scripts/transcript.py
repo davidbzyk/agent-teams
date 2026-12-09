@@ -65,7 +65,11 @@ def entries(row: dict[str, Any]) -> Iterator[tuple[str, str]]:
     kind = row.get("type")
     if kind == "response_item":
         yield from codex(row.get("payload") or {})
-    elif isinstance(row.get("message"), dict):
+    elif kind == "attachment":  # Claude Code: a message that came during a turn, or through a hook
+        a = row["attachment"]
+        if a.get("type") in ("queued_command", "hook_additional_context"):
+            yield "told", flat(a.get("prompt") or a.get("content"))
+    elif isinstance(row.get("message"), dict) and kind != "api-request-blob":  # that one is a copy
         m = row["message"]
         if m.get("role") != "system":
             yield from blocks(str(m.get("role")), m.get("content"))

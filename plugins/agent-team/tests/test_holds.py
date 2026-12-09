@@ -594,6 +594,20 @@ def test_a_mistake_warns_its_seat_and_the_same_again_tells_the_orchestrator(run,
     assert held(run) == {}
 
 
+def test_the_second_ai_reads_every_message_a_seat_got_once(run, second):
+    started(run)
+    said = {"role": "assistant", "content": "Everyone answered."}
+    second(rows=(
+        {"type": "attachment", "attachment": {"type": "queued_command", "prompt": "pong from agent1"}},
+        {"type": "attachment", "attachment": {"type": "hook_additional_context", "content": ["pong from agent3"]}},
+        {"type": "attachment", "attachment": {"type": "hook_success", "content": "log"}},
+        {"type": "api-request-blob", "message": said},
+        {"type": "assistant", "message": said},
+    ))  # fmt: skip
+    new = second.asked[-1].split("# NEW\n")[1]
+    assert new == "TOLD: pong from agent1\nTOLD: pong from agent3\nSAID: Everyone answered.\n"
+
+
 def test_a_seat_that_could_not_be_told_is_told_later_once(run, second):
     started(run)
     second.works = False
