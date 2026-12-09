@@ -1150,13 +1150,19 @@ PR_NOW = (  # one line: gh passes it as a field
 
 
 def holds_now(run: Path, events: list[dict[str, Any]]) -> dict[str, dict[str, dict[str, Any]]]:
-    """seat -> rule -> the hold it is under in this run. One about a ticket ends when that is done."""
-    mine = store.store_for(run).run_id
-    done = {t["id"] for t in fold(events).values() if t["state"] == "done"}
+    """seat -> rule -> the hold it is under in this run. One about a ticket also ends when the ticket
+    is done or another seat's, or is what the rule asked for: run, or with no PR left to finish."""
+    mine, tickets = store.store_for(run).run_id, fold(events)
+
+    def over(e: dict[str, Any]) -> bool:
+        t = tickets.get(str(e.get("about")))
+        if t is None:
+            return False
+        fixed = {"no-run": t["ran"], "own-pr": not unmerged(t)}.get(str(e.get("rule")))
+        return bool(fixed) or t["state"] == "done" or (t["seat"] or t["owner"]) != e.get("for_seat")
+
     return holds.open_holds(
-        e
-        for e in events
-        if e["op"] in ("hold", "release") and ours(e, mine) and e.get("about") not in done
+        e for e in events if e["op"] in ("hold", "release") and ours(e, mine) and not over(e)
     )
 
 

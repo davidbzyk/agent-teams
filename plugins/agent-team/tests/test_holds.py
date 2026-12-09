@@ -219,6 +219,19 @@ def test_a_pr_is_done_only_after_a_run_that_worked(run, capsys):
     assert tickets(run)["T1"]["ran"] is None
 
 
+def test_a_hold_ends_when_its_ticket_moves_to_another_seat_or_is_run(run):
+    started(run, pr=7)
+    b(run, "done", "T1", *ORCH)
+    assert held(run) == {"agent2": ["no-run"]}
+    b(run, "reassign", "T1", "agent1", "a redesign", *ORCH)
+    assert held(run) == {}
+    b(run, "put", "T1", "--pr", "7", "--seat", "agent1")
+    b(run, "done", "T1", *ORCH)
+    assert held(run) == {"agent1": ["no-run"]}
+    b(run, "norun", "T1", "a comment", *ORCH)
+    assert held(run) == {}
+
+
 def test_only_a_chief_says_there_is_nothing_to_run(run):
     started(run, pr=7)
     assert b(run, "norun", "T1", "a comment", "--seat", "agent2") == 1
