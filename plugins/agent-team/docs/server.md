@@ -12,7 +12,13 @@ Paths below are relative to the `agent-team` folder of your clone of the repo at
    - `tailscale`, signed in, for the board
    - Ptyxis for the desktop view; for the `--cmux` view, `npx` and systemd
    - the agent CLIs the roster names: `claude`, `codex`, `agy`, `cursor-agent`, `pi`
-2. Install agent-team and issue-lanes in Claude Code on the server, so the orchestrator has its slash commands (see the [README](../README.md#install)).
+2. Install agent-team and issue-lanes in Claude Code on the server, from the clone at `host_repo` (here the default):
+   ```
+   claude plugin marketplace add ~/Projects/agent-teams
+   claude plugin install agent-team@agent-teams
+   claude plugin install issue-lanes@agent-teams
+   ```
+   The orchestrator's slash commands come from them, and so do the hooks (the guard against subagents, headless CLIs and pushes from a stopped branch) and skills of every Claude Code and Grok seat. Codex, Pi and Antigravity seats take their hooks from the clone. To update later, see [Updating the server](#updating-the-server).
 3. Set up the database:
    ```
    launch/server --setup-db
@@ -61,13 +67,7 @@ The Mac runs the plugin's scripts from the clone on the server over ssh. It need
 
 - **An ssh route.** The Mac connects to the ssh host named by `ssh_host` in `lineups/server.json` (default `server`) with `BatchMode`, so key login must work without a prompt. A `Host server` block in `~/.ssh/config` is the simplest way.
 - **The clone on the server** at `host_repo` (default `~/Projects/agent-teams`), with Tailscale on both machines for the board.
-- **The plugins installed in Claude Code on the server.** Claude Code and Grok seats take the team's hooks (the guard against subagents, headless CLIs and pushes from a stopped branch) and its skills from the installed plugin, not from the clone. Install them once on the server, from the clone at `host_repo` (here the default):
-  ```
-  claude plugin marketplace add ~/Projects/agent-teams
-  claude plugin install agent-team@agent-teams
-  claude plugin install issue-lanes@agent-teams
-  ```
-  Codex, Pi and Antigravity seats take their hooks from the clone, so they need nothing installed.
+- **The plugins installed in Claude Code on the server**, from that clone ([Set up](#set-up-once-per-machine), step 2).
 
 
 `--check` tests the ssh route, prints how many seats the server's lineup has and the board URL, and starts nothing on either machine.
@@ -76,7 +76,7 @@ Without `--check`, the Mac opens a cmux workspace titled `Orchestra` with one ta
 
 To keep your own settings out of the shipped file, point `AGENT_TEAM_SERVER_LINEUP` on the Mac at a copy. The Mac reads only `ssh_host`, `host_repo`, `host_lineup`, `lineup` and `workspace` from it. `host_lineup` names a lineup file on the server (a `~` there expands on the server), which the server's scripts then use in place of their own `lineups/server.json`.
 
-### Updating the server
+## Updating the server
 
 A new version reaches the server's seats in three steps, run on the server. Pulling the clone alone updates the scripts but leaves Claude Code and Grok seats on the old hooks and skills.
 
