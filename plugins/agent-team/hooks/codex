@@ -14,10 +14,13 @@ add SessionStart team_start.py ""
 add PreToolUse team_guard.py "Bash|apply_patch"
 add PostToolUse team_after.py ""
 add Stop team_stop.py ""
-# only cmux's browser and computer use, which cmux adds: with its own there too, Codex took those, and
-# the user's browsers with them
-for plugin in browser chrome computer-use unified-computer-use computer-history; do
-    hooks+=(-c "plugins.$plugin@openai-bundled.enabled=false")
-done
+# in cmux, only cmux's browser and computer use, which cmux adds: with its own there too, Codex took
+# those, and the user's browsers with them. Elsewhere, as on a server, a seat keeps its own.
+OWN_SCREEN=(browser chrome computer-use unified-computer-use computer-history)
+if [[ -n "${CMUX_SOCKET_PATH:-}" ]]; then
+    for plugin in "${OWN_SCREEN[@]}"; do
+        hooks+=(-c "plugins.$plugin@openai-bundled.enabled=false")
+    done
+fi
 export TEAM_CLI=codex
 exec "$@" "${hooks[@]}"

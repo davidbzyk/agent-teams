@@ -18,7 +18,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 | A new session made the old mistakes again | It starts with a list of what the team has already got wrong, your own corrections included |
 | A seat with prompts off could delete any folder | It deletes folders only in a git worktree |
 | A seat could slow the machine with a search of the whole disk | It is told to search its worktree |
-| Issue lanes and alert triage kept their record in files, with no comments on their board | Every team's record is in Postgres |
+| Issue lanes and alert triage kept their record in files, with no comments on their board | Theirs is in Postgres too, as the other Mac teams' is |
 | Seats spent tokens watching PRs | A script watches them all, and messages a seat only when its PR has news |
 | A seat could end its turn with its PR broken | It is sent back to finish |
 | A seat could merge anything | Its `gh pr merge` needs a commit that passed `board ready` |

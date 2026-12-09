@@ -40,7 +40,7 @@ Each seat's `command` in the roster is yours to edit. The agents run with your o
 |---|---|---|
 | OS and terminal | macOS with the [cmux](https://github.com/manaflow-ai/cmux) app | Debian or Ubuntu with `tmux`; Ptyxis for the desktop view |
 | Python | `python3` 3.14 or newer on your PATH (the macOS system Python is too old) | `/usr/bin/python3` 3.14 or newer |
-| Record | Homebrew `postgresql@18` and `psql` for the Mac's lineups, the lanes' included, or [files](docs/mac.md#running-on-files-instead) | Postgres, installed by `launch/server --setup-db` (needs `sudo` and `apt-get`) |
+| Record | Homebrew `postgresql@18` and `psql` for every Mac lineup (issue lanes and alert triage too), or [files](docs/mac.md#running-on-files-instead) | Postgres, installed by `launch/server --setup-db` (needs `sudo` and `apt-get`) |
 | Board | served on 127.0.0.1; issue lanes serve theirs on the tailnet when Tailscale runs | Tailscale, since the board is served on the tailnet only |
 | Other tools | `git`, `gh` (logged in); `tmux` for issue lanes and alert triage, which type into their sessions with it | `git`, `gh`, `jq`, `lsof` (to see the servers a seat left up), `zsh` at `/usr/bin/zsh`; `ssh` from the Mac for the Mac view |
 | Agent CLIs | whichever the roster names: `claude`, `codex`, `agy`, `cursor-agent`, `pi` | the same |
@@ -314,7 +314,7 @@ Seats read their skills by path, whatever their CLI. The skills are sorted by wh
 |---|---|---|---|
 | Mac | `http://127.0.0.1:8797/`, the `board` tab | this Mac only (unless `board_bind` changes it) | yes |
 | Linux server | `http://<server's tailnet name>:8797/` | devices on your tailnet | yes |
-| Issue lanes | `http://<Mac's tailnet name>:8799/`, and `board.py show` in the `board` tab | devices on your tailnet | yes |
+| Issue lanes | `http://<Mac's tailnet name>:8799/`, or `http://127.0.0.1:8799/` without Tailscale, and `board.py show` in the `board` tab | devices on your tailnet, or this Mac alone | yes |
 | Alert triage | the same, on port 8798 | the same | yes |
 
 The board shows tickets by state (Taken, Waiting on <your name>, Blocked, Ready to take, In review, Not ready yet, Done), each seat's ticket and how long it has been quiet, report cards per seat and per model, and each PR's review rounds. It reloads every 10 seconds, and restarts itself when the plugin's scripts change. In a terminal: `board.py --run <run folder> show` and `board.py --run <run folder> cards`.

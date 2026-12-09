@@ -32,7 +32,7 @@ The board server (`board_server.py`) answers only requests whose `Host` is its o
 - its `Origin` matches the board's own address,
 - the request comes from this machine (on a loopback board), or from a device that belongs to the same Tailscale user who runs the board (checked with `tailscale whois`).
 
-A saved comment is delivered to an agent's prompt, so anyone who can post a comment can instruct that agent.
+A saved comment is delivered to an agent's prompt, so anyone who can post a comment can instruct that agent. On a loopback board that is any account on the machine: run a team on a Mac nobody else signs in to.
 
 What a reviewer writes on a run's PR is delivered to an agent's prompt too (`plugins/agent-team/scripts/minder.py`), but only from the repo's owner, members and collaborators and the bots installed on it. A bot can repeat what a stranger wrote, and an agent can still read the whole PR itself with `gh`.
 

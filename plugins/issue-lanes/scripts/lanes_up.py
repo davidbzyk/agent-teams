@@ -228,11 +228,17 @@ class Lanes:
 
 
 def pick_run(root: Path, name: str | None, title: str, tag: str, opts: dict[str, Any]) -> Path:
-    """The named run, else the newest run of this workspace's lanes, else a new one."""
+    """The named run, else the newest run of this workspace's lanes, else a new one. One on files is
+    found too when the lineup has a `store`, for the launcher to refuse."""
     if name:
         return root / team.safe_name(name)
     if dsn := opts["store"]:
-        return store.run_for_lanes(dsn, opts["team"], title) or new_name(root, tag, opts)
+        return store.run_for_lanes(dsn, opts["team"], title) or on_files(root, title) or new_name(root, tag, opts)
+    return on_files(root, title) or new_name(root, tag, opts)
+
+
+def on_files(root: Path, title: str) -> Path | None:
+    """The newest run of this workspace's lanes that keeps its roster in a file."""
     rosters = sorted(
         root.glob("*/agents.json"), key=lambda p: p.stat().st_mtime, reverse=True
     )
@@ -243,7 +249,7 @@ def pick_run(root: Path, name: str | None, title: str, tag: str, opts: dict[str,
             continue
         if isinstance(data, dict) and data.get("lanes_workspace") == title:
             return p.parent
-    return new_name(root, tag, opts)
+    return None
 
 
 def new_name(root: Path, tag: str, opts: dict[str, Any]) -> Path:
@@ -473,11 +479,12 @@ def up(a: argparse.Namespace) -> int:
     else:
         run = pick_run(root, a.run, title, host_tag(), opts)
     live = bool(opts["store"])
+    taken = store.run_ids(opts["store"]) if live else set()  # the database answers before a seat is closed
     if live and run.exists() and not store.store_for(run).pg:
         raise Error(
             f"{run.name} keeps its record in files; --fresh without --run starts one on Postgres"
         )
-    if live and not run.exists() and run.name in store.run_ids(opts["store"]):
+    if live and not run.exists() and run.name in taken:
         raise Error(f"run {run.name} is already in the database; pass another --run")
     if a.fresh:
         if not a.dry_run:

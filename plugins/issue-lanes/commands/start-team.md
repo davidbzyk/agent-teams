@@ -14,7 +14,7 @@ You are the orchestrator of the issue lanes on this Mac. The user's message is `
 - **Run folder (RUN_DIR):** a new one is made for each run, so never type or guess its name. It is the first line `lanes_up.py --roster` prints (below), or the folder the user names.
 - **Record:** in Postgres, shared by the team's runs (`RUN_DIR/store.json` names the database), and reached only through `board` and `team`.
 - **Roster:** `team roster`: every seat's session, model and transport (`tmux`). `team send` and `team clear` need it.
-- **Board:** `board show`; the `board` session shows it and serves it, with comments, at `http://<this Mac's tailnet name>:8799/`.
+- **Board:** `board show`; the `board` session shows it and serves it, with comments, at `http://<this Mac's tailnet name>:8799/` (without Tailscale, at `http://127.0.0.1:8799/`, to this Mac alone): the line `lanes_up.py` printed.
 - **Brief and logbook:** `RUN_DIR/brief.md` (what each lane reads first) and `team logbook`.
 - **Repo:** the directory the lanes were started in, unless the user names another.
 - `team` is `<agent-team>/bin/team --run RUN_DIR`, `board` is `<agent-team>/bin/board --run RUN_DIR --seat orchestrator`, both by full path, and `PR` is `python3 <lanes>/scripts/pr_round.py`.
@@ -26,7 +26,7 @@ You are the orchestrator of the issue lanes on this Mac. The user's message is `
 
 ## Opening steps
 
-1. `team send <lane> "ping: run <agent-team>/bin/team send orchestrator pong --from <lane>"` to each seat: every send must say `delivered`, and every seat must answer. A seat that doesn't gets fixed before it gets work.
+1. `team send <lane> "ping: run <agent-team>/bin/team send orchestrator pong --from <lane> --run <RUN_DIR>"` to each seat: every send must say `delivered`, and every seat must answer. A seat that doesn't gets fixed before it gets work.
 2. Measure the machine (`memory_pressure`, load, free disk) and `team log orchestrator "measured" "<numbers>"`.
 3. Find the work in their message. "Pick up where we left off" goes straight to the skill's "Picking up", which reuses the tracker the run already logged. Otherwise, first, which tracker: `python3 <agent-team>/scripts/tracker.py $ARGUMENTS` prints `github` or `linear`, the kind and the source (a Linear link or id means Linear; otherwise `$AGENT_TEAM_TRACKER`). Log it: `team log orchestrator "work source" "<tracker> <kind> <source>"`. On Linear, `<agent-team>/docs/trackers.md` replaces the GitHub steps here.
    - A Linear project, view, team or issue: its open issues, as `docs/trackers.md` says.

@@ -270,8 +270,10 @@ def test_it_serves_the_live_board(on_pg, capsys, monkeypatch):
 
 def test_a_run_on_files_is_not_taken_up_by_a_lineup_with_a_store(on_pg, capsys):
     (on_pg["runs"] / "old").mkdir(parents=True)
-    assert up(on_pg, "--run", "old") == 2
-    assert "old keeps its record in files" in capsys.readouterr().err
+    (on_pg["runs"] / "old" / "agents.json").write_text(json.dumps({"lanes_workspace": "Issue Lanes"}))
+    for named in (["--run", "old"], [], ["--roster"]):  # its seats still write there
+        assert up(on_pg, *named) == 2
+        assert "old keeps its record in files" in capsys.readouterr().err
 
 
 def test_a_database_that_does_not_answer_starts_nothing(on_pg, capsys):
@@ -289,6 +291,8 @@ def test_fresh_ends_no_seat_when_the_database_will_not_take_the_run(on_pg, capsy
     assert "already in the database" in capsys.readouterr().err
     on_pg["store"] = "postgresql:///agent_team"  # and one that doesn't answer
     assert up(on_pg, "--fresh") == 2
+    (on_pg["tmp"] / "moved").rename(on_pg["runs"] / "first")
+    assert up(on_pg, "--fresh", "--run", "first") == 2  # its own run, which needs it too
     assert state(on_pg) == before
 
 

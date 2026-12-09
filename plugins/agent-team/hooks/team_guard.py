@@ -63,7 +63,7 @@ PATTERN = ("-e", "-f", "--regexp", "--file")  # their options that take what it 
 VALUED = ("-m", "--max-count", "-A", "-B", "-C", "--context", "-d", "--include", "--exclude", "--exclude-dir")
 RG_VALUED = (*VALUED, "-t", "--type", "-T", "--type-not", "-g", "--glob", "--iglob", "--max-depth", "-j",
              "--threads", "-M", "--max-columns", "-E", "--encoding", "--sort", "--sortr", "--type-add")  # fmt: skip
-FD_VALUED = ("-e", "--extension", "-E", "--exclude", "-t", "--type", "-d", "--max-depth", "--min-depth",
+FD_VALUED = ("-C", "-e", "--extension", "-E", "--exclude", "-t", "--type", "-d", "--max-depth", "--min-depth",
              "--exact-depth", "-j", "--threads", "-S", "--size", "--changed-within", "--changed-before", "-c",
              "--color", "--base-directory")  # fmt: skip
 AG_VALUED = (*VALUED, "-G", "--file-search-regex", "--depth", "--ignore", "--ignore-dir")
@@ -218,7 +218,7 @@ def searched(w: list[str], at: Path) -> list[Path]:
                 a.partition("=")[2] for a in args if a.startswith(f"{option}=")
             ]
 
-        for d in given_as("--base-directory"):
+        for d in given_as("--base-directory") + given_as("-C"):
             at = place(d, at)
         if paths := given_as("--search-path"):
             return [place(p, at) for p in paths]
