@@ -11,13 +11,17 @@ approval, and planning blind is a deduction (`no-context`).
 1. **The ticket:** its text, every comment, its last handoff line, any branch already started.
 2. **The rulings:** this run's, and the repo rules that apply to the files you'll touch.
 3. **The code:** everything that reads or writes what you're changing.
-4. **What really happens now:** a log line or a read-only count. If you have no access, ask for the
-   number.
+4. **What really happens now:** a log line or a read-only count from the real system. A copy built from
+   counts is a model, and the plan says so. No root cause and no dependency patch go into a plan until
+   the real number is back; if you have no access, ask for it. Name what the user sees once the symptom
+   state changes.
 5. **What's undecided:** anything the user would see or choose. Ask it now with
    `board block <ticket> "<question; options; your recommendation>" --human`.
 6. **What this waits on:** research or a PR that isn't finished means don't plan yet.
+7. **Each changed link or redirect:** name who sees the row, and check that the target admits them.
 
 **While reading:** search first, then read the part you need. Write what you learn in the plan file.
 After a compaction, read the plan and the rulings before any code.
 
-**At Stop 2:** planned size and actual size, and the repo rules checked against the whole diff.
+**At Stop 2:** planned size and actual size, and each repo rule's check run over the whole diff, with
+the command and its output pasted in.

@@ -201,7 +201,7 @@ def test_only_a_chief_records_an_outcome_and_only_for_a_merged_pr(run, monkeypat
     b(run, "add", "a", "--seat", "user")
     b(run, "take", "T1", "--seat", "agent1")
     assert b(run, "outcome", "T1", "--pr", "10", "--seat", "orchestrator") == 1  # still taken
-    b(run, "put", "T1", "--seat", "agent1")
+    b(run, "put", "T1", "--done", "--seat", "agent1")
     assert b(run, "outcome", "T1", "--seat", "orchestrator") == 2  # no PR known
     assert b(run, "outcome", "T1", "--pr", "10", "--seat", "agent1") == 1  # seats do not score
     assert b(run, "outcome", "T1", "--pr", "10", "--seat", "orchestrator") == 1
@@ -239,13 +239,13 @@ def test_a_bounced_or_dropped_attempt_scores_f_and_finishing_alone_earns_nothing
     b(run, "take", "T1", "--seat", "agent1")
     b(run, "drop", "T1", "stuck", "--seat", "agent1")
     b(run, "take", "T1", "--seat", "agent4")
-    b(run, "put", "T1", "--seat", "agent4")
+    b(run, "put", "T1", "--pr", "1", "--seat", "agent4")
     b(run, "take", "T2", "--seat", "agent4")
     b(run, "drop", "T2", "lunch", "--seat", "agent4")
     b(run, "take", "T2", "--seat", "agent4")  # the same seat again: that drop costs nothing
     b(run, "put", "T2", "--done", "--seat", "agent4")
     b(run, "take", "T3", "--seat", "agent1")
-    b(run, "put", "T3", "--seat", "agent1")
+    b(run, "put", "T3", "--pr", "3", "--seat", "agent1")
     b(run, "reopen", "T3", "the tests were never run", "--defect", "--seat", "orchestrator")
     b(run, "take", "T4", "--seat", "agent1")
     b(run, "drop", "T4", "out of ideas", "--seat", "agent1")
@@ -1650,3 +1650,111 @@ def test_a_title_from_outside_is_read_from_stdin_and_never_reaches_the_shell(run
     assert got.returncode == 0, got.stderr
     assert tickets(run)["ENG-42"]["title"] == "Fix $(touch pwned) and `touch pwned2`"
     assert not (tmp_path / "pwned").exists() and not (tmp_path / "pwned2").exists()
+
+
+def test_a_run_names_its_tickets_and_take_leaves_the_rest(run, capsys):
+    b(run, "add", "this run's", "--seat", "user")
+    b(run, "add", "an earlier run's", "--prio", "1", "--seat", "user")
+    assert b(run, "scope", "T1", "--seat", "agent1") == 1  # only a chief
+    assert b(run, "scope", "T9", "--seat", "orchestrator") == 2  # not on the board
+    assert b(run, "scope", "T1", "--seat", "orchestrator") == 0
+    capsys.readouterr()
+    assert b(run, "take", "T2", "--seat", "agent1") == 1
+    assert "T2 is not one of this run's tickets" in capsys.readouterr().err
+    assert b(run, "take", "--seat", "agent1") == 0  # T2 comes first by prio, but is not this run's
+    assert tickets(run)["T1"]["seat"] == "agent1"
+    b(run, "add", "added since", "--seat", "orchestrator")
+    assert b(run, "take", "T3", "--seat", "agent4") == 0
+
+
+def test_a_runs_scope_holds_in_that_run_only(prun, tmp_path, capsys):
+    import store
+
+    assert b(prun, "scope", "T1", "--seat", "orchestrator") == 0
+    assert b(prun, "take", "T2", "--seat", "agent1") == 1
+    later = tmp_path / "later"
+    store.new_run(later, store.store_for(prun).dsn, "mac", "later", tmp_path / "mac.lock").write_roster(ROSTER)
+    assert b(later, "take", "T2", "--seat", "agent1") == 0  # the next run named none
+
+
+def by_branch(monkeypatch, prs: dict) -> list:
+    """Answer board.gh_graphql's question for a branch's open PRs as GitHub does: `prs` maps a branch
+    to its PR's number, or to its PRs' nodes."""
+    asked = []
+
+    def fake(variables: dict, cwd: str | None, repo: str | None, query: str = board.PR_QUERY) -> dict:
+        asked.append(variables["branch"])
+        got = prs.get(variables["branch"], [])
+        nodes = [{"number": got, "isCrossRepository": False, "headRefOid": "abc"}] if isinstance(got, int) else got
+        return {"data": {"repository": {"pullRequests": {"nodes": nodes}}}}
+
+    monkeypatch.setattr(board, "gh_graphql", fake)
+    # a ticket with a branch has its worktree checked out at abc, its branch's tip left at old, and
+    # nothing left running in it
+    monkeypatch.setattr(board, "workdir", lambda t: "/wt" if t["branch"] else None)
+    monkeypatch.setattr(board, "ask", lambda argv: ("abc\n" if argv[-1] == "HEAD" else "old\n") if "rev-parse" in argv else None)
+    monkeypatch.setattr(board.holds, "left_running", lambda *_: [])
+    return asked
+
+
+def test_a_pr_is_found_only_from_a_worktree_at_its_head(run, monkeypatch):
+    by_branch(monkeypatch, {"fix-a": [{"number": 12, "isCrossRepository": False, "headRefOid": "other"}]})
+    b(run, "add", "one", "--branch", "fix-a", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    assert b(run, "put", "T1", "--seat", "agent1") == 1  # its head is not this worktree's commit
+    monkeypatch.setattr(board, "workdir", lambda t: None)
+    assert b(run, "put", "T1", "--seat", "agent1") == 1  # no worktree, so no commit to match
+    assert tickets(run)["T1"]["pr"] is None
+
+
+def test_a_ticket_goes_to_review_with_its_pr(run, monkeypatch, capsys):
+    asked = by_branch(monkeypatch, {"fix-a": 12})
+    b(run, "add", "named", "--branch", "fix-a", "--seat", "user")
+    b(run, "add", "no branch", "--seat", "user")
+    b(run, "add", "no PR yet", "--branch", "fix-c", "--seat", "user")
+    b(run, "add", "a research note", "--class", "research", "--seat", "user")
+    for tid, seat in (("T1", "agent1"), ("T2", "agent4")):
+        b(run, "take", tid, "--seat", seat)
+    assert b(run, "put", "T1", "--seat", "agent1") == 0  # its branch's open PR
+    assert (tickets(run)["T1"]["state"], tickets(run)["T1"]["pr"]) == ("review", 12)
+    capsys.readouterr()
+    assert b(run, "put", "T2", "--seat", "agent4") == 1
+    assert "`board put T2 --pr <number>`" in capsys.readouterr().err
+    assert tickets(run)["T2"]["state"] == "taken"
+    assert b(run, "put", "T2", "--pr", "13", "--seat", "agent4") == 0
+    b(run, "take", "T3", "--seat", "agent1")
+    assert b(run, "put", "T3", "--seat", "agent1") == 1
+    assert "no open PR from branch fix-c" in capsys.readouterr().err
+    assert b(run, "put", "T3", "--done", "--seat", "agent1") == 0  # nothing to merge
+    b(run, "take", "T4", "--seat", "agent4")
+    assert b(run, "put", "T4", "--seat", "agent4") == 0  # a research ticket builds nothing
+    assert asked == ["fix-a", "fix-c"]
+
+
+def test_a_fork_pr_from_a_branch_of_the_same_name_is_not_taken(run, monkeypatch):
+    fork = {"number": 99, "isCrossRepository": True, "headRefOid": "bad"}
+    ours = {"number": 12, "isCrossRepository": False, "headRefOid": "abc"}
+    by_branch(monkeypatch, {"fix-a": [fork], "fix-b": [fork, ours]})
+    b(run, "add", "one", "--branch", "fix-a", "--seat", "user")
+    b(run, "add", "two", "--branch", "fix-b", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    b(run, "take", "T2", "--seat", "agent4")
+    assert b(run, "put", "T1", "--seat", "agent1") == 1 and tickets(run)["T1"]["pr"] is None
+    assert b(run, "put", "T2", "--seat", "agent4") == 0 and tickets(run)["T2"]["pr"] == 12
+
+
+def test_put_on_a_blocked_ticket_names_reopen(run, capsys):
+    b(run, "add", "one", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    b(run, "block", "T1", "stuck", "--seat", "agent1")
+    capsys.readouterr()
+    assert b(run, "put", "T1", "--pr", "7", "--seat", "agent1") == 1
+    assert '`board reopen T1 "<why>"`' in capsys.readouterr().err
+
+
+def test_a_line_over_the_limit_is_refused_with_its_length_and_the_fix(run, capsys):
+    b(run, "add", "one", "--seat", "user")
+    assert b(run, "note", "T1", "x" * 412, "--seat", "agent1") == 2
+    err = capsys.readouterr().err
+    assert "note is 412 characters, over 300" in err and "put the detail in a file and give its path" in err
+

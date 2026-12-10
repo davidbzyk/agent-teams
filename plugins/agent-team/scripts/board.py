@@ -4,6 +4,7 @@
   board.py [--run RUN_DIR] add TITLE [--id ID] [--needs IDS] [--prio N] [--spec PATH]
                                      [--branch B] [--worktree PATH] [--pr N] [--followup-of ID]
   board.py [--run RUN_DIR] import-epic FOLDER
+  board.py [--run RUN_DIR] scope ID...
   board.py [--run RUN_DIR] take [ID]
   board.py [--run RUN_DIR] note ID TEXT [--branch B] [--worktree PATH] [--pr N]
   board.py [--run RUN_DIR] put ID [NOTE] [--pr N] [--done]
@@ -11,9 +12,9 @@
   board.py [--run RUN_DIR] block ID WHY [--human]
   board.py [--run RUN_DIR] done ID [NOTE]
   board.py [--run RUN_DIR] reopen ID WHY [--defect]
-  board.py [--run RUN_DIR] ran ID COMMAND...
+  board.py [--run RUN_DIR] ran ID COMMAND... | "not runnable before merge: WHY"
   board.py [--run RUN_DIR] norun ID WHY
-  board.py [--run RUN_DIR] hold SEAT WHY
+  board.py [--run RUN_DIR] hold SEAT WHY [--mistake N]
   board.py [--run RUN_DIR] release SEAT WHY
   board.py [--run RUN_DIR] round ID fix|spec|rebase|note|repeat TEXT
   board.py [--run RUN_DIR] handoff [ID TEXT | --seat SEAT]
@@ -51,10 +52,14 @@ A ticket is open, taken, review, blocked, waiting (a question for the person) or
           with --outside-merged once that PR merged. Taken by name, a ticket may also stack on one
           in review with a PR (never a qa ticket). A seat holds one ticket at a time: it puts one
           back before it takes one. It prints the skills to read and where the rulings are.
+  scope   names this run's tickets (a chief): from then on take, and `team.py assign`, refuse any
+          other, though a ticket added since is the run's too. A run that names none takes any.
   note    one line of progress. --branch, --worktree and --pr record where the work lives, so a
           seat that takes the ticket over knows where to go. Any seat may note any ticket. --pr from
           a taken ticket's holder or a chief also moves it to review (not a qa ticket).
   put     hands the ticket back: to review (a PR is up, the merge is pending) or, with --done, done.
+          To review it goes with its PR: --pr, the one recorded, or the open PR from its branch on
+          GitHub; a qa or research ticket, which builds nothing, may go without one.
   drop    puts it back unfinished and open, keeping its branch and worktree for the next seat.
   block   puts it back blocked, or waiting on the person with --human; WHY is required. A ticket in
           review can be blocked too, by the seat that put it there or a chief.
@@ -97,7 +102,10 @@ A ticket is open, taken, review, blocked, waiting (a question for the person) or
           ticket must be ready, as for take (with
           --outside-merged once its outside PRs merged).
   answer  a seat says what it did about a mistake the second AI called out; `wrong N WHY` (the
-          orchestrator or the person) strikes one it got wrong.
+          orchestrator or the person) strikes one it got wrong. A hold given with --mistake N ends
+          when its seat answers N.
+  ran     with "not runnable before merge: WHY" in place of a command, records that the change can
+          only run once released, and tells the orchestrator, who runs it then.
   size    a ticket's changed lines outside tests and lockfiles, from its worktree against the
           merge base with --base (default origin/main), or a planned --lines count; exit 1 over
           team.toml's max_pr_lines.
@@ -249,12 +257,14 @@ OP_TEXT = {
     "unready": "failed ready",
     "clear": "clear on GitHub",
     "pinged": "orchestrator told a PR is clear",
+    "scope": "named this run's tickets",
 }
 NO_TICKET = "-"  # the id of an event about a seat
 
 UNSHOWN = ("read", "check", "told")  # ops the activity list leaves out: one for every file or turn
 
 NOT_RUN = ("qa", "research")  # step classes whose own work is the run, or that build nothing
+NOT_RUNNABLE = "not runnable before merge:"  # what `ran` takes in place of a command, with the reason
 F_ROUNDS = 5  # a PR's review rounds that alone make its grade an F (score)
 CAUSES = ("fix", "spec", "rebase", "note", "repeat")  # why a review round; only fix costs
 RUNGS = ("LOW", "MEDIUM", "HIGH", "XHIGH")  # lowest first
@@ -306,6 +316,10 @@ PR_QUERY = (  # one line: gh passes it as a field
     " pageInfo { hasNextPage endCursor } }"
     " files(first: 100, after: $files) { nodes { path additions deletions }"
     " pageInfo { hasNextPage endCursor } } } } }"
+)
+BRANCH_PR = (  # one line: gh passes it as a field
+    "query($owner: String!, $name: String!, $branch: String!) { repository(owner: $owner, name: $name) {"
+    " pullRequests(headRefName: $branch, states: OPEN, first: 100) { nodes { number isCrossRepository headRefOid } } } }"
 )
 
 
@@ -958,7 +972,8 @@ def one_line(text: str | None, what: str, limit: int = 300) -> str:
         raise BoardError(f"{what} holds a control character")
     if len(text) > limit:
         raise TooLong(
-            f"{what} is over {limit} characters: put the detail in a file and name it"
+            f"{what} is {len(text)} characters, over {limit}: a {what} is one line of at most {limit};"
+            f" put the detail in a file and give its path in the {what}"
         )
     return text
 
@@ -1193,6 +1208,20 @@ def can_start(t: dict[str, Any], tickets: dict[str, dict[str, Any]]) -> None:
         raise Refused(f"{t['id']} waits on {', '.join(waiting_on(t, tickets))}")
 
 
+def scope(run: Path) -> set[str] | None:
+    """This run's tickets: those its last `board scope` named and those added since; None when it
+    named none, and any ticket is the run's."""
+    mine, got = store.store_for(run).run_id, None
+    for e in read_events(run)[0]:
+        if not ours(e, mine):
+            continue
+        if e["op"] == "scope":
+            got = {str(i) for i in e.get("ids") or []}
+        elif e["op"] == "add" and got is not None:
+            got.add(str(e["id"]))
+    return got
+
+
 def may_take(
     run: Path, seat: str, tid: str, tickets: dict[str, dict[str, Any]], outside_merged: bool
 ) -> dict[str, Any]:
@@ -1200,6 +1229,11 @@ def may_take(
     assign` check."""
     free_seat(seat, tickets)
     t = ticket(tickets, tid)
+    if (mine := scope(run)) is not None and t["id"] not in mine:
+        raise Refused(
+            f"{t['id']} is not one of this run's tickets: take only one `team assign` names you"
+            " (the orchestrator adds it with `board scope`)"
+        )
     if t["state"] == "taken":
         raise Refused(f"{t['id']} is taken by {t['seat']}")
     if t["state"] != "open":
@@ -1395,13 +1429,31 @@ def before_take(run: Path, seat: str, t: dict[str, Any] | None) -> None:
 def first_free(run: Path, seat: str, tickets: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
     """The ticket `seat` takes when it names none, or None. A ticket that also needs an outside PR
     is taken only by name, once that PR merged; one above the seat's rung, or held by the
-    defect-class stop, is left for others."""
+    defect-class stop, is left for others, and one outside the run's scope for no one."""
+    mine = scope(run)
     free = [
         t
         for t in tickets.values()
         if ready(t, tickets) and not t["waits_on"] and not t["stop"] and not above(run, seat, t)
+        and (mine is None or t["id"] in mine)
     ]
     return min(free, key=lambda t: (t["prio"], t["order"]), default=None)
+
+
+def cmd_scope(run: Path, args: argparse.Namespace) -> int:
+    """`scope ID...`: name this run's tickets, so a ticket left from an earlier run is not taken."""
+    seat = seat_of(args, run)
+    chief(seat, "names this run's tickets")
+    ids = split_ids(" ".join(args.ids))
+
+    def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+        for tid in ids:
+            ticket(tickets, tid)
+        return [event(seat, "scope", NO_TICKET, ids=ids, text=f"this run's tickets: {', '.join(ids)}")]
+
+    change(run, build)
+    print(f"this run's tickets: {', '.join(ids)}")
+    return 0
 
 
 def cmd_take(run: Path, args: argparse.Namespace) -> int:
@@ -1593,6 +1645,13 @@ def cmd_ran(run: Path, args: argparse.Namespace) -> int:
     argv = args.command[1:] if args.command[:1] == ["--"] else args.command
     if not argv:
         raise BoardError("say what to run: board ran ID COMMAND...")
+    said = " ".join(argv)
+    if said.startswith(NOT_RUNNABLE):  # the orchestrator runs it after release
+        text = f"{NOT_RUNNABLE} {one_line(said.removeprefix(NOT_RUNNABLE), 'reason')}"
+        change(run, lambda _: [event(seat, "ran", t["id"], text=text)])
+        tell_orchestrator(run, seat, f"{t['id']} is {text}; run it once it is released")
+        print(f"{t['id']}: {text}", file=sys.stderr)
+        return 0
     where_ = workdir(t)
     if where_ is None:  # a run in some other folder says nothing about this ticket
         raise Refused(f"{t['id']} has no worktree on this machine: `board note {t['id']} \"<line>\" --worktree <path>` first")
@@ -1630,14 +1689,17 @@ def cmd_norun(run: Path, args: argparse.Namespace) -> int:
 
 
 def cmd_hold(run: Path, args: argparse.Namespace) -> int:
-    """`hold SEAT WHY`: stop a seat; it ships nothing until it is released."""
+    """`hold SEAT WHY`: stop a seat; it ships nothing until it is released, or with --mistake N until
+    it answers that mistake."""
     seat = seat_of(args, run)
     chief(seat, "stops a seat")
     why = one_line(args.why, "why")
     agents = roster(run)
     if agents and args.to not in agents:
         raise BoardError(f"{args.to!r} is not a seat of this run")
-    change(run, lambda _: [event(seat, "hold", NO_TICKET, rule="stop", for_seat=args.to, text=why)])
+    if args.mistake is not None and (to := mistake(run, args.mistake)["for_seat"]) != args.to:
+        raise Refused(f"mistake {args.mistake} is {to}'s, not {args.to}'s")
+    change(run, lambda _: [event(seat, "hold", NO_TICKET, rule="stop", for_seat=args.to, text=why, mistake=args.mistake)])
     print(f"{args.to}: held ({why})")
     return 0
 
@@ -1715,8 +1777,17 @@ def cmd_answer(run: Path, args: argparse.Namespace) -> int:
     text = one_line(args.text, "answer")
     if (to := mistake(run, args.n)["for_seat"]) != seat:
         raise Refused(f"mistake {args.n} is {to}'s to answer")
-    change(run, lambda _: [event(seat, "answer", NO_TICKET, n=args.n, for_seat=seat, text=text)])
-    print(f"mistake {args.n} answered: {text}")
+
+    def build(_: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+        """The answer, and the release of the hold it was for, read under the lock: a newer hold stays."""
+        stop = holds_now(run, read_events(run)[0]).get(seat, {}).get("stop") or {}
+        new = [event(seat, "answer", NO_TICKET, n=args.n, for_seat=seat, text=text)]
+        if stop.get("mistake") == args.n:  # the hold's one reason
+            new.append(event(seat, "release", NO_TICKET, rule="stop", for_seat=seat, text=f"answered mistake {args.n}"))
+        return new
+
+    new = change(run, build)
+    print(f"mistake {args.n} answered: {text}" + ("; the hold for it is released" if len(new) > 1 else ""))
     return 0
 
 
@@ -1743,15 +1814,24 @@ def cmd_put(run: Path, args: argparse.Namespace) -> int:
         if t["state"] == "review" and (seat == t["owner"] or seat in chiefs()):
             return True
         if t["state"] != "taken":
-            raise Refused(f"{t['id']} is {t['state']}; only a taken ticket is put back")
+            how = f': `board reopen {t["id"]} "<why>"` opens it again' if t["state"] in ("blocked", "waiting") else ""
+            raise Refused(f"{t['id']} is {t['state']}; only a taken ticket is put back{how}")
         holder_or_chief(seat, t, "put it back")
         return False
 
     held = ticket(tickets_now(run), args.id)
-    in_review(held)  # before the checks below, which hold the ticket's seat
+    up = not in_review(held)  # before the checks below, which hold the ticket's seat
     must_be_down(run, seat, held)
     if args.done:
         must_have_run(run, seat, held, args.pr or held["pr"])
+    elif up and args.pr is None and not held["pr"] and held["class"] not in NOT_RUN:
+        branch, args.pr = branch_pr(held)
+        if args.pr is None:
+            found = f" (no open PR from branch {branch} was found on GitHub)" if branch else ""
+            raise Refused(
+                f"{held['id']} goes to review with its PR{found}: `board put {held['id']} --pr <number>`,"
+                " or --done when there is nothing to merge"
+            )
 
     def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
         t = ticket(tickets, args.id)
@@ -1889,6 +1969,25 @@ def repo_of(args: argparse.Namespace) -> str | None:
 def workdir(t: dict[str, Any]) -> str | None:
     """The ticket's worktree when it is still on this machine: gh reads the repo from it."""
     return t["worktree"] if t["worktree"] and Path(t["worktree"]).is_dir() else None
+
+
+def branch_pr(t: dict[str, Any]) -> tuple[str | None, int | None]:
+    """Ticket `t`'s branch (recorded, else checked out in its worktree) and the number of its open PR
+    on GitHub: the one PR from that branch of this repo (a fork's of the same name is not ours) at the
+    worktree's commit. With no worktree there is no commit to match, so no PR is found."""
+    wd = workdir(t)
+    branch = t["branch"] or ((ask(["git", "-C", wd, "symbolic-ref", "--short", "HEAD"]) or "").strip() if wd else "")
+    head = (ask(["git", "-C", wd, "rev-parse", "HEAD"]) or "").strip() if wd and branch else ""  # what is checked out
+    if not head:
+        return branch or None, None
+    try:
+        got = gh_graphql({"branch": branch}, wd, None, BRANCH_PR)
+    except BoardError:
+        return branch, None
+    nodes = (((got.get("data") or {}).get("repository") or {}).get("pullRequests") or {}).get("nodes") or []
+    # the base is not checked: a stacked ticket's PR targets its parent's branch, and `ready` prints the base
+    ours = [n for n in nodes if not n.get("isCrossRepository") and n.get("headRefOid") == head]
+    return branch, ours[0]["number"] if len(ours) == 1 else None
 
 
 def gh_graphql(
@@ -4293,6 +4392,8 @@ def build_parser() -> argparse.ArgumentParser:
     place(c)
     c = command("import-epic", "one ticket per spec in an epic folder")
     c.add_argument("folder")
+    c = command("scope", "name this run's tickets: take refuses any other (orchestrator or the person)")
+    c.add_argument("ids", nargs="+", help="ticket ids, space or comma separated")
     c = command("take", "claim a ticket (the first ready one when no ID)")
     c.add_argument("id", nargs="?")
     c.add_argument(
@@ -4337,6 +4438,8 @@ def build_parser() -> argparse.ArgumentParser:
         c = command(name, help)
         c.add_argument("to", metavar="SEAT")
         c.add_argument("why")
+        if name == "hold":
+            c.add_argument("--mistake", type=int, metavar="N", help="its one reason: it ends when the seat answers N")
     c = command("answer", "what you did about a mistake the second AI called out, or why it is none")
     c.add_argument("n", type=int, help="its number on the board")
     c.add_argument("text")
@@ -4450,6 +4553,7 @@ def build_parser() -> argparse.ArgumentParser:
 HANDLERS = {
     "add": cmd_add,
     "import-epic": cmd_import_epic,
+    "scope": cmd_scope,
     "take": cmd_take,
     "note": cmd_note,
     "put": cmd_put,

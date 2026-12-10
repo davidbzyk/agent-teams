@@ -1,0 +1,85 @@
+"""hooks/team_start.py, what a session is told as it starts, and hooks/team_stop.py, what keeps a
+seat going as it ends its turn."""
+
+from __future__ import annotations
+
+import io
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+PLUGIN = Path(__file__).resolve().parents[1]
+for folder in ("scripts", "hooks"):
+    sys.path.insert(0, str(PLUGIN / folder))
+import board
+import holds
+import team_start
+import team_stop
+from test_board_rules import b, run  # noqa: F401  (run is a fixture)
+
+ORCH = ("--seat", "orchestrator")
+
+
+@pytest.fixture
+def start(run, monkeypatch, capsys):
+    """What a session of `seat` is told as it starts, from `source` (startup, resume, clear, compact)."""
+
+    def call(seat: str, source: str = "startup") -> str:
+        monkeypatch.setenv("TEAM_RUN", str(run))
+        monkeypatch.setenv("TEAM_SEAT", seat)
+        body = {"hook_event_name": "SessionStart", "session_id": "s1", "cwd": str(run), "source": source}
+        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(body)))
+        capsys.readouterr()
+        assert team_start.main() == 0
+        return json.loads(capsys.readouterr().out)["hookSpecificOutput"]["additionalContext"]
+
+    return call
+
+
+
+
+def test_a_research_ticket_in_review_needs_no_pr(run, start):
+    b(run, "add", "a note", "--class", "research", *ORCH)
+    b(run, "take", "T1", "--seat", "agent2")
+    assert b(run, "put", "T1", "--seat", "agent2") == 0
+    assert "Your ticket is T1" in start("agent2")
+
+
+def test_after_a_compaction_a_seat_is_given_the_counted_rules_not_every_skill(run, start):
+    b(run, "add", "work", "--class", "build", *ORCH)
+    b(run, "take", "T1", "--seat", "agent2")
+    first = start("agent2")
+    assert "SKILL.md" in first and "Limits:" not in first
+    for source in ("compact", "resume"):
+        again = start("agent2", source)
+        assert "SKILL.md" not in again and "Limits:" in again and "## Claims" not in again
+        assert "A claim that something is absent" in again and "Your ticket is T1" in again
+
+
+def ps(seat: str, worktree: Path, run: Path):
+    """holds.output for `git push` running as process 41 in `worktree`, started by `seat` of `run`."""
+
+    def output(argv: list[str]) -> str:
+        if argv[:2] == ["ps", "ax"]:
+            return "   41 git push -u origin fix\n   42 node server.js\n"
+        if argv[0] == "lsof":
+            return f"p41\nfcwd\nn{worktree}\n"
+        return f"git push -u origin fix TEAM_SEAT={seat} TEAM_RUN={run} HOME=/x" if argv[-1] == "41" else ""
+
+    return output
+
+
+def test_an_open_thread_waits_while_the_seats_own_push_runs(run, monkeypatch, tmp_path):
+    wt = tmp_path / "wt"
+    wt.mkdir()
+    b(run, "add", "work", "--class", "build", "--worktree", str(wt), *ORCH)
+    b(run, "take", "T1", "--seat", "agent2")
+    b(run, "put", "T1", "--pr", "7", "--seat", "agent2")
+    monkeypatch.setattr(board, "pr_checked", lambda r, t: "2 open review threads")
+    monkeypatch.setattr(holds, "left_running", lambda worktree, seat, r: [])
+    monkeypatch.setattr(holds, "output", ps("agent2", wt, run))
+    assert team_stop.unfinished(run, "agent2") is None  # its pre-push hook is still on the fix
+    monkeypatch.setattr(holds, "output", ps("agent3", wt, run))  # someone else's push
+    assert team_stop.unfinished(run, "agent2") == "PR 7 (T1) has 2 open review threads"

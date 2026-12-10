@@ -2,7 +2,8 @@
 """team_stop: the agent-team plugin's hook for a seat about to end its turn.
 
 It starts the second AI on what the seat just did (scripts/checker.py), which the seat does not wait
-for. And it keeps the seat going, once a turn, while its open PR needs work, a server it started for
+for. And it keeps the seat going, once a turn, while its open PR needs work (unless a push of its
+own runs there, whose pre-push hook is still on it), a server it started for
 a ticket in review still runs, or it has not answered a mistake. A held seat may always stop.
 """
 
@@ -18,6 +19,7 @@ import board
 import holds
 import pg
 from team_after import check
+from team_guard import git
 
 # seconds the PR reads may take: a gh read waits up to 60, and every CLI gives this hook 30 in all
 LIMIT = 20
@@ -29,6 +31,21 @@ class Late(Exception):
 
 def late(*_: object) -> None:
     raise Late
+
+
+def pushing(worktree: str, seat: str, run: Path) -> bool:
+    """Whether a `git push` that `seat` started (its TEAM_SEAT and TEAM_RUN) runs in `worktree` now."""
+    procs = (line.split(None, 1) for line in holds.output(["ps", "ax", "-o", "pid=,command="]).splitlines())
+    pids = [p[0] for p in procs if len(p) == 2 and Path(p[1].split()[0]).name == "git" and git(p[1].split())[0][:1] == ["push"]]
+    if not pids:
+        return False
+    pid, root = "", Path(worktree).resolve()
+    for line in holds.output(["lsof", "-w", "-a", "-d", "cwd", "-p", ",".join(pids), "-Fpn"]).splitlines():
+        if line[:1] == "p":
+            pid = line[1:]
+        elif line[:1] == "n" and Path(line[1:]).is_relative_to(root) and holds.started_by(pid, seat, run):
+            return True
+    return False
 
 
 def unfinished(run: Path, seat: str) -> str | None:
@@ -44,7 +61,8 @@ def unfinished(run: Path, seat: str) -> str | None:
     for t in board.fold(events).values():
         if (t["seat"] or t["owner"]) != seat or t["state"] not in ("taken", "review"):
             continue
-        if t["pr"] and board.unmerged(t) and (needs := board.pr_checked(run, t)):
+        mid_push = board.workdir(t) and pushing(t["worktree"], seat, run)  # its pre-push hook is on it
+        if t["pr"] and board.unmerged(t) and not mid_push and (needs := board.pr_checked(run, t)):
             todo.append(f"PR {t['pr']} ({t['id']}) has {needs}")
         up = holds.left_running(t["worktree"], seat, run) if t["state"] == "review" and board.workdir(t) else []
         if up:

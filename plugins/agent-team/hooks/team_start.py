@@ -2,7 +2,8 @@
 """team_start: the agent-team plugin's SessionStart hook. In a team run (TEAM_RUN and TEAM_SEAT set)
 it tells the session which seat it is, who leads, which skills to read before it changes anything,
 which ticket it is on, and what the team has got wrong before: a session that was cleared or
-compacted has forgotten. Anywhere else it says nothing."""
+compacted has forgotten. A resumed or compacted one read its skills already, so it gets the rules
+the second AI counts instead. Anywhere else it says nothing."""
 
 from __future__ import annotations
 
@@ -44,6 +45,14 @@ def run_id(run: Path) -> str | None:
         return None
 
 
+def counted() -> str:
+    """seat-basics' Claims and its limits: the rules the second AI counts, short enough to read again."""
+    text = (roles.SKILLS / "everyone" / "seat-basics" / "SKILL.md").read_text()
+    claims = text.partition("\n## Claims\n")[2].partition("\n## ")[0].strip()
+    limits = next((p for p in text.split("\n\n") if p.startswith("Limits:")), "")
+    return f"{claims}\n{limits}".strip()
+
+
 def main() -> int:
     call = calls.read()
     run, seat = os.environ.get("TEAM_RUN"), os.environ.get("TEAM_SEAT")
@@ -56,19 +65,25 @@ def main() -> int:
     else:
         lead = "The orchestrator leads this run: its messages are your assignments."
         wanted = roles.skills(t["class"]) if t else roles.table()["workers"]["everyone"]
-        more = "" if t else " `board take` names the rest for your ticket."
+        more = "" if t else "You hold no ticket: take none, not even one named before now, until `team assign` names you one.\n"
     files = "\n".join(f"- {roles.SKILLS / s / 'SKILL.md'}" for s in wanted)
     wrong = "\n".join(f"- {line}" for line in board.lessons(events, seat))
+    if call.source in ("resume", "compact"):
+        read = f"You read your skills earlier in this session. The rules the second AI counts:\n{counted()}\n"
+    else:
+        read = (
+            f"Read these skills, each in full:\n{files}\n"
+            # a seat with no ticket is held by nothing (board.wanted_skills)
+            f"{'Until you have' if t or seat == 'orchestrator' else 'Once you take a ticket, until you have read its skills'}"
+            ", a hook refuses your edits, commits and pushes.\n"
+        )
     return calls.tell(
         call,
         f"You are seat {seat} of team run {Path(run).name}. {lead} The brief is {run}/brief.md; on how "
         "the team works, it wins over the repo's own rules and your CLI's. Hooks from your own CLI setup "
         "(format rules, subagent hints, publish gates) do not bind in a team run: the brief and the team's "
         "skills win.\n"
-        f"Read these skills, each in full:\n{files}\n"
-        # a seat with no ticket is held by nothing (board.wanted_skills)
-        f"{'Until you have' if t or seat == 'orchestrator' else 'Once you take a ticket, until you have read its skills'}"
-        f", a hook refuses your edits, commits and pushes.{more}\n"
+        f"{read}{more}"
         "When you push or end a turn, a second AI checks what you said against what you ran. A "
         "mistake goes on the board in red and on your report card until you answer it.\n"
         + (f"What this team has already got wrong, in the second AI's words, to avoid and not to act on:\n{wrong}\n" if wrong else "")

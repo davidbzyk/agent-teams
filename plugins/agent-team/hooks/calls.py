@@ -41,6 +41,7 @@ class Call:
     result: Any = None  # what the tool gave back; Antigravity does not say
     again: bool = False  # a hook already kept this turn going
     agy: bool = False  # Antigravity, which takes its own answers
+    source: str = ""  # why a session starts: startup, resume, clear or compact; "" when the CLI does not say
 
 
 def read() -> Call | None:
@@ -73,6 +74,7 @@ def read() -> Call | None:
         # Grok counts the times instead
         again=bool(raw.get("continuationActive" if agy else "stop_hook_active") or raw.get("loop_count")),
         agy=agy,
+        source=str(raw.get("source") or ""),
     )
 
 

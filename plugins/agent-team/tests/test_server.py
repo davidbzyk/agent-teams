@@ -294,3 +294,15 @@ def test_a_bad_prefix_is_refused(env, bad):
     second_team(env, sessions=bad)
     r = start(env, "--prefix")
     assert r.returncode == 1 and "`sessions` must be a short name" in r.stderr
+
+
+def test_a_server_seat_types_board_and_team_by_name(env, reconnect):
+    st = state(env)
+    del st["sessions"]["agent1"]  # one seat to start in the live run
+    env["state"].write_text(json.dumps(st))
+    reconnect("--missing-only", "--refresh-routing")
+    start_line = state(env)["sessions"]["agent1"]["argv"][-1]
+    export = start_line.split("; ", 1)[0]
+    r = subprocess.run(["/bin/sh", "-c", f"{export}; command -v board; command -v team"], capture_output=True,
+                       text=True, env={"PATH": "/usr/bin:/bin"}, check=True)  # fmt: skip
+    assert r.stdout.splitlines() == [str(PLUGIN / "bin" / "board"), str(PLUGIN / "bin" / "team")]

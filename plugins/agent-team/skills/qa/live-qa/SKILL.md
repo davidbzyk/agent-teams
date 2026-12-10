@@ -14,12 +14,15 @@ there is no code and no PR.
    user's own: your own tab, closed at the end, one seat at a time. If it isn't signed in, block the ticket on the user (`board block <ticket> "<what is missing>" --human`) and do the checks
    that don't need it.
 2. **The list.** Start from each PR's "not verified" list and the ticket's goal.
-3. **Check the released app.** Merged, green and mocked are not QA.
+3. **Check the released app.** Merged, green and mocked are not QA. Before the walk, name the route the
+   diff changed, and confirm from the network record that the walk called it. Keep views like-for-like
+   across reloads.
 4. **Before you name a cause,** list every source you counted from and any you didn't.
 5. **Write it on the ticket and in the project:** the release, what you did, what happened, what you
    couldn't check.
-6. **Pass closes the ticket.** A failure adds a fix ticket and keeps this one open; a missing
-   prerequisite or a check you could not run blocks it.
+6. **Pass closes the ticket.** A failure adds a fix ticket and keeps this one open. A missing
+   prerequisite or a check you could not run is written "blocked, not passed"; you do not `board block`
+   the ticket for it yourself, except for the sign-in in step 1.
 
 ## The orchestrator
 

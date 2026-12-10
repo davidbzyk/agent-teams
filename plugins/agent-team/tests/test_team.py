@@ -253,7 +253,7 @@ def test_busy_shape_per_harness(env, tab, text):
             "Working tree clean\n> \n  ⏵⏵ bypass permissions on (shift+tab to cycle)\n",
         ),
         ("agent1", "Generating a report is done\nWaiting for response from you\n"),
-        ("agent4", "Working tree clean\n  gpt-6.2-sol high · Ready · ~/x\n"),
+        ("agent4", "Working tree clean\n  gpt-6.2-sol high · Ready · /x\n"),
         ("agent4", "I am Working on it\nesc to interrupt is a Claude thing\n"),
         ("agent7", "Working tree clean\nGenerating docs is next\nesc to dismiss\n> \n"),
         ("agent10", "Working tree clean\nWaiting for response is a phrase\n> \n"),
@@ -1251,3 +1251,99 @@ def test_other_seats_get_no_ctrl_u(env):
     pane(env, "%33", "out\n> \n")
     assert team(env, "send", "agent10", "hello") == 0
     assert "C-u" not in [k[-1] for k in keys(env)]
+
+
+# ------------------------------------------------------------------------------ log, assign, cmux
+
+
+def test_a_refused_log_event_says_the_rule(env, capsys):
+    (env.run / "logbook.md").write_text("")
+    for bad in ("2nd try", "x" * 42):
+        assert team(env, "log", "agent1", bad, "detail") == 2
+        assert "start with a letter, then at most 40 letters, digits, spaces, '-' or '_'" in capsys.readouterr().err
+    assert team(env, "log", "agent1", "x" * 41, "detail") == 0
+
+
+@pytest.fixture
+def ticket(env, monkeypatch):
+    """`board` on the env's run, as the orchestrator unless told otherwise."""
+    monkeypatch.setenv("BOARD_LIVE", "0")
+    import board
+
+    return lambda *argv: board.main(["--run", str(env.run), "--seat", "orchestrator", *argv])
+
+
+def told(env) -> str:
+    """The last line typed into a pane, or the file it points at."""
+    line = [k[-1] for k in keys(env) if "-l" in k][-1]
+    return Path(line.split("Message in ")[1].split("; read it")[0]).read_text() if "Message in " in line else line
+
+
+def test_assign_refuses_a_ticket_with_no_class_and_sends_nothing(env, capsys, ticket):
+    assert ticket("add", "fix the page") == 0
+    assert team(env, "assign", "agent1", "T1") == 1
+    assert "T1 has no class" in capsys.readouterr().err
+    assert keys(env) == []
+
+
+def test_assign_sends_the_full_title_and_lists_open_marks(env, capsys, ticket):
+    import board
+
+    title = "rework the board page so a held seat shows its hold and the reason beside its unanswered marks"
+    assert ticket("add", title, "--class", "build") == 0
+    mark = {"what": "It ran no tests.", "quote": "All pass.", "fix": "Run them."}
+    board.change(env.run, lambda _: [
+        board.event("checker", "mistake", board.NO_TICKET, for_seat="agent1", text=f"{k}: x", kind=k, **mark)
+        for k in ("untested-claim", "skipped-skill", "told-twice")
+    ] + [board.event("checker", "mistake", board.NO_TICKET, for_seat="agent2", text="other: x", kind="other", **mark)])  # fmt: skip
+    assert ticket("--seat", "agent1", "answer", "2", "read it in full") == 0
+    capsys.readouterr()
+    assert team(env, "assign", "agent1", "T1") == 0
+    assert capsys.readouterr().out.startswith("T1: build class, rung any;")
+    text = told(env)
+    assert f"T1: {title} (class build)" in text
+    assert "mistake 1 (untested-claim)" in text and "mistake 3 (told-twice)" in text
+    assert "mistake 2" not in text and "other" not in text
+
+
+CODEX_IDLE = "output\n\n› \n  gpt-6.2-sol high · Ready · /x\n"
+
+
+@pytest.fixture
+def cmux(tmp_path, monkeypatch):
+    """A cmux run with the fake `cmux` of test_cmux first on PATH."""
+    import test_cmux
+
+    state = tmp_path / "cmux-state"
+    (state / "screens").mkdir(parents=True)
+    (state / "tree.json").write_text(json.dumps(test_cmux.tree()))
+    bindir = tmp_path / "cmux-bin"
+    bindir.mkdir()
+    (bindir / "cmux").write_text(test_cmux.FAKE_CMUX.replace("{python}", sys.executable))
+    (bindir / "cmux").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bindir}:{os.environ['PATH']}")
+    monkeypatch.setenv("FAKE_CMUX_STATE", str(state))
+    monkeypatch.setenv("FAKE_CMUX_BUSY", test_cmux.CODEX_BUSY)
+    for var in ("TEAM_CMUX", "TEAM_FROM", "TEAM_SEAT", "TEAM_VERIFY_WAIT"):
+        monkeypatch.delenv(var, raising=False)
+    run = tmp_path / "cmux-run"
+    run.mkdir()
+    (run / "agents.json").write_text(json.dumps(test_cmux.ROSTER))
+    return type("Env", (), {"state": state, "run": run, "tmp": tmp_path})
+
+
+def test_a_message_still_queued_when_a_codex_turn_ends_is_typed(cmux, capsys):
+    import test_cmux
+
+    screen = cmux.state / "screens" / "surface:3.txt"
+    screen.write_text(test_cmux.CODEX_BUSY)
+    (cmux.state / "starts").write_text("surface:3")
+    ended = iter([lambda: screen.write_text(CODEX_IDLE)])  # its turn ends during the first wait
+    assert team(cmux, "send", "codex1", "approved", sleep=lambda s: next(ended, lambda: 0)()) == 0
+    out = capsys.readouterr().out
+    assert "still queued when its turn ended" in out and "typed, started" in out
+    assert test_cmux.sent(cmux) == [
+        test_cmux.message_call("surface:3", "[from orchestrator] approved"),
+        ["send", "--surface", "surface:3", "--paste", "--", "[from orchestrator] approved"],
+        ["send-key", "--surface", "surface:3", "enter"],
+    ]

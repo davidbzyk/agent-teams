@@ -19,7 +19,8 @@ Use it whenever work stops: a ticket held, a seat cleared or moved, a PR merged,
    first. A tool failure names the exact command, its output and the event or message, and a cause
    is named only once you have tested it. Leaving it out is a deduction (`no-what-went-wrong`).
 
-A file in the run folder (`handoffs/<seat>.md`) is optional, for what doesn't fit on a line.
+A file in the run folder (`handoffs/<seat>.md`) is optional, for what doesn't fit on a line. Logbook
+lines go through `team log` only: a raw append to `logbook.md` is refused.
 
 ## The orchestrator
 
@@ -50,3 +51,4 @@ or not built. One written only when the user asks is a deduction on your own car
    check (the `live-qa` skill).
 6. Nothing is running.
 7. Tell the user what merged, what QA passed or remains open and who holds it, and what went wrong.
+   The first wind-down message lists the marks per seat, from the board.

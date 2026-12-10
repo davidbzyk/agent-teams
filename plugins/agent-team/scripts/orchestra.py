@@ -30,7 +30,8 @@ up:
     there, up adds only the tabs it lacks, matched by title (as the server matches tmux sessions
     by name), and never touches a tab that exists;
   - starts each new tab in --dir (default: the current directory) with
-    `export TEAM_SEAT=<tab> TEAM_RUN=<run dir>; <command>`. The CLI runs in the tab's shell, not
+    `export TEAM_SEAT=<tab> TEAM_RUN=<run dir> PATH=<plugin bin>:"$PATH"; <command>`, so a seat types
+    `board` and `team` by name. The CLI runs in the tab's shell, not
     exec'd, so a CLI that exits leaves its tab and shell: up-arrow and Enter start it again;
   - reads the workspace back and writes RUN_DIR/agents.json, the roster team.py and board.py read:
     transport cmux, the workspace, and per tab its surface ref, role, cli, model, reasoning and
@@ -71,7 +72,7 @@ tmux, and cmux keeps each remote shell alive across a disconnect. cmux delivers 
 between surfaces of that one remote session (docs/agent-messages.md), so the orchestrator runs
 there too. From this Mac, up creates the workspace with `cmux ssh HOST --name TITLE` (its first
 shell becomes the first new tab), adds the other tabs with new-surface, and starts each with
-`cd WORKDIR && export TEAM_SEAT=... TEAM_RUN=...; <command>`. The run folder lives on HOST: up runs
+`cd WORKDIR && export TEAM_SEAT=... TEAM_RUN=... PATH=...; <command>`. The run folder lives on HOST: up runs
 this same script there over ssh (`files` picks and fills the run folder, `save-roster` writes
 agents.json), so HOST must keep the plugins checkout at the same path as this Mac. The roster gets
 `ssh: HOST` and surface ids, and the board tab is a terminal on HOST that runs `board.py show`
@@ -488,9 +489,16 @@ def seat_command(command: str, run: str, tab: str) -> str:
     return guarded(named(command, run, tab))
 
 
+def seat_env(tab: str, run: Path) -> str:
+    """The export a seat's shell runs before its CLI: board.py and team.py read the seat and the run,
+    and the plugin's bin on PATH lets the seat type `board` and `team` by name."""
+    bin_ = shlex.quote(str(Path(__file__).resolve().parents[1] / "bin"))
+    return f'export TEAM_SEAT={shlex.quote(tab)} TEAM_RUN={shlex.quote(str(run))} PATH={bin_}:"$PATH"'
+
+
 def launch_line(seat: dict[str, Any], run: Path) -> str:
     command = seat_command(seat["command"], run.name, seat["tab"])
-    return f"export TEAM_SEAT={shlex.quote(seat['tab'])} TEAM_RUN={shlex.quote(str(run))}; {command}"
+    return f"{seat_env(seat['tab'], run)}; {command}"
 
 
 def prepare_run(

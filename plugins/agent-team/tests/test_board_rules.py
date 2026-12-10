@@ -1064,3 +1064,52 @@ def test_a_line_over_the_cap_names_the_folder_its_detail_goes_in(run, capsys):
     b(run, "add", "x", "--seat", "orchestrator")
     assert b(run, "note", "T1", "y" * 301, "--seat", "orchestrator") == 2
     assert f"the file goes under {run / 'plans'}/" in capsys.readouterr().err
+
+def held(run: Path) -> dict:
+    return {seat: list(rules) for seat, rules in board.holds_now(run, board.read_events(run)[0]).items()}
+
+
+def test_a_change_that_cannot_run_before_merge_says_why_and_counts_as_its_run(run, capsys):
+    b(run, "add", "deploy step", "--class", "build", "--seat", "orchestrator")
+    b(run, "take", "T1", "--seat", "agent2")
+    b(run, "put", "T1", "--pr", "7", "--seat", "agent2")
+    assert b(run, "done", "T1", "--seat", "orchestrator") == 1
+    assert held(run) == {"agent2": ["no-run"]}
+    assert b(run, "--seat", "agent2", "ran", "T1", "not runnable before merge:") == 2  # a reason
+    said = "not runnable before merge: it needs the deployed worker"
+    assert b(run, "--seat", "agent2", "ran", "T1", said) == 0  # no worktree needed: nothing runs
+    assert tickets(run)["T1"]["ran"]["text"] == said
+    assert b(run, "done", "T1", "--seat", "orchestrator") == 0 and held(run) == {}
+
+
+def called(run: Path, seat: str) -> None:
+    """A mistake the second AI called out for `seat`, as checker.py records one."""
+    m = {"kind": "untested-claim", "what": "It ran no tests.", "quote": "All pass.", "fix": "Run them."}
+    board.change(run, lambda _: [board.event("checker", "mistake", board.NO_TICKET, for_seat=seat, text="x", **m)])
+
+
+def test_answering_the_one_mistake_a_hold_was_for_releases_it(run, capsys):
+    called(run, "agent2")
+    called(run, "agent3")
+    assert b(run, "hold", "agent2", "answer mistake 2", "--mistake", "2", "--seat", "orchestrator") == 1  # agent3's
+    assert b(run, "hold", "agent2", "answer mistake 1", "--mistake", "1", "--seat", "orchestrator") == 0
+    assert b(run, "hold", "agent3", "wait for the spec", "--seat", "orchestrator") == 0
+    assert b(run, "answer", "1", "ran them, 12 pass", "--seat", "agent2") == 0
+    assert b(run, "answer", "2", "ran them too", "--seat", "agent3") == 0
+    assert held(run) == {"agent3": ["stop"]}  # a hold with another reason stays
+
+
+def test_an_answer_leaves_a_hold_given_while_it_was_written(run, monkeypatch):
+    called(run, "agent2")
+    assert b(run, "hold", "agent2", "answer mistake 1", "--mistake", "1", "--seat", "orchestrator") == 0
+    real, raced = board.change, []
+
+    def racing(r: Path, build):  # the orchestrator holds agent2 again, for another reason, just before
+        if not raced:
+            again = board.event("orchestrator", "hold", board.NO_TICKET, rule="stop", for_seat="agent2", text="wait")
+            raced.append(real(r, lambda _: [again]))
+        return real(r, build)
+
+    monkeypatch.setattr(board, "change", racing)
+    assert b(run, "answer", "1", "ran them, 12 pass", "--seat", "agent2") == 0
+    assert held(run) == {"agent2": ["stop"]}

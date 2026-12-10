@@ -526,3 +526,51 @@ def test_a_blank_or_missing_review_command_runs_the_built_in_review(
     _, _, argv = review_repo(run, tmp_path, monkeypatch, toml)
     assert review.main(argv) == 42  # the fake claude's exit code
     assert (tmp_path / "claude-ran").exists() and review_notes(run) == []
+
+
+@pytest.mark.parametrize("command", [
+    "B=/opt/agent-team/bin/board; $B take T1",
+    'B=/opt/agent-team/bin/board && "$B" show',
+    "b=/opt/agent-team/bin/board\n${b} note T1 x",
+    'T="python3 /opt/agent-team/scripts/team.py"; $T send orchestrator hi',
+    "export B=/opt/agent-team/bin/board; cd wt && $B put T1",
+    "B=/opt/agent-team/scripts/board.py; python3 $B take",
+    "$BOARD show",
+])  # fmt: skip
+def test_board_and_team_are_run_by_name_never_through_a_variable(run, monkeypatch, command):
+    monkeypatch.setenv("BOARD", "/opt/agent-team/bin/board")
+    got = guard(bash(command), run)
+    assert got and "type `board` or `team` by name" in got["permissionDecisionReason"], command
+
+
+@pytest.mark.parametrize("command", [
+    "board take T1", "/opt/agent-team/bin/board show", "X=/usr/bin/git; $X status", "$PYTHON -m pytest",
+    "B=/opt/agent-team/bin/board; echo $B", 'C=/usr/bin/git; "$C" status; C=/opt/agent-team/bin/board',
+])  # fmt: skip
+def test_other_variables_run_as_before(run, command):
+    assert guard(bash(command), run) is None
+
+
+@pytest.mark.parametrize("command", [
+    'echo "| 10:00 | agent1 | done | x |" >> logbook.md',
+    'printf "x\\n" >> "$TEAM_RUN/logbook.md"',
+    "echo x | tee -a /var/runs/r/logbook.md",
+    "cat > logbook.md <<'EOF'\nx\nEOF",
+])  # fmt: skip
+def test_the_logbook_is_written_only_through_team_log(run, command):
+    got = guard(bash(command), run)
+    assert got and "`team log`" in got["permissionDecisionReason"], command
+
+
+@pytest.mark.parametrize("command", ["cat logbook.md", "team log agent1 done x", "echo x >> notes.md"])
+def test_reading_the_logbook_or_writing_another_file_is_not_refused(run, command):
+    assert guard(bash(command), run) is None
+
+
+def test_a_seat_held_for_its_skills_is_told_one_literal_path_a_read(run):
+    sys.path.insert(0, str(PLUGIN / "hooks"))
+    import team_guard
+
+    assert board.main(["--run", str(run), "add", "work", "--seat", "orchestrator"]) == 0
+    assert board.main(["--run", str(run), "take", "T1", "--seat", "agent2"]) == 0
+    assert "one literal path per read" in team_guard.held(run, "agent2", "s1")

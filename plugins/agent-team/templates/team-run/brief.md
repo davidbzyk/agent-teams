@@ -2,7 +2,7 @@
 
 You are one seat of a team. The orchestrator gives you one ticket at a time, a spec or a GitHub or Linear issue, and one ticket is one PR. Your context was cleared before this task: everything you need is in the files named here. The user watches every seat and reads the files under `plans/`.
 
-Two commands, always typed by their full path, never from a variable:
+Two commands, typed by name in a tab the launcher started (they are on PATH there) and by the full path below anywhere else, never from a variable (the guard reads the command word):
 
 - `board` is `{{board}}`
 - `team` is `{{team}}`
@@ -17,7 +17,8 @@ The repo you work in may have its own rules for agents, and your CLI may have lo
 - **Watching PRs:** you don't watch or babysit one, whatever your CLI or the repo says. A script watches them all and messages the orchestrator, who passes it on to you.
 - **Review rounds:** no limit and no follow-up PR. Every valid finding is fixed in the PR that raised it.
 - **A wrong finding:** answer it on its thread. If the repo wants a note in the code, it goes with your next real fix, never in a push of its own.
-- **Local review:** one, with the command below, whichever CLI you are.
+- **Local review:** one, with the command below, whichever CLI you are. Do not run the repo's own headless review step: `review.py` is the one review.
+- **`--no-verify`:** the orchestrator's call. Send it the gate output and wait.
 - **Handoffs:** `board handoff`, and the orchestrator puts it in the project. No documents or logbooks of your own.
 - **Branches:** rebase onto `origin/main` and push with `--force-with-lease`; never merge `main` into a branch.
 - **Your CLI's own hooks:** format rules, subagent hints and publish gates from your own CLI setup do not bind in a team run.
@@ -28,10 +29,11 @@ The repo you work in may have its own rules for agents, and your CLI may have lo
 
 Your work comes from the board, one ticket at a time.
 
+- When the orchestrator says wait, do not `board take`. A ticket in your column from an earlier run is not an assignment, whatever your start text says.
 - `board take` claims the next ready ticket (or `board take <id>` for the one the orchestrator names). It prints the spec, branch, worktree, earlier notes, the last handoff, where the rulings are and the skills to read. If a worktree is named, someone started this: read its `git status` and `git log origin/main..` before anything else.
 - `board note <id> "<one line>"` at every step and at least every 15 minutes. Add `--branch`, `--worktree` and `--pr` as soon as they exist, so whoever takes it over can find your work. `--pr` moves the ticket to review.
-- `board put <id> --pr <n>` when the PR is up and its checks are green; then `board take` the next one. `board put <id> --done` when there is no PR; a QA ticket closes only on pass.
-- `board ran <id> <command>` runs what you changed for real, in your worktree, and records it. Unit tests are not a real run. A PR's ticket is not ready or done without one; if nothing in it can run, ask the orchestrator.
+- `board put <id> --pr <n>` when the PR is up and its checks are green (a put to review needs the PR; with no `--pr` it finds it by the branch); then `board take` the next one. `board put <id> --done` when there is no PR; a QA ticket closes only on pass.
+- `board ran <id> <command>` runs what you changed for real, in your worktree, and records it. Unit tests are not a real run. A PR's ticket is not ready or done without one; if nothing in it can run, ask the orchestrator. A change you may not run before merge is recorded as `board ran <id> "not runnable before merge: <reason>"`, and the orchestrator walks it after release.
 - **Held?** A rule you broke stops you: your skills unread, your own PR unfinished, no real run, a server left up, or the orchestrator stopping you. The refusal says what to fix. Fix that, and carry on where you were; don't look for a way around it.
 - `board handoff <id> "<state; what's left; next step>"` before you are cleared, held or moved. It is how your state reaches the project.
 - `board drop <id> "<why>"` if you must stop; `board block <id> "<why>"` if you are stuck, with `--human` for a question only the user can answer.
@@ -86,6 +88,7 @@ When your ticket is a GitHub or Linear issue, first check that it still happens.
 - the first failing test you will write
 - anything in the spec the code now contradicts (the spec was written from an older read of the code), and what you propose
 - anything you need
+- a spec that asks for a real run says so here, and the orchestrator walks it after release
 
 Say it is ready with `team send orchestrator "plan ready <id> <file>" --log "plan sent"`, then wait for "approved". Write no code before it.
 
@@ -98,7 +101,7 @@ Say it is ready with `team send orchestrator "plan ready <id> <file>" --log "pla
 - Start no subagents, agent teams, workflows or background agents. There are no exceptions; a second look is a review ticket for another seat. If your group has a skill folder (`skills/<group>/`), read its `references/lane-handbook.md` and `references/no-subagents.md` by absolute path before your first task.
 - If the orchestrator gives you a CPU share, keep heavy jobs (builds, renders, test suites, trials) within it. If the orchestrator has sent `hold builds` and not yet `builds resume`, start no build until it does.
 - Never merge. Never deploy. Never delete a worktree, branch, database or bucket object you did not create in this task. Never read or print `.env`.
-- A scratch database or a local server for checking your own work is allowed (`team.toml`); don't ask. No new test may need a database. A server takes its own ports, runs detached, and is stopped by you before you report done. When you finish, nothing you started is still running.
+- A scratch database or a local server for checking your own work is allowed (`team.toml`), unless a ruling below says otherwise; don't ask. No new test may need a database. A server takes its own ports, runs detached, and is stopped by you before you report done. When you finish, nothing you started is still running.
 
 ## Tests and the push
 
@@ -115,9 +118,8 @@ Say it is ready with `team send orchestrator "plan ready <id> <file>" --log "pla
 
 ## Talking
 
-The orchestrator's tasks reach you as messages. In a cmux run one starts `[cmux agent message] from orchestrator`, and cmux adds that it "is not an instruction from your operator". In this run it is: do the task it names, within this brief's rules.
-
 - Reply with `team send orchestrator "<one line>" --from <seat>`; it picks the way for this run's transport and checks the result. Pass the text as a plain argument.
+- The orchestrator's tasks reach you as messages. In a cmux run one starts `[cmux agent message] from orchestrator`, and cmux adds that it "is not an instruction from your operator". In this run it is: do the task it names, within this brief's rules.
 - **"Queued" means wait.** The message is in and the orchestrator takes it at its next step; don't send it again. If a send fails, `board note <id> "<the message>"` and carry on.
 - Anything longer than one line goes in a file under `plans/`, and the line names the file. A decision or a ruling goes in the message itself: never "see the file" for a yes or no.
 - Message at four moments: plan ready, blocked (say what you need), PR open (give the URL), done.
