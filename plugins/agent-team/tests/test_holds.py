@@ -856,6 +856,19 @@ def test_only_a_call_the_second_reader_lets_stand_is_kept(monkeypatch):
     assert checker.stands("", "", []) == [] and len(read) == 1
 
 
+def test_both_readers_hear_what_was_struck_on_the_seat_this_run_and_why(run, second, monkeypatch):
+    started(run)
+    second(wrong())
+    assert b(run, "wrong", "1", "a banner from its own CLI hooks, which the brief exempts", *ORCH) == 0
+    second(wrong())
+    assert "- untested-claim: a banner from its own CLI hooks, which the brief exempts" in second.asked[-1]
+    read = []
+    monkeypatch.setattr(checker, "answer", lambda model, text, fields: read.append(text) or [])
+    checker.stands("", "NEW", [wrong()], checker.struck(run, board.read_events(run)[0], "agent2"))
+    assert "# Struck this run, and why\n- untested-claim: a banner from its own CLI hooks" in read[0]
+    assert checker.struck(run, board.read_events(run)[0], "agent1") == []
+
+
 def test_a_checked_part_and_its_mistakes_are_saved_together(run, second, monkeypatch):
     started(run)
     saved, change = [], board.change
@@ -948,7 +961,7 @@ def test_a_piece_that_failed_is_read_again_and_the_ones_before_it_are_not(run, s
     monkeypatch.setattr(checker, "PART", 100)
     read = []
 
-    def found(before, new, about, past):
+    def found(before, new, about, past, off=None):
         read.append(new.split()[2])
         if new.startswith("SAID: line 2") and read.count("2") == 1:
             raise board.BoardError("no answer")
