@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """A GitHub issue's attached images, for a seat's Stop 0.
 
-  issue_images.py <issue number> --out DIR [--repo OWNER/NAME]
+  issue_images.py <issue number> [--repo OWNER/NAME]
 
 An issue's author writes its text, links included, so no link from it is typed into a shell. This
 reads the issue and its comments with `gh`, keeps the links GitHub itself hosts
 (https://github.com/user-attachments/...), parsed rather than matched as text, and fetches each
 with the GitHub token in a header, the link passed as data. The token goes to github.com alone: a
-redirect to another host is followed without it. Other links are listed, never fetched. Prints
-each file written.
+redirect to another host is followed without it. Other links are listed, never fetched. The images
+go to a new folder only you can read, outside the run folder a board may serve; prints each file.
 
 Exit codes: 0 ok, 1 gh or a download failed, 2 bad input.
 """
@@ -20,6 +20,7 @@ import json
 import re
 import subprocess
 import sys
+import tempfile
 import urllib.request
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -64,7 +65,6 @@ class NoTokenAway(urllib.request.HTTPRedirectHandler):
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="issue_images.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("issue", help="the issue's number")
-    p.add_argument("--out", required=True, help="the folder for the images")
     p.add_argument("--repo", help="OWNER/NAME, else gh's own")
     args = p.parse_args(argv)
     if not args.issue.isdigit():
@@ -78,8 +78,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"issue_images.py: gh failed: {getattr(e, 'stderr', '') or e}", file=sys.stderr)
         return 1
     own, other = links([issue.get("body") or "", *((c.get("body") or "") for c in issue.get("comments") or [])])
-    out = Path(args.out)
-    out.mkdir(parents=True, exist_ok=True)
+    out = Path(tempfile.mkdtemp(prefix=f"issue-{args.issue}-images-"))  # mode 0700
     opener = urllib.request.build_opener(NoTokenAway)
     failed = 0
     for n, url in enumerate(own, 1):

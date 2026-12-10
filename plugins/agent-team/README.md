@@ -379,7 +379,7 @@ To stop a team: close the `Mac Orchestra` workspace. For the lanes, closing a ta
 | `bin/board`, `bin/team`, `scripts/with-python` | `board.py` and `team.py` on Python 3.14 or newer |
 | `scripts/board.py` | the board: add, take, note, put, block, done, reopen, ran, norun, hold, release, wrong, handoff, round, outcome, regression, backfill, grade, finding, ruling, reassign, size, ready, comment, show, cards, recover |
 | `scripts/review.py` | the one local review of a ticket's diff before its first push (built-in Sonnet, or the run's `review_command` or `review_commands`) |
-| `scripts/issue_images.py` | a GitHub issue's attached images for Stop 0: it reads the issue with `gh` and fetches only GitHub's own attachments, so no link from an issue is typed into a shell |
+| `scripts/issue_images.py` | a GitHub issue's attached images for Stop 0, saved to a private temp folder: it reads the issue with `gh` and fetches only GitHub's own attachments, so no link from an issue is typed into a shell |
 | `hooks/`, `scripts/shell_commands.py`, `scripts/secrets_hidden.py` | the team-run hooks, for every CLI |
 | `scripts/holds.py` | the rules a seat is held by |
 | `scripts/checker.py`, `scripts/transcript.py`, `skills/mistakes.toml` | the second AI, how it reads each CLI's sessions, and the mistakes it looks for |

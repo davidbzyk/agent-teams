@@ -54,11 +54,15 @@ def test_a_link_that_is_no_attachment_is_listed_not_fetched(tmp_path, monkeypatc
     gh.write_text("#!/bin/sh\nif [ \"$1\" = auth ]; then echo tok; else cat <<'EOF'\n" + json.dumps(issue) + "\nEOF\nfi\n")
     gh.chmod(gh.stat().st_mode | stat.S_IXUSR)
     monkeypatch.setenv("PATH", f"{gh.parent}:/usr/bin:/bin")
-    assert issue_images.main(["7", "--out", str(tmp_path / "out")]) == 0
+    monkeypatch.setattr(issue_images.tempfile, "tempdir", str(tmp_path / "tmp"))
+    (tmp_path / "tmp").mkdir()
+    assert issue_images.main(["7"]) == 0
     out = capsys.readouterr().out
     assert "not fetched (not a GitHub attachment): 'https://evil.example/$'" in out
-    assert "tok" not in out and not any((tmp_path / "out").iterdir())
+    [folder] = (tmp_path / "tmp").iterdir()  # images go to a fresh folder only the user can read
+    assert folder.name.startswith("issue-7-images-") and stat.S_IMODE(folder.stat().st_mode) == 0o700
+    assert "tok" not in out and not any(folder.iterdir())
 
 
 def test_an_issue_that_is_not_a_number_is_refused(capsys):
-    assert issue_images.main(["$(id)", "--out", "x"]) == 2
+    assert issue_images.main(["$(id)"]) == 2
