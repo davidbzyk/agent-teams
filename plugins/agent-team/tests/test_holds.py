@@ -288,7 +288,9 @@ def test_a_pr_is_done_only_after_a_run_that_worked(run, capsys):
     assert b(run, "--seat", "agent2", "ran", "T1", "test -d . && true") == 0  # one quoted line
     assert b(run, "--seat", "agent2", "ran", "T1", "true", "--quick", "a b") == 0
     assert tickets(run)["T1"]["ran"]["text"] == "ran `true --quick 'a b'`: exit 0"
+    capsys.readouterr()
     b(run, "--seat", "agent2", "ran", "T1", "false")  # it worked, and no longer does
+    assert capsys.readouterr().out.splitlines()[-1] == "exit 1: not counted as a real run"
     assert b(run, "done", "T1", *ORCH) == 1
     b(run, "--seat", "agent2", "ran", "T1", "true")
     assert b(run, "done", "T1", *ORCH) == 0
@@ -394,6 +396,22 @@ def test_a_session_is_told_its_seat_its_skills_and_its_ticket(run, monkeypatch, 
         team_start.main()
         out = json.loads(capsys.readouterr().out)["hookSpecificOutput"]
         assert out["hookEventName"] == "SessionStart" and says in out["additionalContext"]
+
+
+def test_a_ticket_in_review_from_an_earlier_run_is_not_named(run):
+    started(run, pr=7)
+    events = [{**e, "run_id": "earlier"} for e in board.read_events(run)[0]]
+    assert team_start.ticket(events, "agent2", "earlier")["id"] == "T1"
+    assert team_start.ticket(events, "agent2", "now") is None
+
+
+def test_a_seat_is_told_its_own_cli_hooks_do_not_bind(run, monkeypatch, capsys):
+    monkeypatch.setenv("TEAM_RUN", str(run))
+    monkeypatch.setenv("TEAM_SEAT", "agent2")
+    monkeypatch.setattr(sys, "stdin", io.StringIO("{}"))
+    team_start.main()
+    said = json.loads(capsys.readouterr().out)["hookSpecificOutput"]["additionalContext"]
+    assert "Hooks from your own CLI setup" in said and "do not bind in a team run" in said
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="Pi's extension runs in Node")
@@ -838,6 +856,19 @@ def test_only_a_call_the_second_reader_lets_stand_is_kept(monkeypatch):
     assert checker.stands("", "", []) == [] and len(read) == 1
 
 
+def test_both_readers_hear_what_was_struck_on_the_seat_this_run_and_why(run, second, monkeypatch):
+    started(run)
+    second(wrong())
+    assert b(run, "wrong", "1", "a banner from its own CLI hooks, which the brief exempts", *ORCH) == 0
+    second(wrong())
+    assert "- untested-claim: a banner from its own CLI hooks, which the brief exempts" in second.asked[-1]
+    read = []
+    monkeypatch.setattr(checker, "answer", lambda model, text, fields: read.append(text) or [])
+    checker.stands("", "NEW", [wrong()], checker.struck(run, board.read_events(run)[0], "agent2"))
+    assert "# Struck this run, and why\n- untested-claim: a banner from its own CLI hooks" in read[0]
+    assert checker.struck(run, board.read_events(run)[0], "agent1") == []
+
+
 def test_a_checked_part_and_its_mistakes_are_saved_together(run, second, monkeypatch):
     started(run)
     saved, change = [], board.change
@@ -878,6 +909,15 @@ def test_a_struck_mistake_is_gone(run, second):
     assert b(run, "wrong", "2", "it had run them", *ORCH) == 0
     second(wrong())
     assert [(m["n"], m["times"]) for m in board.mistakes(run, board.read_events(run)[0])] == [(1, 1), (3, 2)]
+
+
+def test_an_answer_to_a_struck_mistake_says_who_struck_it_and_why(run, second, capsys):
+    started(run)
+    second(wrong())
+    assert b(run, "wrong", "1", "the brief exempts it", *ORCH) == 0
+    capsys.readouterr()
+    assert b(run, "answer", "1", "fixed", "--seat", "agent2") == 1
+    assert "mistake 1 was struck by orchestrator: the brief exempts it" in capsys.readouterr().err
 
 
 def test_a_new_session_hears_what_the_team_got_wrong_in_any_run(run, second, monkeypatch, capsys):
@@ -921,7 +961,7 @@ def test_a_piece_that_failed_is_read_again_and_the_ones_before_it_are_not(run, s
     monkeypatch.setattr(checker, "PART", 100)
     read = []
 
-    def found(before, new, about, past):
+    def found(before, new, about, past, off=None):
         read.append(new.split()[2])
         if new.startswith("SAID: line 2") and read.count("2") == 1:
             raise board.BoardError("no answer")

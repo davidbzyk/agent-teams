@@ -14,7 +14,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "Agent|Task|Workflow|Bash|Read|Grep|Glob|Skill|Edit|MultiEdit|Write|NotebookEdit",
+        "matcher": "Agent|Task|Workflow|AskUserQuestion|Bash|Read|Grep|Glob|Skill|Edit|MultiEdit|Write|NotebookEdit",
         "hooks": [
           {
             "type": "command",

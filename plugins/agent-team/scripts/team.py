@@ -209,6 +209,7 @@ TEMPLATE_DIR = Path(__file__).resolve().parents[1] / "templates" / "team-run"
 
 HELPERS = ("minder", "checker", "pr-queue")  # the run's scripts: they record events and are no seat
 UNSEEN = 3  # send's exit code for a message that went and was not seen to land
+PARKED = 4  # send's exit code for a message left in a file under msgs/: not sent, so callers try again
 
 
 class TeamError(Exception):
@@ -221,6 +222,10 @@ class EnterRefused(TeamError):
 
 class Refused(Exception):
     """The action was refused or a problem was found: exit 1."""
+
+
+class LockHeld(Refused):
+    """Another sender held a pane's lock for the whole wait."""
 
 
 # ---------------------------------------------------------------------------------------- roster
@@ -415,7 +420,7 @@ class Tmux:
         """Type the line; a busy claude pane queues it. Returns the note and False (no problem)."""
         empty_input(self, agent)
         self.type_line(agent.target, line, sleep)
-        return (" (queued, pane was busy)" if state == "busy" else ""), False
+        return (" (queued, not delivered: the pane was busy)" if state == "busy" else ""), False
 
 
 def cmux_base(var: str) -> list[str]:
@@ -560,7 +565,7 @@ class Cmux:
                 raise Refused(f"{agent.tab}: cmux message {short} failed: {why}")
             if state == "busy":
                 return (
-                    f" (cmux message {short}, {got}: it takes it at its next step)",
+                    f" (cmux message {short}, {got}, not delivered: it takes it at its next step)",
                     False,
                 )
             note = (
@@ -773,7 +778,7 @@ def pane_lock(run: Path, tab: str):
                 break
             except BlockingIOError:
                 if time.monotonic() >= deadline:
-                    raise Refused(
+                    raise LockHeld(
                         f"{tab}: another sender held the pane lock for {wait:g}s"
                     )
                 time.sleep(0.05)
@@ -841,9 +846,19 @@ def cmd_send(
     to_file = "\n" in message or len(message) > MAX_LINE
     if not to_file:
         check_line(f"[from {sender}] {message}", "message")
-    run, file = Path(args.run), None
+    run = Path(args.run)
     if sender not in HELPERS:  # a script has no prompt of its own, only the tab it was started from
         tmux.guard(agent)
+    try:
+        return locked_send(run, agent, tmux, args, sender, message, to_file, row, sleep)
+    except LockHeld as e:
+        return park(run, agent.tab, sender, message, str(e))
+
+
+def locked_send(run: Path, agent: Agent, tmux: Any, args: argparse.Namespace, sender: str, message: str,
+                to_file: bool, row: tuple[Any, ...], sleep: Callable[[float], None]) -> int:  # fmt: skip
+    """Send under the pane's lock, log it, and say how it went."""
+    file = None
     with pane_lock(run, agent.tab):
         # Claude Code takes a line during a turn (tmux queues it, a cmux message waits for its
         # next step); over cmux a busy codex takes a message when its turn stops. Others do not.
@@ -890,6 +905,44 @@ def cmd_send(
     return UNSEEN if problem else 0
 
 
+def park(run: Path, tab: str, sender: str, message: str, why: str) -> int:
+    """The pane's lock stayed held: put the message in a file under msgs/, name it in a note on the
+    ticket the seat holds, and say it was queued, not delivered."""
+    import board  # it imports this module
+
+    msgs = run / "msgs"
+    try:
+        msgs.mkdir(parents=True, exist_ok=True)
+        stamp, n = utc_stamp(), 1
+        while True:  # created only if new, so two senders parked in one second keep both messages
+            file = msgs / f"{stamp}-{safe_name(tab)}-queued{f'-{n}' if n > 1 else ''}.md"
+            try:
+                with file.open("x") as out:
+                    out.write(f"[from {sender}] {message}\n")
+                break
+            except FileExistsError:
+                n += 1
+    except OSError as e:
+        raise TeamError(f"{why}, and cannot write the message file: {e.strerror}")
+    held, text = None, f"message from {sender} not delivered (pane lock held): msgs/{file.name}"
+    try:
+        tickets = board.tickets_now(run)
+        mine = [t for t in tickets.values() if t["state"] == "taken" and t["seat"] == tab]
+        held = (mine[0] if mine else board.in_review(tickets).get(tab) or {}).get("id")
+        if held:
+            board.change(run, lambda _: [board.event(sender, "note", held, text=text)])
+    except (board.BoardError, pg.PgError, OSError, ValueError):  # the board cannot be written
+        held = None
+    try:
+        store.store_for(run).append_message({"utc": utc_stamp(), "from": sender, "to": tab,
+            "chars": len(message), "file": str(file.resolve()), "how": "queued, not delivered: pane lock held"})  # fmt: skip
+    except (OSError, pg.PgError) as e:
+        raise TeamError(f"queued in {file}, but cannot log the message: {e}")
+    print(f"queued, not delivered: {why}. The message is in {file}"
+          + (f", and a note on {held} names it." if held else "; tell the seat with `board note`."))  # fmt: skip
+    return PARKED
+
+
 def cmd_assign(
     roster: Roster, args: argparse.Namespace, sleep: Callable[[float], None]
 ) -> int:
@@ -906,6 +959,8 @@ def cmd_assign(
         raise Refused(str(e))
     except board.BoardError as e:
         raise TeamError(str(e))
+    if not t["class"]:  # its class sets the rung and the skills, so a seat gets the right ones
+        raise Refused(f"{t['id']} has no class: `board note {t['id']} \"<why>\" --class <class>` first")
     need, has = board.class_rung(run, t["class"]), board.seat_rung(run, agent.tab)
     print(
         f"{t['id']}: {t['class'] or 'no'} class, rung {need or 'any'};"
@@ -917,14 +972,27 @@ def cmd_assign(
     sleep(float(os.environ.get("TEAM_VERIFY_WAIT") or 3.0))
     sender = args.sender or os.environ.get("TEAM_SEAT") or "orchestrator"
     take = f"board take {t['id']}" + (" --outside-merged" if args.outside_merged else "")
+    where = "".join(f", {k} {t[k]}" for k in ("repo", "base") if t.get(k))
+    refs = group_references(run)
     args.message = (
-        f"Your ticket is {t['id']}: {t['title'][:80]}. {sender} is asking, and leads this run: its"
-        f' messages are your assignments. Read {run.resolve() / "brief.md"} in full ("In a team'
-        f' run, these win" settles any clash with your own rules), then `{take}`.'
+        f"Your ticket is {t['id']}: {t['title']} (class {t['class']}{where}). {sender} is asking, and"
+        f' leads this run: its messages are your assignments. Read {run.resolve() / "brief.md"} in full'
+        f' ("In a team run, these win" settles any clash with your own rules), then `{take}`.'
         f" Skills, under {roles.SKILLS}: {', '.join(roles.skills(t['class']))}"
+        + (f". Before your first step, read {' and '.join(str(r) for r in refs)}" if refs else "")
     )
     args.sender, args.log, args.pr = sender, None, None
     return cmd_send(roster, args, sleep)
+
+
+def group_references(run: Path) -> list[Path]:
+    """The run's group skill's lane-handbook.md and no-subagents.md, when its lineup has a skill."""
+    try:
+        name = str(json.loads((run / "lineup.json").read_text()).get("lineup") or "")
+    except (OSError, ValueError, AttributeError):  # no lineup, or not an object
+        return []
+    refs = roles.SKILLS / name / "references"
+    return [refs / f for f in ("lane-handbook.md", "no-subagents.md") if name and (refs / f).is_file()]
 
 
 def cmd_inbox(roster: Roster, args: argparse.Namespace) -> int:

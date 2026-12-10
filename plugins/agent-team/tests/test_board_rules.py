@@ -1019,3 +1019,48 @@ def test_a_run_that_ends_after_its_ticket_was_reopened_is_not_recorded(run, tmp_
     b(run, "take", "T1", "--seat", "agent1")
     assert b(run, "--seat", "agent1", "ran", "T1", "true") == 0  # the new attempt's own run counts
     assert tickets(run)["T1"]["ran"]["by"] == "agent1"
+
+
+def test_a_ticket_names_its_repo_and_base_and_shows_alone(run, capsys):
+    assert b(run, "add", "fix the loader", "--class", "build", "--repo", "acme/app", "--base", "dev",
+             "--seat", "orchestrator") == 0  # fmt: skip
+    assert (tickets(run)["T1"]["repo"], tickets(run)["T1"]["base"]) == ("acme/app", "dev")
+    assert b(run, "add", "y", "--repo", "not a repo", "--seat", "orchestrator") == 2
+    b(run, "note", "T1", "started on the loader", "--seat", "orchestrator")
+    capsys.readouterr()
+    assert b(run, "show", "T1") == 0
+    out = capsys.readouterr().out
+    assert out.startswith("T1: fix the loader\n") and "  base: dev" in out and "started on the loader" in out
+
+
+def test_add_takes_repo_and_a_worktree_with_its_own_origin_together(run, tmp_path, monkeypatch):
+    monkeypatch.setattr(board, "slug", lambda path: "acme/fork")
+    assert b(run, "add", "z", "--class", "build", "--worktree", str(tmp_path), "--repo", "acme/app",
+             "--seat", "orchestrator") == 0  # fmt: skip
+    assert tickets(run)["T1"]["repo"] == "acme/app"
+
+
+def test_a_named_repo_outlives_a_fork_worktree_recorded_later(run, tmp_path, monkeypatch):
+    monkeypatch.setattr(board, "slug", lambda path: "acme/fork")
+    b(run, "add", "named", "--class", "build", "--repo", "acme/app", "--seat", "orchestrator")
+    b(run, "add", "unnamed", "--class", "build", "--seat", "orchestrator")
+    for tid in ("T1", "T2"):
+        assert b(run, "note", tid, "in my fork", "--worktree", str(tmp_path), "--seat", "orchestrator") == 0
+    assert (tickets(run)["T1"]["repo"], tickets(run)["T2"]["repo"]) == ("acme/app", "acme/fork")
+
+
+def test_run_and_seat_may_follow_the_subcommand(run, monkeypatch, capsys):
+    monkeypatch.chdir(run)
+    assert board.main(["add", "x", "--run", str(run), "--seat", "orchestrator"]) == 0
+    assert board.main(["show", "--run", str(run)]) == 0
+
+
+def test_a_bare_run_id_is_refused_on_a_read(run, capsys):
+    assert board.main(["--run", run.name, "show"]) == 2
+    assert "pass the run's full folder path" in capsys.readouterr().err
+
+
+def test_a_line_over_the_cap_names_the_folder_its_detail_goes_in(run, capsys):
+    b(run, "add", "x", "--seat", "orchestrator")
+    assert b(run, "note", "T1", "y" * 301, "--seat", "orchestrator") == 2
+    assert f"the file goes under {run / 'plans'}/" in capsys.readouterr().err

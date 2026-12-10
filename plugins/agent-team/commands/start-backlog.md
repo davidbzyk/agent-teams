@@ -69,6 +69,9 @@ branches and status updates go.
 - **Without one**: read `$TEAM_RUN/brief.md` and `team.toml` in full. A brief from the lineup's own
   `templates` is the work. The shared brief, titled `# Lane brief`, is the seats' rules and names no
   work: with that one and no issue, ask the user what this run is for and do nothing else.
+- Before the first assignment, read every procedure doc the work names, start to end. Test runs go
+  where those docs and the brief's "Where runs happen" say; a run on remote machines, or one that
+  spends money, needs the user's yes before it is briefed.
 
 ## 4. Start
 
@@ -79,9 +82,10 @@ branches and status updates go.
 3. Ask the user now for the sign-in and test data QA will need. The server has no cmux browser, so a
    Mac seat does any QA that needs one (the `live-qa` skill).
 4. Hand each seat you will use its ticket with `team assign <seat> <ticket>`: one message with the
-   brief, the ticket and, by full path, the skills for its role. With a group skill, send first its rung
-   and the absolute paths of the group's `references/lane-handbook.md` and
-   `references/no-subagents.md`.
+   brief, the ticket's full title, class, repo and base, and, by full path, the skills for its role.
+   With a group skill, it also sends the group's `references/lane-handbook.md` and
+   `references/no-subagents.md` by absolute path; you need not send them yourself. It refuses a
+   ticket with no class: set one first.
 5. Start round 1. With a group skill, before each round's assignments read the lineup's `rungs` and
    the grades its `references/grading.md` says to use, and assign by rung, then by grade
    (`docs/tiering.md`). Record every assignment with `team ledger`, record every merged PR with

@@ -14,17 +14,31 @@ The board's "Needs attention" lists most of it. A seat under a rule's hold fixes
 ends when the board sees it fixed; you step in when it doesn't. A hold you put on with
 `board hold <seat> "<why>"` stays until you run `board release <seat> "<why>"`.
 
-1. **What waits on the user.** Ask once, with your recommendation, then work on something else. A
-   question from the user is not a yes.
+1. **What waits on the user.** First decide what the brief, the rulings, the skills or the evidence
+   already settle. Ask the rest once, in plain text, with your recommendation; put it on the board
+   and never restate it in later replies. Then work on something else. A question from the user is
+   not a yes.
 2. **What's ready to merge.** Read the whole diff and run `board ready <pr>`. If it refuses, don't merge.
 3. **Who's free.** Give each free seat a ticket with `team assign <seat> <ticket>`. Nothing ready? Split
-   what's blocking, or start QA. No seat holds most of the work.
+   what's blocking, or start QA. No seat holds most of the work. A stale ticket a seat still holds is
+   dropped or reassigned before it gets new work, and a ticket lined up for a seat is assigned when
+   the seat's PR opens. No brief asks a seat to follow CI or a release: the PR queue tells you.
 4. **What's held.** Block it (`board block <ticket> "<why>"`, in review too), so the board says so.
 5. **What's still running.** Get a seat's servers stopped before you clear it.
 
 Then the seats that went quiet: one idle past 30 minutes with an open ticket, or whose last send did not
 arrive, is fixed before you send new work. A takeover is `board reassign <ticket> <seat> "<why>"`, never
 a second assignment of a ticket someone still holds.
+
+## Talking to the user
+
+- Answer the question asked, in its own terms, on the first line.
+- No self-defence and no talk of your own model or rank. A question about a seat or a model is
+  about that seat.
+- Never dispute the user's list or ask "did you mean": check the docs or the code and say what
+  they show.
+- Checker warnings and your answers to them go on the board (`board answer`), never in a reply to
+  the user.
 
 ## Assigning
 

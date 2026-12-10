@@ -4,6 +4,7 @@ a fake `cmux` first on PATH."""
 from __future__ import annotations
 
 import json
+import re
 import stat
 import sys
 from pathlib import Path
@@ -266,7 +267,7 @@ def test_a_message_an_idle_seat_has_not_taken_exits_3(env, capsys):
 def test_busy_claude_seat_gets_the_message_for_its_next_step(env, capsys):
     screen(env, "surface:2", BUSY)
     assert team(env, "send", "opus1", "approved") == 0
-    assert "queued: it takes it at its next step" in capsys.readouterr().out
+    assert "queued, not delivered: it takes it at its next step" in capsys.readouterr().out
     (call,) = sent(env)
     assert call == message_call("surface:2", "[from orchestrator] approved")
     assert "-" not in call and "--reply-to" not in call
@@ -557,7 +558,9 @@ def ticket(env, monkeypatch):
     monkeypatch.setenv("BOARD_LIVE", "0")
     import board
 
-    assert board.main(["--run", str(env.run), "--seat", "orchestrator", "add", "fix the page"]) == 0
+    title = "fix the page so the loader keeps every row of the sheet it reads, past the eightieth character"
+    assert board.main(["--run", str(env.run), "--seat", "orchestrator", "add", title, "--class", "build",
+                       "--repo", "acme/app", "--base", "dev"]) == 0  # fmt: skip
     return lambda *argv: board.main(["--run", str(env.run), *argv])
 
 
@@ -565,13 +568,32 @@ def test_assign_clears_the_seat_and_sends_one_message_with_all_it_needs(env, cap
     listed(env, "wakes", "surface:2")
     capsys.readouterr()
     assert team(env, "assign", "opus1", "T1") == 0
-    assert capsys.readouterr().out.startswith("T1: no class, rung any; opus1 is on no listed rung\n")
+    assert capsys.readouterr().out.startswith("T1: build class, rung any; opus1 is on no listed rung\n")
     typed, enter, message = sent(env)
     assert typed == ["send", "--surface", "surface:2", "--", "/clear"]
-    text = message[-1]
-    for part in ("T1: fix the page", "orchestrator is asking", str(env.run.resolve() / "brief.md"),
-                 "In a team run, these win", "`board take T1`", "builder/review-findings"):  # fmt: skip
+    text = assigned(message[-1])
+    for part in ("past the eightieth character (class build, repo acme/app, base dev)", "orchestrator is asking",
+                 str(env.run.resolve() / "brief.md"), "In a team run, these win", "`board take T1`",
+                 "builder/review-findings"):  # fmt: skip
         assert part in text
+
+
+def test_assign_names_the_group_references_and_refuses_a_ticket_with_no_class(env, capsys, ticket):
+    (env.run / "lineup.json").write_text(json.dumps({"lineup": "server-b"}))
+    listed(env, "wakes", "surface:2")
+    assert team(env, "assign", "opus1", "T1") == 0
+    text = assigned(sent(env)[-1][-1])
+    assert "server-b/references/lane-handbook.md" in text and "server-b/references/no-subagents.md" in text
+    ticket("--seat", "orchestrator", "add", "no class yet")
+    capsys.readouterr()
+    assert team(env, "assign", "opus1", "T2") == 1
+    assert "T2 has no class" in capsys.readouterr().err
+
+
+def assigned(line: str) -> str:
+    """The assignment a sent line carries, read from its file when it went as one."""
+    m = re.search(r"Message in (\S+); read it in full", line)
+    return Path(m.group(1)).read_text() if m else line
 
 
 def test_assign_sends_nothing_when_the_seat_may_not_take_it_or_is_busy(env, capsys, ticket):

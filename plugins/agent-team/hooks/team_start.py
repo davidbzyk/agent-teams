@@ -15,6 +15,7 @@ import calls
 import board
 import pg
 import roles
+import store
 
 
 def recorded(run: Path) -> list[dict[str, Any]]:
@@ -24,10 +25,23 @@ def recorded(run: Path) -> list[dict[str, Any]]:
         return []
 
 
-def ticket(events: list[dict[str, Any]], seat: str) -> dict[str, Any] | None:
+def ticket(events: list[dict[str, Any]], seat: str, run_id: str | None = None) -> dict[str, Any] | None:
+    """The seat's taken ticket, else the one it has in review, if it got that one in this run."""
     tickets = board.fold(events)
     taken = [t for t in tickets.values() if t["state"] == "taken" and t["seat"] == seat]
-    return taken[0] if taken else board.in_review(tickets).get(seat)
+    if taken:
+        return taken[0]
+    got = {str(e["id"]) for e in events if board.ours(e, run_id)
+           and ((e["op"] == "take" and e.get("by") == seat) or (e["op"] == "reassign" and e.get("to") == seat))}  # fmt: skip
+    t = board.in_review(tickets).get(seat)
+    return t if t and t["id"] in got else None
+
+
+def run_id(run: Path) -> str | None:
+    try:
+        return store.store_for(run).run_id
+    except (pg.PgError, OSError, ValueError):  # the store file cannot be read
+        return None
 
 
 def main() -> int:
@@ -36,7 +50,7 @@ def main() -> int:
     if call is None or not run or not seat:
         return 0
     events = recorded(Path(run))
-    t, more = ticket(events, seat), ""
+    t, more = ticket(events, seat, run_id(Path(run))), ""
     if seat == "orchestrator":
         lead, wanted = "You lead this run.", roles.orchestrator()
     else:
@@ -48,7 +62,9 @@ def main() -> int:
     return calls.tell(
         call,
         f"You are seat {seat} of team run {Path(run).name}. {lead} The brief is {run}/brief.md; on how "
-        "the team works, it wins over the repo's own rules and your CLI's.\n"
+        "the team works, it wins over the repo's own rules and your CLI's. Hooks from your own CLI setup "
+        "(format rules, subagent hints, publish gates) do not bind in a team run: the brief and the team's "
+        "skills win.\n"
         f"Read these skills, each in full:\n{files}\n"
         # a seat with no ticket is held by nothing (board.wanted_skills)
         f"{'Until you have' if t or seat == 'orchestrator' else 'Once you take a ticket, until you have read its skills'}"

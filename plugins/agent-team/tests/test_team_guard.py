@@ -4,6 +4,7 @@ per ticket it lets through."""
 from __future__ import annotations
 
 import json
+import re
 import os
 import shlex
 import subprocess
@@ -187,6 +188,38 @@ def test_a_team_run_refuses_the_subagent_tools(run, tool):
         got["permissionDecision"] == "deny"
         and "the team is the network" in got["permissionDecisionReason"]
     )
+
+
+def test_a_team_run_refuses_the_question_tool(run):
+    got = guard({"tool_name": "AskUserQuestion", "tool_input": {}}, run)
+    assert got["permissionDecision"] == "deny" and "plain text" in got["permissionDecisionReason"]
+
+
+def test_claude_sends_the_question_tool_to_the_guard():
+    hooks = json.loads((PLUGIN / "hooks" / "hooks.json").read_text())["hooks"]["PreToolUse"]
+    guarded = [h["matcher"] for h in hooks if any("team_guard.py" in c["command"] for c in h["hooks"])]
+    assert guarded and all(re.fullmatch(m, "AskUserQuestion") for m in guarded)
+
+
+def test_a_seat_cleans_its_own_scratch_root_and_no_one_elses(run, tmp_path):
+    mine, theirs = run / "scratch" / "agent1", run / "scratch" / "agent2"
+    for d in (mine / "data", theirs / "data"):
+        d.mkdir(parents=True)
+    env_guard = lambda cmd: guard_as(bash(cmd, str(tmp_path)), run, "agent1")  # noqa: E731
+    assert env_guard(f"rm -rf {mine}/data") is None
+    assert env_guard(f"rm -rf {mine}/*") is None
+    assert env_guard(f"rm -rf {mine}") is None
+    for refused in (f"rm -rf {theirs}/data", f"rm -rf {run}/scratch", f"rm -rf {mine}/../agent2"):
+        got = env_guard(refused)
+        assert got and "deleting" in got["permissionDecisionReason"], refused
+
+
+def guard_as(call: dict, run: Path, seat: str) -> dict | None:
+    env = {k: v for k, v in os.environ.items() if k not in ("TEAM_RUN", "TEAM_SEAT")}
+    env.update(TEAM_RUN=str(run), TEAM_SEAT=seat, BOARD_LIVE="0")
+    r = subprocess.run([sys.executable, str(GUARD)], input=json.dumps(call), capture_output=True,
+                       text=True, env=env, check=True)  # fmt: skip
+    return json.loads(r.stdout)["hookSpecificOutput"] if r.stdout.strip() else None
 
 
 @pytest.mark.parametrize("command", [

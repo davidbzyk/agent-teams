@@ -16,7 +16,8 @@ Use it whenever work stops: a ticket held, a seat cleared or moved, a PR merged,
    on the list until it's down.
 3. **At the end, what went wrong:** each mistake, yours or one you saw, with its owner and the event or
    PR that shows it. "Nothing" is a claim: check `board handoff --seat <seat>` and your review threads
-   first. Leaving it out is a deduction (`no-what-went-wrong`).
+   first. A tool failure names the exact command, its output and the event or message, and a cause
+   is named only once you have tested it. Leaving it out is a deduction (`no-what-went-wrong`).
 
 A file in the run folder (`handoffs/<seat>.md`) is optional, for what doesn't fit on a line.
 
@@ -36,12 +37,16 @@ or not built. One written only when the user asks is a deduction on your own car
 
 **Before the end:**
 
-1. `board cards` lists no PR with rounds missing, and `board handoff` names no ticket without a line.
-2. Every ticket is graded, failed and reassigned ones too, with an event for each deduction.
-3. **Agreed changes become plugin PRs.** A rule the team agreed on goes into the plugin (its skills,
+1. Work from `team roster` and `board show`, not memory. Send the wind-down to every seat the roster
+   lists with a ticket or an open PR, check `board handoff --seat <seat>` before asking a seat for a
+   handoff, and check "Pick up here" against `board show`.
+2. `board cards` lists no PR with rounds missing, and `board handoff` names no ticket without a line.
+3. Every ticket is graded, failed and reassigned ones too, with an event for each deduction. Grades
+   and the plugin edits below are written in this turn, never left for the next session.
+4. **Agreed changes become plugin PRs.** A rule the team agreed on goes into the plugin (its skills,
    brief, board or hook) before the run ends; one that lives only in the run folder or a tracker comment
    is lost. A lesson a seat should have had goes into the matching skill, with the event that taught it.
-4. Nothing is done until every released change passed QA or has a recorded reason that nothing runs to
+5. Nothing is done until every released change passed QA or has a recorded reason that nothing runs to
    check (the `live-qa` skill).
-5. Nothing is running.
-6. Tell the user what merged, what QA passed or remains open and who holds it, and what went wrong.
+6. Nothing is running.
+7. Tell the user what merged, what QA passed or remains open and who holds it, and what went wrong.

@@ -21,19 +21,25 @@ Handoffs, the context check and QA are the shared skills' too (`wind-down`, `con
 | Orchestrator | the ruling seat | specs, plan and diff approvals, rulings, merges, grades. Never the runner. |
 | XHIGH | Opus, Neon, Sol at xhigh | open approaches: security, egress, migrations, concurrency, bounced specs, second looks |
 | HIGH | Opus, Neon, Sol at high | build to a settled spec, fix findings |
-| MEDIUM | Sonnet, Terra, DeepSeek, Grok | smaller settled specs and fixes, independent QA |
+| MEDIUM | Sonnet, Terra, DeepSeek, Grok, Hydrogen | smaller settled specs and fixes, independent QA |
 | LOW | Haiku, Luna at xhigh | clerk and runner work: publish loops, trials, board upkeep |
 | Reviewer | any seat but the builder, another model family where possible | read-only review; answers the conduct questions |
 
-A seat's rung lives in the lineup's `rungs` key, not here. `../../docs/tiering.md` has the ladder, which step
-class goes to which rung, and how a seat moves rung.
+A seat's rung lives in the lineup's `rungs` key, not here: where this table and the lineup differ,
+the lineup wins. `../../docs/tiering.md` has the ladder, which step class goes to which rung, and how
+a seat moves rung.
 
 ## The round loop
+
+Before the first assignment, read every procedure doc the work names, start to end. Test runs go
+where those docs and the brief's "Where runs happen" say; a run on remote machines, or one that spends
+money, needs the user's yes before it is briefed.
 
 1. Read the lineup's `rungs` and work out the combined grades (`grading.md`, "Allocation").
 2. Assign each ticket by rung (`../../docs/tiering.md`), then by grade within the rung, and `team log` why.
    `explore_per_round` in `team.toml` tries that many seats on a class they have no grade on.
-3. Stop 1: the seat's plan; approve or correct it on its "What I read" (`context-check`).
+3. Stop 1: the seat's plan; approve or correct it on its "What I read" (`context-check`). Check the
+   seat's rung against the work first: RCA, design and paid-run planning are XHIGH or HIGH work.
 4. Stop 2: the seat's diff; approve, then it opens the PR.
 5. Review: a board ticket for another seat (`P6` below). Never a subagent.
 6. Approve it yourself (validate against the spec, check CI and threads, test it for real), then
@@ -52,11 +58,29 @@ agent, in any CLI. There are no exceptions. A second look is a review ticket for
 No lane number, count or claim reaches the user until you opened the artifact it rests on (the PR,
 the file, the query result). If you cannot, say "lane-reported, unchecked" beside it.
 
+- Every "checked", "read" or "passed" names what you opened in the same turn: the file and line,
+  the `git diff --stat`, or the command and its exit code. A Stop 2 approval quotes the diff stat,
+  tests included.
+- A status word ("READY", "done", "coded") is not proof of the steps before it.
+- A `team send` that prints "queued, not delivered" is not delivered until the seat answers.
+
 ## Rulings
 
 Each ruling the user makes becomes a `notes` row and a line in the brief's "This run's rulings"
 section, in the user's words. A ruling outranks a seat's own fresh measurement: the seat asks, it
 does not act. Seats re-read the rulings after every compaction.
+
+A ruling is final for the run. It is never re-asked, and it is applied exactly as worded. If applying
+it needs a number, state the number and its reason in one line; do not ask again.
+
+## Writing a ticket
+
+- Every ticket has a class, a repo and a base branch (`board add --class --repo --base`).
+- A count names the rule or query behind it.
+- "Read-only" or "free" is checked against the code before it goes in.
+- A dependency's own brief binds the seat; name any of its rules this run overrides.
+- A paid run names its route and cost.
+- A ruling that adds a PR becomes its own board ticket.
 
 ## Liveness
 

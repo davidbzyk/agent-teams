@@ -43,6 +43,9 @@ what the brief says needs the user.
 - Every assigned item is finished, or handed off on its ticket with `board handoff`.
 - Nothing half-merged, unpublished or broken. A running process you started is stopped.
 - Approved work becomes tickets when it is approved, not at the end.
+- A PR on a repo the PR queue does not watch gets `board ready` from the orchestrator, the minute
+  it opens; no ping will come for it.
+- A fix whose proof is a pipeline stage is not handed off as done until that stage has run.
 
 ## Learnings
 

@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import stat
+import subprocess
 import sys
 from pathlib import Path
 
@@ -15,6 +16,8 @@ import pytest
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 import team as ht
+import board
+from test_board_rules import run  # noqa: F401  (a fixture)
 from test_cmux import CODEX_MENU
 
 FIXTURE = Path(__file__).parent / "fixtures" / "team-agents.json"
@@ -344,7 +347,7 @@ def test_send_refuses_busy_non_claude_unless_forced(env, capsys, tab, target):
 def test_send_to_busy_claude_is_queued(env, capsys):
     pane(env, "%25", BUSY)
     assert team(env, "send", "agent2", "hello") == 0
-    assert "queued" in capsys.readouterr().out
+    assert "queued, not delivered" in capsys.readouterr().out
     assert [k[-1] for k in keys(env)] == ["[from orchestrator] hello", "Enter"]
     assert (env.run / "messages.jsonl").exists()
     pane(env, "%25", IDLE)
@@ -380,22 +383,58 @@ def test_concurrent_sends_to_one_tab_never_interleave(env):
     assert len((env.run / "messages.jsonl").read_text().splitlines()) == 2
 
 
-def test_lock_timeout_exits_1(env, monkeypatch, capsys):
+def test_a_send_past_the_lock_wait_is_queued_not_delivered(env, monkeypatch, capsys):
     import fcntl
 
     (env.run / "locks").mkdir()
     monkeypatch.setenv("TEAM_LOCK_WAIT", "0.2")
     with (env.run / "locks" / "agent4.lock").open("a") as held:
         fcntl.flock(held, fcntl.LOCK_EX)
-        assert team(env, "send", "agent4", "hi") == 1
+        assert team(env, "send", "agent4", "hi") == ht.PARKED
+        said = capsys.readouterr().out
         assert team(env, "clear", "agent4") == 1
         assert team(env, "send", "agent1", "other tab is not blocked") == 0
     assert "lock" in capsys.readouterr().err
+    assert said.startswith("queued, not delivered: agent4: another sender held the pane lock")
+    parked = next((env.run / "msgs").glob("*-agent4-queued.md"))
+    assert parked.read_text() == "[from orchestrator] hi\n" and str(parked) in said
+    logged = json.loads((env.run / "messages.jsonl").read_text().splitlines()[0])
+    assert logged["to"] == "agent4" and logged["how"].startswith("queued, not delivered")
     assert [k[-1] for k in keys(env)][-2:] == [
         "[from orchestrator] other tab is not blocked",
         "Enter",
     ]
     assert len(keys(env)) == 2
+
+
+def test_a_parked_message_is_named_on_the_ticket_its_seat_holds(run, capsys):
+    from test_board_rules import b
+
+    b(run, "add", "work 1", "--class", "build", "--seat", "orchestrator")
+    assert b(run, "take", "T1", "--seat", "agent2") == 0
+    assert ht.park(run, "agent2", "orchestrator", "hi", "agent2: lock held") == ht.PARKED
+    notes = [e["text"] for e in board.read_events(run)[0] if e["op"] == "note"]
+    assert notes and notes[-1].startswith("message from orchestrator not delivered (pane lock held): msgs/")
+    assert "a note on T1 names it" in capsys.readouterr().out
+
+
+def test_two_messages_parked_in_one_second_are_both_kept(run, monkeypatch):
+    monkeypatch.setattr(ht, "utc_stamp", lambda: "20261210T000000Z")
+    ht.park(run, "agent2", "orchestrator", "first", "agent2: lock held")
+    ht.park(run, "agent2", "pr-queue", "second", "agent2: lock held")
+    kept = sorted(f.read_text() for f in (run / "msgs").glob("*-agent2-queued*.md"))
+    assert kept == ["[from orchestrator] first\n", "[from pr-queue] second\n"]
+
+
+def test_a_parked_message_counts_as_not_sent_so_the_minder_tries_again(run, monkeypatch):
+    import minder
+
+    done = lambda code: lambda *a, **k: subprocess.CompletedProcess(a, code, "", "")  # noqa: E731
+    monkeypatch.setattr(minder, "complain", lambda text: None)
+    monkeypatch.setattr(minder.subprocess, "run", done(ht.PARKED))
+    assert ht.PARKED not in (0, ht.UNSEEN) and minder.send(run, "agent2", "hi") is False
+    monkeypatch.setattr(minder.subprocess, "run", done(ht.UNSEEN))
+    assert minder.send(run, "agent2", "hi") is True
 
 
 def test_send_refuses_missing_pane_even_with_force(env, capsys):
