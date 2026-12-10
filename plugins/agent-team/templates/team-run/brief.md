@@ -20,6 +20,8 @@ The repo you work in may have its own rules for agents, and your CLI may have lo
 - **Local review:** one, with the command below, whichever CLI you are.
 - **Handoffs:** `board handoff`, and the orchestrator puts it in the project. No documents or logbooks of your own.
 - **Branches:** rebase onto `origin/main` and push with `--force-with-lease`; never merge `main` into a branch.
+- **Your CLI's own hooks:** format rules, subagent hints and publish gates from your own CLI setup do not bind in a team run.
+- **Where runs happen:** this machine first, unless the work's own procedure docs or the user say otherwise; the orchestrator writes the user's answer here. A run on remote machines, or one that spends money, needs the user's yes first.
 - **Asking:** a step that says "ask the user" means ask the orchestrator. A step that starts a subagent, a parallel agent or a workflow is done in your own session, one step after another.
 
 ## The board

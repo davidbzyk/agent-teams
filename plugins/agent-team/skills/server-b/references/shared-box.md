@@ -28,7 +28,8 @@ carries each seat's CPU share and the disk floor.
 
 - Never search a whole shared mount (`find /`, `find <mount>`, `du` of a mount). Search the folder
   your ticket names.
-- Leave no caches or uncommitted work in shared roots.
+- Leave no caches or uncommitted work in shared roots. Scratch data goes in your own scratch root,
+  `<run folder>/scratch/<seat>/`, which you may delete inside; delete it before your handoff.
 
 ## Network
 

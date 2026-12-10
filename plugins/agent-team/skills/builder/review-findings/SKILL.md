@@ -13,7 +13,8 @@ patch opened the edge the next round found. This is the way a round goes instead
    every thread in one message, once every bot has finished on your head. A failed check or a conflict is sent
    as soon as GitHub shows it, with whatever threads are open by then: fix it and push, and the next message
    brings the round on that push. A bot that has not reviewed twenty minutes after the head was committed is
-   not waited for.
+   not waited for, and neither is one whose review says it failed (a usage limit, say). While you wait,
+   say which bot you are waiting for.
 2. **Validate each finding** against the code and the app, not the bot's description. A finding is
    valid when you can name the input that goes wrong. `references/code-quality.md` has how to tell.
 3. **Record its defect class,** every valid finding, the local review's too. `board finding <id>` lists

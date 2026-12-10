@@ -8,15 +8,20 @@ Read this before your first task. Each line here was a failed call in an earlier
   command out, or use an array. A glob that matches nothing is an error: quote it or check first.
 - Don't name a shell helper after an existing alias (`g`, `gs`, `ll`, ...).
 - Quote every argument that holds spaces, `#`, `*`, `?` or brackets.
+- No `set -o pipefail` on a read-only pipeline: `| head` exits 141 and a grep with no match exits
+  1, so the call reads as a tool error when its output answered the question.
 
 ## The team commands
 
 - `board` and `team` are the absolute paths the brief gives you. Don't search for them; there may be
-  more than one copy on the machine, and only the brief's is current.
-- Pass the run as the full path (`--run <run folder>`), or rely on `TEAM_RUN` in a launcher seat.
-
-- Board notes are capped at 300 characters. Longer text goes in a file under the run's `plans/`,
-  and the note names the file.
+  more than one copy on the machine, and only the brief's is current. A shell variable holding that
+  path (`B=...; $B show`) is the same mistake: write the path out every time.
+- Pass the run as the full folder path (`--run <run folder>`), never the bare run id, or rely on
+  `TEAM_RUN` in a launcher seat.
+- Board notes, answers and handoffs are capped at 300 characters. Longer text goes in a file under
+  the run's `plans/`, and the note names the file.
+- Every real run starts as `board ran <ticket> <command>`, so it is recorded the first time; never
+  run it again only to record it.
 - `board --help` and `board <command> --help` list exact arguments; read them before guessing.
 - `board take <id>` before you touch a ticket, every time, including after a restart. Never work a ticket
   you do not hold.
