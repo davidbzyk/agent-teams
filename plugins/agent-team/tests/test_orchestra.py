@@ -6,6 +6,7 @@ from __future__ import annotations
 import io
 import json
 import stat
+import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -20,6 +21,8 @@ import orchestra
 import store
 import team
 import teamrun
+
+PLUGIN = Path(orchestra.__file__).resolve().parents[1]
 
 # state.json: {"next": N, "workspaces": [{"ref", "title", "cwd", "panes": [{"ref", "surfaces": [...]}]}]}
 FAKE_CMUX = r"""#!{python}
@@ -160,7 +163,7 @@ def test_up_starts_every_seat_and_the_board_and_writes_the_roster(env, capsys):
     assert titles == ["orchestrator", *(f"agent{i}" for i in range(1, 11)), "board"]
     by = {s["title"]: s for s in surfaces(env)}
     assert by["agent4"]["command"] == (
-        f"export TEAM_SEAT=agent4 TEAM_RUN={run}; {Path(orchestra.__file__).resolve().parents[1]}/hooks/codex"
+        f"export TEAM_SEAT=agent4 TEAM_RUN={run} PATH={PLUGIN}/bin:\"$PATH\"; {PLUGIN}/hooks/codex"
         " codex --dangerously-bypass-approvals-and-sandbox"
         " -c agents.enabled=false --model gpt-6.2-sol -c 'model_reasoning_effort=\"high\"'"
     )
@@ -185,6 +188,23 @@ def test_up_starts_every_seat_and_the_board_and_writes_the_roster(env, capsys):
     ):
         assert (run / name).exists(), name
     assert "| agent4 | gpt-6.2-sol | free" in (run / "board.md").read_text()
+
+
+def started_in_a_shell(line: str) -> list[str]:
+    """What a seat's shell finds for `board` and `team` after its start line's export, PATH as bare
+    as a new login can leave it."""
+    export = line.split("; ", 1)[0]
+    r = subprocess.run(["/bin/sh", "-c", f"{export}; command -v board; command -v team"], capture_output=True,
+                       text=True, env={"PATH": "/usr/bin:/bin"}, check=True)  # fmt: skip
+    return r.stdout.splitlines()
+
+
+def test_a_seat_types_board_and_team_by_name(env, capsys):
+    assert up(env) == 0
+    by = {s["title"]: s for s in surfaces(env)}
+    bin_ = PLUGIN / "bin"
+    for tab in ("orchestrator", "agent1", "agent4"):
+        assert started_in_a_shell(by[tab]["command"]) == [str(bin_ / "board"), str(bin_ / "team")]
 
 
 def test_a_rerun_adds_nothing_and_a_closed_tab_comes_back(env, capsys):
@@ -492,7 +512,7 @@ def test_ssh_up_puts_the_seats_and_the_run_folder_on_the_other_mac(ssh_env, caps
         "--no-focus",
         "--command",
         (
-            f"cd {env['work']} && export TEAM_SEAT=orchestrator TEAM_RUN={run};"
+            f"cd {env['work']} && export TEAM_SEAT=orchestrator TEAM_RUN={run} PATH={PLUGIN}/bin:\"$PATH\";"
             f" claude --model claude-opus-5-5 --name {run.name}-orchestrator"
         ),
     ]

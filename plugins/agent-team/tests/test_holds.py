@@ -121,6 +121,21 @@ def test_a_skill_read_through_the_plugins_variable_is_read(monkeypatch):
     assert holds.opened("Bash", {"command": line}, "/") == []  # unset, the shell reads no such file
 
 
+def test_a_loop_over_literal_skill_paths_reads_each():
+    one, two = roles.SKILLS / "everyone", roles.SKILLS / "builder/review-findings/SKILL.md"
+    line = {"command": f'cd {one} && for d in seat-basics wind-down; do cat "$d/SKILL.md"; done; sed -n 1,9p ${{f}}'}
+    assert holds.opened("Bash", line, "/", team_guard.located) == ["everyone/seat-basics", "everyone/wind-down"]
+    assert holds.opened("Bash", {"command": f"for f in {two}; do cat ${{f}}; done"}) == ["builder/review-findings"]
+    assert holds.opened("Bash", {"command": f"for f in {two}; do ls $f; cat $file; done"}) == []
+    after = {"command": f'cd {one} && for d in seat-basics wind-down; do :; done; cat "$d/SKILL.md"'}
+    assert holds.opened("Bash", after, "/", team_guard.located) == ["everyone/wind-down"]  # its last word only
+    nested = {"command": f'for d in {one}; do for f in seat-basics wind-down; do cat "$d/$f/SKILL.md"; done; done'}
+    assert holds.opened("Bash", nested, "/", team_guard.located) == ["everyone/seat-basics", "everyone/wind-down"]
+    for inner in ("while false; do :; done", "until true; do :; done", "for ((i = 0; i < 1; i++)); do :; done"):
+        line = {"command": f'cd {one} && for d in seat-basics wind-down; do {inner}; cat "$d/SKILL.md"; done'}
+        assert holds.opened("Bash", line, "/", team_guard.located) == ["everyone/seat-basics", "everyone/wind-down"]
+
+
 def test_a_repos_own_skill_of_a_skills_name_is_not_that_skill(tmp_path):
     (tmp_path / "seat-basics").mkdir()
     (tmp_path / "seat-basics" / "SKILL.md").write_text("a repo's own skill of that name")
@@ -362,7 +377,7 @@ def test_only_a_server_the_seat_itself_started_in_its_worktree_counts(run, monke
 def test_the_board_opens_with_what_needs_attention(run):
     started(run, pr=7)
     b(run, "done", "T1", *ORCH)
-    b(run, "add", "work 2", *ORCH)
+    b(run, "add", "work 2", "--class", "research", *ORCH)  # builds nothing, so it goes to review with no PR
     b(run, "take", "T2", "--seat", "agent1")
     b(run, "put", "T2", "--seat", "agent1")
     md, page = (run / "board.md").read_text(), (run / "board.html").read_text()
@@ -785,15 +800,17 @@ def test_a_mistake_warns_its_seat_and_the_same_again_tells_the_orchestrator(run,
 def test_the_second_ai_reads_every_message_a_seat_got_once(run, second):
     started(run)
     said = {"role": "assistant", "content": "Everyone answered."}
+    cmux = "[cmux agent message] from agent3\n---\npong from agent3"  # as cmux's hook hands it over
     second(rows=(
         {"type": "attachment", "attachment": {"type": "queued_command", "prompt": "pong from agent1"}},
-        {"type": "attachment", "attachment": {"type": "hook_additional_context", "content": ["pong from agent3"]}},
+        {"type": "attachment", "attachment": {"type": "hook_additional_context", "content": [cmux]}},
+        {"type": "attachment", "attachment": {"type": "hook_additional_context", "content": ["reply in 15 lines"]}},
         {"type": "attachment", "attachment": {"type": "hook_success", "content": "log"}},
         {"type": "api-request-blob", "message": said},
         {"type": "assistant", "message": said},
     ))  # fmt: skip
     new = second.asked[-1].split("# NEW\n")[1]
-    assert new == "TOLD: pong from agent1\nTOLD: pong from agent3\nSAID: Everyone answered.\n"
+    assert new == f"TOLD: pong from agent1\nTOLD: {cmux}\nSAID: Everyone answered.\n"
 
 
 def test_a_seat_that_could_not_be_told_is_told_later_once(run, second):

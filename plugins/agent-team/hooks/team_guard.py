@@ -18,6 +18,8 @@ There it refuses:
     a main checkout's included, or one only a variable names; a forced push to main or master, or deleting it; writing over a disk; reading a private key;
   - searching the home folder, one above it or one right in it that is no repo, and, with `grep -r` or
     `find`, a checkout that has worktrees in it: every copy of every file is read, and the machine crawls;
+  - `board` or `team` run through a shell variable, which this check cannot read, and a shell write to
+    logbook.md, whose lines `team log` writes;
   - everything a held seat could ship (scripts/holds.py): an edit, a commit, a push, a PR opened or
     merged, a ticket assigned. A seat is held until it has opened the skills for its ticket in this
     session, which this hook sees it do, and while the orchestrator or the person has it stopped.
@@ -30,18 +32,19 @@ commands still refuse the ticket.
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 from collections.abc import Iterator
 from fnmatch import fnmatchcase
-from itertools import takewhile
+from itertools import count, takewhile
 from pathlib import Path
 
 import calls
 import board
 import holds
 import pg
-from shell_commands import Scope, expand, simple_commands
+from shell_commands import Scope, expand, followed, simple_commands
 
 SUBAGENT_TOOLS = {"Agent", "Task", "Workflow"}
 QUESTION_TOOLS = {"AskUserQuestion"}
@@ -81,6 +84,8 @@ DISKS = tuple(f"/dev/{d}" for d in ("disk", "rdisk", "sd", "nvme", "vd", "hd", "
 # `gh pr merge`'s options that take a value, as gh's flag parser reads them
 MERGE_VALUES = ("--repo", "--match-head-commit", "--body", "--body-file", "--subject", "--author-email")
 MERGE_SHORT_VALUES = "RbFtA"  # -R repo, -b body, -F body file, -t subject, -A author email
+TEAM_CLIS = {"board", "team", "board.py", "team.py"}
+VARIABLE = re.compile(r"\$\{?([A-Za-z_]\w*)\}?")  # $NAME or ${NAME}, the whole word
 
 
 def headless(text: str) -> str | None:
@@ -328,6 +333,21 @@ def never(text: str, cwd: str) -> str | None:
     return None
 
 
+def bypassed(text: str) -> str | None:
+    """Why a command line goes around the team's own CLIs; None when it does not. This guard reads a
+    command by its name, so `board` or `team` held in a variable is not seen, and the logbook is
+    written only by `team log`."""
+    values: dict[str, str] = {}  # what each variable holds so far, in the order the commands run
+    for w, _ in followed(text, (), count(), values):  # one at a time; past `env "$B"`, into `bash -c`
+        run = w[:2] if Path(w[0]).name.startswith("python") else w[:1]  # or python3 $B
+        for m in filter(None, map(VARIABLE.fullmatch, run)):
+            if any(Path(expand(p)).name in TEAM_CLIS for p in values.get(m[1], os.environ.get(m[1], "")).split()):
+                return "running `board` or `team` through a variable is refused: type `board` or `team` by name, as they are on PATH"
+        if (w[0] == ">" or Path(w[0]).name == "tee") and any(Path(expand(a)).name == "logbook.md" for a in w[1:]):
+            return "writing logbook.md from the shell is refused: use `team log` (team log SEAT EVENT DETAIL)"
+    return None
+
+
 def no_repo(words: list[str]) -> list[str]:
     """A gh command's words without the repo it names, which may stand before its verb."""
     out, rest = [], list(words)
@@ -372,7 +392,10 @@ def held(run: Path, seat: str, session: str) -> str | None:
     files = ", ".join(f"{s}/SKILL.md" for s in left)
     broke = None
     if left:
-        broke = f"read these in full (your read tool, or cat), under {board.roles.SKILLS}, then carry on: {files}"
+        broke = (
+            f"read these in full, one literal path per read (your read tool, cat, or a for loop over literal paths), under {board.roles.SKILLS}, "
+            f"then carry on: {files}"
+        )
     try:
         board.rule(run, seat, "skills", broke, events=events)
     except board.Refused as e:
@@ -486,6 +509,9 @@ def main() -> int:
         why = f"opening {path} is refused in a team run" if secret(path) else why
     if why:
         return calls.deny(call, f"{why}. If the work needs it, ask {board.human.name()}.")
+    why = bypassed(text)
+    if why:
+        return calls.deny(call, why)
     seat = os.environ.get("TEAM_SEAT")
     os.environ.setdefault("BOARD_LOCK_WAIT", "10")  # inside the hook's own time limit
     if seat:

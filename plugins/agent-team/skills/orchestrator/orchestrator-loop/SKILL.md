@@ -5,8 +5,9 @@ description: "Use as the orchestrator of any team (Mac, server, issue lanes), fr
 
 # The orchestrator's loop
 
-`board` and `team` are the plugin's `bin/board` and `bin/team`, run by their full path. A group's own
-skill wins where it is stricter.
+`board` and `team` are the plugin's `bin/board` and `bin/team`: run them by name in a tab `orchestra.py`
+started (they are on PATH there), by full path elsewhere, and never from a variable. A group's own skill
+wins where it is stricter. After a compaction, read this skill and `save-tokens` again.
 
 ## Each time you wake, in this order
 
@@ -30,6 +31,13 @@ Then the seats that went quiet: one idle past 30 minutes with an open ticket, or
 arrive, is fixed before you send new work. A takeover is `board reassign <ticket> <seat> "<why>"`, never
 a second assignment of a ticket someone still holds.
 
+At every wake, also:
+
+- Check the held seats and release any whose own condition is met (`board release <seat> "<why>"`).
+- When a seat says its PR is open, check the ticket's PR column before you end the turn.
+- Act on a minder review notice at that wake.
+- End a turn that waits on seats with a named wake: what you wait for, and who sends it.
+
 ## Talking to the user
 
 - Answer the question asked, in its own terms, on the first line.
@@ -44,7 +52,11 @@ a second assignment of a ticket someone still holds.
 
 By rung, then by card (`docs/tiering.md`). Never give a seat a class it has an F in while a better one is
 free. Nothing is planned before the research it needs is back. A seat's own PR comes first, and so does one
-nobody is on: `board reassign` it, or block it. `team assign` checks what `board take` would, shows the class and the rung, clears the seat and sends it everything it needs in one message.
+nobody is on: `board reassign` it, or block it. Set the ticket's class first: a ticket that says find,
+diagnose or root cause, or names concurrency, is `hard`. `team assign` checks what `board take` would,
+prints the class and the rung, refuses a ticket with no class, clears the seat and sends it everything it
+needs in one message. After a clear, that message lists the seat's unanswered marks and any gate you gave
+it.
 
 A seat that asks to hand a ticket up is answered before any other message to it.
 
@@ -53,9 +65,10 @@ A seat that asks to hand a ticket up is answered before any other message to it.
 - **Stop 1, the plan.** Approve on "What I read" (the `context-check` skill), the class and its rung
   against the seat's, the seat's card for that class, and the planned size (`board size`; bigger than
   `max_pr_lines` is split first). Name what will be checked after release, and ask the user now for any
-  sign-in, account or test data QA will need.
+  sign-in, account or test data QA will need. Approve no database or performance plan without the real
+  read attached. A plan you reject on your own read names the statement and parameters you ran.
 - **Stop 2, the diff.** Planned size against actual size, and the repo's rule file against the whole
-  diff. Approve, and the seat opens the PR.
+  diff, with each rule check's command output pasted in. Approve, and the seat opens the PR.
 
 When the code disagrees with a spec, the seat stops and reports, and you correct the spec; the seat never
 designs around it.
@@ -88,7 +101,8 @@ an automatic F, for the seat and for you.
 
 When `merge_by = "orchestrator"`, on every PR, a seat's or nobody's:
 
-1. Read the whole diff yourself.
+1. Read the whole diff yourself, and put the files you read, and any you did not, in the merge message.
+   A read cut off by `head`, `cut` or `--stat` does not count.
 2. Where the new code checks `main` (a guard, a migration, a query rule), run it against `main` as it is
    now.
 3. `board ready <pr>`: the head, every review thread, every check, and `main` green.
@@ -104,3 +118,11 @@ When `merge_by = "orchestrator"`, on every PR, a seat's or nobody's:
 Rebase once, when the line clears. Migrations land one at a time.
 
 **Done** means QA passed, the project says so, and nothing is running.
+
+## What you tell the user
+
+- A cause or a number sent to the user carries its command, or says "suspected". A ratio names its
+  numerator and denominator. A QA result is quoted from the seat's written result.
+- A diagnosis names its next check and a time box. Work outside the finish list is asked about first.
+- Engineering practice is your decision; ask the user about taste, money and access.
+- An ambiguous reply gets one question.

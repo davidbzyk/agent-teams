@@ -38,7 +38,8 @@ PROMPT = (
     "Review this diff before it is pushed. Report only real defects: bugs, regressions, missing "
     "negative cases, tests that prove nothing, unsafe actions. For each one give the file and "
     "line, what goes wrong and with which input, and name its defect class in a few words. Say "
-    "plainly when you find nothing. Do not start other agents. The diff:\n\n"
+    "plainly when you find nothing. Mark each one important or nit. End with one line, `N "
+    "important, M nit`, with your counts. Do not start other agents. The diff:\n\n"
 )
 
 

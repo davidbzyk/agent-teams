@@ -7,6 +7,7 @@ a file redirected from or to is one of its own: `<` or `>`, and the file. What i
 
 Nothing is expanded or run: a variable stays as written, and a substitution's output reads as "".
 So a script file's contents, a variable's value and what a pipe feeds a shell are not seen.
+A `while` or `until` loop is also given as its keyword alone, so a reader can pair each `done`.
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Iterator
-from itertools import count
+from itertools import count, takewhile
 from pathlib import Path
 
 Scope = tuple[int, ...]  # the subshells a command runs in, outermost first; () is the shell itself
@@ -22,6 +23,8 @@ Command = tuple[list[str], Scope]
 
 SHELLS = {"bash", "dash", "sh", "zsh"}
 KEYWORDS = {"!", "{", "if", "then", "elif", "else", "while", "until", "do"}
+LOOPS = ("while", "until")  # keywords that open a loop a `done` closes, as `for` and `select` do
+ASSIGNED = re.compile(r"([A-Za-z_]\w*)=(.*)", re.DOTALL)  # NAME=value, as typed
 # a command that starts the command in its arguments -> its options that take a value
 WRAPPERS: dict[str, set[str]] = {
     "caffeinate": {"-t", "-w"},
@@ -56,21 +59,27 @@ def simple_commands(text: str) -> list[Command]:
     return list(followed(text, (), count()))
 
 
-def followed(text: str, scope: Scope, ids: Iterator[int]) -> Iterator[Command]:
-    """The commands of `text`, each followed by those in the text it hands to a shell."""
+def followed(text: str, scope: Scope, ids: Iterator[int], values: dict[str, str] | None = None) -> Iterator[Command]:
+    """The commands of `text`, each followed by those in the text it hands to a shell; `values` holds
+    each variable as last assigned when its command is given."""
     read: list[Command] = []
     Reader(text, read, ids).commands(scope)
     for words, at in read:
+        if values is not None:  # `B=x`, `export B=x`: set from here on
+            values |= {m[1]: m[2] for word in words if (m := ASSIGNED.fullmatch(word))}
+        for word in takewhile(KEYWORDS.__contains__, words):  # `do while ...` too
+            if word in LOOPS:
+                yield [word], at
         cmd = program(words)
         if not cmd:
             continue
         yield cmd, at
         if cmd[0] == "eval":  # in this same shell
-            yield from followed(" ".join(cmd[1:]), at, ids)
+            yield from followed(" ".join(cmd[1:]), at, ids, values)
         elif Path(cmd[0]).name in SHELLS:
             flags, rest = shell_args(cmd[1:])
             if "c" in flags and rest:
-                yield from followed(rest[0], (*at, next(ids)), ids)
+                yield from followed(rest[0], (*at, next(ids)), ids, values)
 
 
 def program(words: list[str]) -> list[str]:

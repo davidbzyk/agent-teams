@@ -9,7 +9,7 @@ description: "[Mac] Use when orchestrating a team of coding agents in cmux surfa
 
 You are the orchestrator. Seats are other agent sessions in cmux surfaces of one workspace on this Mac, each titled by its seat (`agent1` to `agent12` when `orchestra.py` started them, or `opus1`, `sonnet2`, `codex1` in a workspace made by hand). You hand one spec to one seat, approve its plan and its diff at two stops, and let CI and the review bots decide each PR. The user watches every seat and the files in the run folder. This is the second half of a team run; the first half is the `plan-epic` skill.
 
-`board` and `team` are `<plugin>/bin/board` and `<plugin>/bin/team`, run by their full path. Outside a tab `orchestra.py` started (no `TEAM_RUN`), add `--run RUN_DIR`.
+`board` and `team` are `<plugin>/bin/board` and `<plugin>/bin/team`: run them by name in a tab `orchestra.py` started (they are on PATH there), by full path elsewhere, and never from a variable. Outside such a tab (no `TEAM_RUN`), add `--run RUN_DIR`.
 
 ## The run folder
 
@@ -17,7 +17,7 @@ You are the orchestrator. Seats are other agent sessions in cmux surfaces of one
 
 - The record is the run's store, reached only through `board` and `team`. With a `store.json` in the folder (every lineup here) it is the team's Postgres database, shared by its runs: the roster, board, comments, logbook, ledger and messages are rows, and the folder holds only the files below. Without one it is the folder's own `agents.json`, `tickets.jsonl` (with the views `board.md` and `board.html`), `logbook.md`, `ledger.jsonl` and `messages.jsonl`.
 - The roster (`team roster`): `orchestra.py up` writes it when it starts the tabs; `discover` writes it from a workspace you started by hand.
-- `brief.md`: the lane rules every seat reads before every task, with the real paths filled in.
+- `brief.md`: the lane rules every seat reads before every task, with the real paths filled in. Write the user's rulings into its "This run's rulings" before the first assignment, and name the run's tickets with `board scope <id>...`, so a ticket left from an earlier run is not taken.
 - The board: seats take and put tickets with `board`, and nobody edits the record or its views. The `orchestra` skill has the commands, and how the user's comments reach you.
 - The logbook: one row per step, appended by every seat with `team log` and read with `team logbook`.
 - `plans/`: each seat's plan (`<seat>-<spec>.md`) and diff summary (`<seat>-<spec>-diff.md`). Your ruling goes as the last line of the file.
@@ -51,6 +51,8 @@ Seats must run Claude through cmux's wrapper: type `claude` in a cmux terminal. 
   - `queued` at an idle seat: exits 3 (it was sent; don't send it again). Its Claude isn't running through the wrapper, or a prompt is waiting on a human. `team peek` it.
   - `failed`: exits 1 with the reason, for example messages turned off for that seat.
 - An idle Codex seat, or another harness, gets the line typed: pasted, then Enter as its own call, then its screen read again. `(typed, but it still looks idle)` means `team peek` it; in the Mac run two typed tasks sat unsent for two hours.
+- `team send` to a Codex seat re-checks a message that is still queued. After a send that says queued, run one `team inbox <seat>` check: only if that message is still `queued` and `team peek <seat>` shows it idle, type the message. That is one check, not polling.
+- The spec goes in the assignment message, never in a second message.
 - `team clear <seat>` types `/clear` (`/new` for Codex), because a slash command can't travel as a message. It refuses a busy seat and your own surface; the Mac run typed `/clear` into the orchestrator's own prompt three times. Codex's `/new` and agy's `/clear` open a menu: `clear` presses Enter on it only when the row it wants is highlighted, and otherwise exits 1 `did not finish`, so `team peek` the seat.
 
 **Without `team`.** The raw commands:
@@ -62,7 +64,7 @@ Seats must run Claude through cmux's wrapper: type `claude` in a cmux terminal. 
 
 **Your replies arrive the same way.** A seat's message wakes you, so never poll and never sleep-wait. Send the work, end your turn, and read replies as they come. Use `team status`, `team inbox` or `team peek` only when a seat has been silent for a long time.
 
-**Before the first task,** `team send <seat> "ping: run <plugin>/bin/team send orchestrator pong --from <seat> --run '<RUN_DIR>'"` to every seat: one told only to reply looks for a way. Each send must say `delivered`, and each seat must answer. A seat that doesn't is fixed before it gets work.
+**Before the first task,** `team send <seat> "ping: reply with <plugin>/bin/team send orchestrator pong --from <seat> --run '<RUN_DIR>'. Take no ticket, including one named in your start text, until team assign names one."` to every seat: one told only to reply looks for a way. Each send must say `delivered`, and each seat must answer. Count the pongs from the full `team inbox`, not its tail. A seat that doesn't answer is fixed before it gets work.
 
 Anything longer than a line goes in a file under `plans/`, and the line names it. `team send` does this itself for text with a newline or over 600 characters.
 

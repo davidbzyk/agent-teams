@@ -43,7 +43,7 @@ The argument is the repo every seat starts in (default: the current directory). 
 - **The workspace is open:** the run that recorded cmux's id for it, even after a rename. Only missing tabs start, matched by title. A running tab keeps its model; a lineup that changes it is refused.
 - **Every time:** the seats are written to the database, a watcher keeps the roster in step with the open tabs (its log is `<run>/locks/watch.log`), and the board server is started for this run, or restarted if it served another, before the board tab opens.
 
-Each tab runs `export TEAM_SEAT=<tab> TEAM_RUN=<run folder>; <command>` in its own shell. The CLI is not `exec`'d, so if it exits the tab keeps a shell, and up-arrow then Enter starts it again.
+Each tab runs `export TEAM_SEAT=<tab> TEAM_RUN=<run folder> PATH=<plugin>/bin:"$PATH"; <command>`, so `board` and `team` work by name, in its own shell. The CLI is not `exec`'d, so if it exits the tab keeps a shell, and up-arrow then Enter starts it again.
 
 `AGENT_TEAM_MAC_LINEUP` points the launcher at another lineup file.
 

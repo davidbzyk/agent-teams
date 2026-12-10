@@ -47,7 +47,8 @@ idle Claude wakes for it; a busy one takes it at its next step. After $TEAM_VERI
 (default 3) send reads the message's state from `cmux agent inbox`: delivered or read is fine;
 still queued at an idle seat exits 3 (its Claude is not running through cmux's wrapper, or a
 permission or question prompt is open); failed exits 1 with the reason. A busy codex seat gets a
-message too (it takes it when its turn stops); an idle codex, and any other harness, gets the line
+message too (it takes it when its turn stops; one whose turn ended with the message still queued
+gets it typed, and may see it twice); an idle codex, and any other harness, gets the line
 typed (`cmux send --paste`, then `cmux send-key enter` as its own call, then its screen is read
 again). clear always types its slash command, then reads the screen once. Codex's `/new` opens
 "Where should the new conversation run?" and agy's `/clear` opens its command list; when that menu
@@ -62,8 +63,9 @@ instead, because a newline would submit early. Every send is appended to RUN_DIR
 
 assign gives a seat a ticket: it makes `board.py take`'s checks, prints the ticket's class and rung
 beside the seat's rung, clears the seat, and sends one message naming who is asking, the brief, the
-ticket and its skills (skills/roles.toml). The seat takes the ticket itself. A refused check or a
-busy seat sends nothing.
+ticket (its full title, class, repo and base), its skills (skills/roles.toml) and the seat's
+mistakes still unanswered, which the clear wiped from its context. The seat takes the ticket itself.
+A ticket with no class, a refused check or a busy seat sends nothing.
 
 send --log EVENT also writes the message's logbook row, under the sender's name; a message that is
 not sent is not logged, and a row that could not be written stops the send.
@@ -203,7 +205,8 @@ HARNESS_BY_PREFIX = {
     "grok": "grok",
     "cursor": "cursor-agent",
 }
-LOG_EVENT = re.compile(r"^[A-Za-z][\w -]{0,40}$")
+LOG_EVENT_RULE = "start with a letter, then at most 40 letters, digits, spaces, '-' or '_'"
+LOG_EVENT = re.compile(r"^[A-Za-z][\w -]{0,40}$")  # what LOG_EVENT_RULE says
 TEMPLATE_DIR = Path(__file__).resolve().parents[1] / "templates" / "team-run"
 
 
@@ -535,6 +538,10 @@ class Cmux:
         msgs = data if isinstance(data, list) else (data or {}).get("messages")
         return [m for m in msgs or [] if isinstance(m, dict)]
 
+    def message(self, target: str, mid: str) -> dict[str, Any]:
+        """Agent message `mid` as the surface's inbox lists it; empty when it is not there."""
+        return next((m for m in self.inbox(target) or [] if m.get("id") == mid), {})
+
     def deliver(
         self,
         agent: Agent,
@@ -546,34 +553,41 @@ class Cmux:
         """Claude seats, and busy codex seats, get a cmux agent message: a Claude hook wakes an
         idle session, and a busy one takes it at its next step; nothing is typed. Codex hooks
         cannot wake an idle session, so an idle codex (and any other harness) gets the line
-        typed. Returns the note for the output line, and whether it shows a problem."""
+        typed, as is a busy codex's message still queued once its turn has ended. Returns the note
+        for the output line, and whether it shows a problem."""
         wait = float(os.environ.get("TEAM_VERIFY_WAIT") or 3.0)
+        typed = ""
         if not self.relay and (
             agent.harness == "claude" or (agent.harness == "codex" and state == "busy")
         ):
             mid = self.post(agent, line, sender)
             sleep(wait)
-            msg = next(
-                (m for m in self.inbox(agent.target) or [] if m.get("id") == mid), None
-            )
-            got = (msg or {}).get("state") or "unknown"
+            msg = self.message(agent.target, mid)
+            got = msg.get("state") or "unknown"
             short = mid[:8] or "?"
             if got in ("delivered", "read"):
                 return f" (cmux message {short}, {got})", False
             if got == "failed":
-                why = (msg or {}).get("failure_reason") or "no reason given"
+                why = msg.get("failure_reason") or "no reason given"
                 raise Refused(f"{agent.tab}: cmux message {short} failed: {why}")
-            if state == "busy":
+            if state != "busy":
+                note = (
+                    f" (cmux message {short}, still {got} after {wait:g}s: the seat has not taken it."
+                    " Its Claude may not run through cmux's wrapper, or a permission or question"
+                    f" prompt is open; peek {agent.tab})"
+                )
+                return note, True
+            # a codex seat takes a message as its turn stops: one still queued after that never lands
+            if not (
+                agent.harness == "codex"
+                and pane_state(self, agent) != "busy"
+                and self.message(agent.target, mid).get("state") == "queued"
+            ):
                 return (
                     f" (cmux message {short}, {got}, not delivered: it takes it at its next step)",
                     False,
                 )
-            note = (
-                f" (cmux message {short}, still {got} after {wait:g}s: the seat has not taken it."
-                " Its Claude may not run through cmux's wrapper, or a permission or question"
-                f" prompt is open; peek {agent.tab})"
-            )
-            return note, True
+            typed = f"cmux message {short} still queued when its turn ended, so "
         empty_input(self, agent)
         r = self.type_line(agent.target, line, sleep, force=self.empty_agy(agent))
         if r.returncode != 0:  # cmux refuses to type over a draft or into a dialog
@@ -581,8 +595,8 @@ class Cmux:
             raise Refused(f"{agent.tab}: cmux would not type into its prompt: {tail}")
         sleep(wait)
         if pane_state(self, agent) != "busy":
-            return " (typed, but it still looks idle: peek to check it started)", True
-        return " (typed, started)", False
+            return f" ({typed}typed, but it still looks idle: peek to check it started)", True
+        return f" ({typed}typed, started)", False
 
 
 class Tui(Tmux):
@@ -963,7 +977,7 @@ def cmd_assign(
         raise Refused(f"{t['id']} has no class: `board note {t['id']} \"<why>\" --class <class>` first")
     need, has = board.class_rung(run, t["class"]), board.seat_rung(run, agent.tab)
     print(
-        f"{t['id']}: {t['class'] or 'no'} class, rung {need or 'any'};"
+        f"{t['id']}: {t['class']} class, rung {need or 'any'};"
         f" {agent.tab} is on {has or 'no listed rung'}",
         flush=True,
     )
@@ -972,6 +986,11 @@ def cmd_assign(
     sleep(float(os.environ.get("TEAM_VERIFY_WAIT") or 3.0))
     sender = args.sender or os.environ.get("TEAM_SEAT") or "orchestrator"
     take = f"board take {t['id']}" + (" --outside-merged" if args.outside_merged else "")
+    marks = [
+        f"mistake {m['n']} ({m['kind']}): {m['what']}"
+        for m in board.mistakes(run, board.read_events(run)[0])
+        if m["for_seat"] == agent.tab and not m["answer"]
+    ]
     where = "".join(f", {k} {t[k]}" for k in ("repo", "base") if t.get(k))
     refs = group_references(run)
     args.message = (
@@ -980,6 +999,7 @@ def cmd_assign(
         f' ("In a team run, these win" settles any clash with your own rules), then `{take}`.'
         f" Skills, under {roles.SKILLS}: {', '.join(roles.skills(t['class']))}"
         + (f". Before your first step, read {' and '.join(str(r) for r in refs)}" if refs else "")
+        + (f". Still open from before the clear, each for `board answer N TEXT`: {'; '.join(marks)}" if marks else "")
     )
     args.sender, args.log, args.pr = sender, None, None
     return cmd_send(roster, args, sleep)
@@ -1089,7 +1109,7 @@ def check_log(run: Path, seat: str, event: str, detail: str, pr: str | None) -> 
             raise TeamError(f"{what} must be one non-empty line")
         check_line(value, what)
     if not LOG_EVENT.match(event.strip()):
-        raise TeamError(f"event {event!r} must be a short word or phrase")
+        raise TeamError(f"event {event!r} must be a short word or phrase: {LOG_EVENT_RULE}")
     path = run / "logbook.md"
     if not store.store_for(run).pg and not path.is_file():
         raise TeamError(f"{path} is missing; create the run with init or team first")

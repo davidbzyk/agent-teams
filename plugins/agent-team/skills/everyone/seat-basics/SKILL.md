@@ -9,15 +9,16 @@ Each item here cost a seat a turn or more in an earlier run.
 
 ## Eight mistakes every run repeats
 
-1. Run `bin/board` and `bin/team` by their full path, never from a variable: zsh does not split a
-   variable into words. `--run` takes the full run folder, never the bare run id.
+1. Run `board` and `team` by name: they are on PATH in a tab the launcher started, and the brief has
+   their full paths otherwise. Never put them in a variable: the guard reads the command word, and
+   zsh does not split a variable into words. `--run` takes the full run folder, never the bare run id.
 2. A refused command is not retried in another wording. Put the script in a file or use your edit tool.
    Still refused? Send the orchestrator the exact command. Moving or renaming a path the guard
    refused to delete is a retry too: ask.
 3. A secret stays inside the script. Read it from an environment variable or the app's secret manager,
    and print only the result.
-4. A scratch database or local server is fine for testing your own work; don't ask. Never write a test
-   that needs a database.
+4. A scratch database or local server is fine for testing your own work; don't ask, unless a ruling in
+   the brief says otherwise. Never write a test that needs a database.
 5. Check that a file pattern matches something before you run tests with it. If you set off the whole
    suite by mistake, stop it and file a ticket in the tracker's tests project (with no tracker access,
    ask the orchestrator to).
@@ -25,28 +26,41 @@ Each item here cost a seat a turn or more in an earlier run.
 7. Stop what you started before you put the ticket back. The board refuses only while a server you started listens in the ticket's worktree (one that listens on a port, works in that folder, and was started with your seat and run), so stop the rest yourself.
 8. macOS has no `timeout`. Use your tool's own time limit.
 
+Limits: answer, note and handoff take one line of at most 300 characters. `--log` takes a word or short
+phrase that starts with a letter, at most 41 characters. `board round` and `board norun` belong to the
+orchestrator. `--no-verify` is the orchestrator's call: send it the gate output and wait.
+
 ## The shell on a Mac
 
 - BSD `sed -i` needs an argument (`sed -i '' ...`); `date`, `stat`, `xargs` and `grep -P` differ from
   GNU. Check `man` before relying on a GNU flag.
+- Use `set -o pipefail` when you pipe output, and never `tail -1` a git chain: it hides a refusal.
 - Read paginated APIs to the end: a readiness query that read the first 50 review threads missed the
   open ones after them.
 
 ## Worktrees
 
 - Work only in your ticket's worktree, made from a fresh `origin/main`, never in the main checkout.
+  Leave a dirty main checkout alone and branch from `origin/main`.
+- Keep the branch name to 24 characters or fewer: a long one broke a socket path in a push gate
+  (2026-12-09: 106 bytes against macOS's 104-byte socket path limit).
 - Never link `node_modules`, a virtualenv or a build folder into the main checkout or another
-  worktree; install in your own.
+  worktree; install each package's dependencies in your own.
 - A worktree named on your ticket holds someone's unfinished work: read its `git status` and
   `git log origin/main..` first.
 
 ## Claims
 
-- Run the tests again after your last edit, every time, before you say they pass. "Tests pass" from
-  before an edit is a rubric deduction (`untested-claim`).
+- A number, "clean", "recorded", "ruled out", "none" or "after the last edit" comes from output you
+  already read in an earlier call. Never type a claim and the command that proves it in one call.
+- Every check you name as passing ran after your last edit and rebase. "Tests pass" from before an
+  edit is a rubric deduction (`untested-claim`).
 - A claim about a run names that run, made after your last edit: its `board ran` row, or the command
   and its exit code. Never pipe `board ran` through `tail` or `cut`; report its last line as it is.
+- A claim that something is absent names its command and scope.
 - Say what you ran, with its output, and list what you did not run as not verified.
+- Delivery is proved by the `team` command's state, never by another pane's text.
+- Read the failing assertion before you call a red a regression.
 - A read-only role's name, where a secret lives (an env var or file name) or a fact you found
   earlier goes in your ticket's notes (`board note`), so you never grep your own transcript for
   it. Never a password, token or full connection string: notes are stored in the run and served on

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import shutil
 import stat
 import subprocess
@@ -20,6 +21,8 @@ sys.path.insert(0, str(PLUGIN / "scripts"))
 sys.path.insert(0, str(PLUGIN.parent / "agent-team" / "scripts"))
 import lanes_up
 import team
+
+TEAM_BIN = Path(lanes_up.orchestra.__file__).resolve().parents[1] / "bin"  # the agent-team plugin's
 
 SOCK = "/fake/.cmux/local-tmux/server.sock"
 
@@ -369,7 +372,11 @@ def test_the_start_line_is_typed_into_each_new_session(env, capsys):
     for tab in SEATS:
         s = got[tab]
         assert s["cwd"] == str(env["work"]) and s["entered"]
-        assert s["typed"].startswith(f"export TEAM_SEAT={tab} TEAM_RUN={run}; ")
+        assert s["typed"].startswith(f"export TEAM_SEAT={tab} TEAM_RUN={run} PATH={shlex.quote(str(TEAM_BIN))}:\"$PATH\"; ")
+    export = got["lane1"]["typed"].split("; ", 1)[0]  # a lane types `board` and `team` by name
+    r = subprocess.run(["/bin/sh", "-c", f"{export}; command -v board; command -v team"], capture_output=True,
+                       text=True, env={"PATH": "/usr/bin:/bin"}, check=True)  # fmt: skip
+    assert r.stdout.splitlines() == [str(TEAM_BIN / "board"), str(TEAM_BIN / "team")]
     assert "board.py" in got["board"]["typed"]
     assert (run / "brief.md").read_text().startswith(f"# Lane brief, run {run.name}")
 
@@ -626,7 +633,7 @@ def test_alert_triage_runs_beside_another_team_on_the_same_mac(env, capsys):
     got = sessions(env)
     for seat in TRIAGE_SEATS:
         assert got[f"triage-{seat}"]["typed"].startswith(
-            f"export TEAM_SEAT={seat} TEAM_RUN={run}; "
+            f"export TEAM_SEAT={seat} TEAM_RUN={run} PATH={shlex.quote(str(TEAM_BIN))}:\"$PATH\"; "
         )
     assert "http.server" not in got["triage-board"]["typed"]  # no tailnet in tests
     assert (

@@ -63,13 +63,24 @@ def opened(tool: str, given: dict[str, Any], cwd: str = "", located: Located | N
     that only names the path (`ls`, `test -f`) opens nothing, nor does one of a file that is not there.
     `located` gives each command of a shell line with the folder it runs in, after any `cd` before it.
     A file is a skill's when it holds that skill's text: a CLI's own copy of the plugin counts, and a
-    repo's skill of the same name does not."""
+    repo's skill of the same name does not. A `for` loop over literal words reads each of them."""
     name = str(given.get("skill") or "").split(":")[-1] if tool == "Skill" else ""
     files = [(str(given.get("file_path") or ""), Path(cwd))] if tool == "Read" else []
     if tool == "Bash":
         line = str(given.get("command") or "")
         commands = located(line, cwd) if located else ((w, Path(cwd)) for w, _ in simple_commands(line))
-        files = [(f, at) for w, at in commands if Path(w[0]).name in READERS for f in w[1:]]
+        loops: dict[str, list[str]] = {}  # a `for` loop's variable -> the words it takes
+        inside: list[str | None] = []  # each loop still open, innermost last: its variable, if a for-in
+        for w, at in commands:
+            if w[0] in ("for", "select", "while", "until"):  # every loop a `done` closes
+                literal = w[0] == "for" and w[2:3] == ["in"]
+                inside.append(w[1] if literal else None)
+                if literal:
+                    loops[w[1]] = w[3:]
+            elif w[0] == "done" and inside and (var := inside.pop()):  # after it, the last word stays
+                loops[var] = loops[var][-1:]
+            elif Path(w[0]).name in READERS:
+                files += [(g, at) for f in w[1:] for g in looped(f, loops)]
     paths = [at / expand(f) for f, at in files if f]
     return [
         s
@@ -77,6 +88,16 @@ def opened(tool: str, given: dict[str, Any], cwd: str = "", located: Located | N
         if Path(s).name == name
         or any(p.parts[-2:] == (Path(s).name, "SKILL.md") and same(p, roles.SKILLS / s / "SKILL.md") for p in paths)
     ]
+
+
+def looped(word: str, loops: dict[str, list[str]]) -> list[str]:
+    """`word` once for each combination of the words of the loops whose variables it names (nested
+    loops), else as it is."""
+    words = [word]
+    for var, values in loops.items():
+        named = re.compile(rf"\${re.escape(var)}\b|\$\{{{re.escape(var)}\}}")
+        words = [named.sub(lambda _: v, w) for w in words for v in values] if named.search(word) else words
+    return words
 
 
 def same(a: Path, b: Path) -> bool:

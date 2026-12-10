@@ -1,0 +1,37 @@
+"""review: the one local review of a ticket's diff, driven through a fake `claude` first on PATH."""
+
+from __future__ import annotations
+
+import shutil
+import stat
+import sys
+from pathlib import Path
+
+SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+import board
+import review
+
+FIXTURE = Path(__file__).parent / "fixtures" / "team-agents.json"
+# Saves what it was given on stdin, as `claude -p` reads the prompt.
+FAKE_CLAUDE = "#!/bin/sh\ncat > \"$FAKE_CLAUDE_ASKED\"\necho 'no defects'\n"
+
+
+def test_the_reviewer_is_asked_to_end_on_a_one_line_count(tmp_path, monkeypatch):
+    run, bindir, asked = tmp_path / "run", tmp_path / "bin", tmp_path / "asked"
+    run.mkdir()
+    bindir.mkdir()
+    shutil.copy(FIXTURE, run / "agents.json")
+    fake = bindir / "claude"
+    fake.write_text(FAKE_CLAUDE)
+    fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+    monkeypatch.setenv("PATH", f"{bindir}:{__import__('os').environ['PATH']}")
+    monkeypatch.setenv("FAKE_CLAUDE_ASKED", str(asked))
+    monkeypatch.setenv("BOARD_LIVE", "0")
+    monkeypatch.setattr(board, "workdir", lambda t: str(tmp_path))
+    monkeypatch.setattr(board, "git", lambda path, *a: "+x = 1\n")
+    assert board.main(["--run", str(run), "--seat", "orchestrator", "add", "fix the page"]) == 0
+    assert review.main(["--run", str(run), "--seat", "agent1", "T1"]) == 0
+    prompt = asked.read_text()
+    assert prompt.endswith("+x = 1\n")
+    assert "End with one line, `N important, M nit`" in prompt

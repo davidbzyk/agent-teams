@@ -20,17 +20,23 @@ patch opened the edge the next round found. This is the way a round goes instead
 3. **Record its defect class,** every valid finding, the local review's too. `board finding <id>` lists
    the classes this run has used, your ticket's first. Ask "same cause?": if one is, record it by its
    number (`board finding <id> <n>`); if none is, add one with
-   `board finding <id> "<class>" --new "<why it's different>"`.
+   `board finding <id> "<class>" --new "<why it's different>"`. Compare each finding's cause with every
+   earlier one, the local review's too, whatever the class is called.
 4. **At the second finding of one class, stop.** The class is a symptom of a wrong design. The board
    refuses more patches; send the orchestrator a redesign plan instead, and the redesign lands in
-   this PR after its ruling.
+   this PR after its ruling. A second finding in the same function is a second finding of one class,
+   even under a new class name. At the first valid finding in shared state with several readers, write
+   the state-by-reader table and fix every cell in one push.
 5. **Nits** (style, naming, wording with no wrong behavior): a one-line reply, close the thread, no
    commit.
 6. **Fix every valid finding in one push**, run the tests again after the last edit, then reply on
-   each thread with what changed. Where the repo wants a note at a flagged line, it goes with the next
-   real fix, never in a push of its own.
+   each thread with what changed. A test or a note that goes with an invalid-finding answer (the repo
+   wants one at the flagged line) waits for the next real fix, never in a push of its own. A
+   local-review finding marked important is fixed, or named to the orchestrator, before the push.
 7. **A finding that cites a repo rule:** check the whole diff against that rule file once.
-8. **Ready** only with `board ready <pr>`'s output pasted in.
+8. **Before the first push,** every number and every "at most", "neither" or "every" in the PR body has
+   a command beside it.
+9. **Ready** only with `board ready <pr>`'s output pasted in.
 
 There is no round limit and no follow-up PR for leftover findings: the redesign is what ends a
 spiral.

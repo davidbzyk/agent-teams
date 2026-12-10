@@ -16,6 +16,7 @@ from secrets_hidden import hide
 # how much of an entry is kept, from each end: a test run's result is at the end of its output. What a
 # seat said is kept whole. Thirteen real sessions are 15.6 million characters whole, 4.5 so (2026-12-08)
 KEPT = {"told": 2000, "ran": 1500, "got": 700}
+CMUX_MESSAGE = "[cmux agent message]"  # how cmux's hook starts a message to a Claude seat
 
 
 def flat(value: Any) -> str:
@@ -36,12 +37,14 @@ def call(name: Any, given: Any) -> tuple[str, str]:
     return "ran", f"{name} {given if isinstance(given, str) else json.dumps(hide(given))}"
 
 
-def blocks(role: str, content: Any) -> Iterator[tuple[str, str]]:
-    """A Claude Code or Pi message's entries."""
+def blocks(role: str, content: Any, seen: set[Any]) -> Iterator[tuple[str, str]]:
+    """A Claude Code or Pi message's entries; a tool call whose id is in `seen` was saved already."""
     for b in content if isinstance(content, list) else [{"type": "text", "text": content}]:
         kind = b.get("type") if isinstance(b, dict) else "text"
         if kind == "tool_use":
-            yield call(b.get("name"), b.get("input"))
+            if not b.get("id") or b["id"] not in seen:
+                seen.add(b.get("id"))
+                yield call(b.get("name"), b.get("input"))
         elif kind == "toolCall":
             yield call(b.get("name"), b.get("arguments"))
         elif kind == "tool_result" or role == "toolResult":
@@ -60,19 +63,22 @@ def codex(p: dict[str, Any]) -> Iterator[tuple[str, str]]:
         yield "got", flat(p.get("output"))
 
 
-def entries(row: dict[str, Any]) -> Iterator[tuple[str, str]]:
-    """One line's entries, each (what it is, its text)."""
+def entries(row: dict[str, Any], seen: set[Any]) -> Iterator[tuple[str, str]]:
+    """One line's entries, each (what it is, its text); `seen` holds the tool calls read before."""
     kind = row.get("type")
     if kind == "response_item":
         yield from codex(row.get("payload") or {})
-    elif kind == "attachment":  # Claude Code: a message that came during a turn, or through a hook
-        a = row["attachment"]
-        if a.get("type") in ("queued_command", "hook_additional_context"):
-            yield "told", flat(a.get("prompt") or a.get("content"))
+    elif kind == "attachment":  # Claude Code: a message that came during a turn, or a cmux one
+        a, text = row["attachment"], flat(row["attachment"].get("prompt") or row["attachment"].get("content"))
+        # other hook text is the user's own setup, read each turn: never something the seat was told
+        if a.get("type") == "queued_command" or (
+            a.get("type") == "hook_additional_context" and text.startswith(CMUX_MESSAGE)
+        ):
+            yield "told", text
     elif isinstance(row.get("message"), dict) and kind != "api-request-blob":  # that one is a copy
         m = row["message"]
         if m.get("role") != "system":
-            yield from blocks(str(m.get("role")), m.get("content"))
+            yield from blocks(str(m.get("role")), m.get("content"), seen)
     elif "step_index" in row or kind in ("assistant", "user", "tool_result"):  # Antigravity, Grok
         who = {"MODEL": "said", "assistant": "said", "user": "told"}.get(str(row.get("source") or kind), "told")
         if kind in ("tool_result", "GENERIC"):
@@ -89,6 +95,7 @@ def clip(what: str, text: str) -> str:
 
 def lines(path: Path, start: int = 0) -> Iterator[tuple[list[tuple[str, str]], int]]:
     """Each whole line saved from byte `start` on: its entries, and the byte after it."""
+    seen: set[Any] = set()
     with path.open("rb") as f:
         f.seek(start)
         for line in f:
@@ -101,7 +108,7 @@ def lines(path: Path, start: int = 0) -> Iterator[tuple[list[tuple[str, str]], i
                 continue
             if isinstance(row, dict):
                 # hidden before the cut, which could leave half a secret
-                yield [(w, clip(w, hide(t.strip()))) for w, t in entries(row) if t.strip()], start
+                yield [(w, clip(w, hide(t.strip()))) for w, t in entries(row, seen) if t.strip()], start
 
 
 def pieces(path: Path, start: int, size: int) -> Iterator[tuple[list[tuple[str, str]], int]]:
