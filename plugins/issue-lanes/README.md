@@ -56,7 +56,7 @@ After a release, a MEDIUM-or-higher lane other than the builder checks the chang
 | `scripts/pr_round.py` | compact PR review rounds |
 | `../agent-team/bin/board`, `../agent-team/bin/team` | the board and messages, shared with agent-team; its README lists the commands |
 | `skills/run-lanes` | how the orchestrator runs the lanes: queue, seats by rung, the defect-class stop, memory limits on a 16 GB Mac, grading |
-| `templates/lanes/brief.md` | what each lane reads before every issue |
+| `templates/lanes/brief.add.md` | added to the end of agent-team's seat brief, which each lane reads before every issue: the `PR` helper for review threads and this Mac's limits: serial test gates, the UI token, nothing left running, a scratch folder per lane |
 
 ## pr_round.py
 

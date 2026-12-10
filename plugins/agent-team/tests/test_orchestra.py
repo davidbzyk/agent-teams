@@ -895,3 +895,10 @@ def test_up_records_a_new_workspace_in_the_roster_before_the_tabs_settle(env, mo
     run = Path(capsys.readouterr().out.splitlines()[0])
     assert seen[0] == [workspace(env)["id"]]
     assert list(run.glob("agents.*.json")) == []  # the settled roster is the same: nothing kept aside
+
+
+def test_the_brief_puts_no_link_from_an_issue_into_a_command(tmp_path):
+    # an issue's author writes its links: typed into a shell, one can run code or take the token
+    brief = dict(team.template_plan(tmp_path / "run"))[tmp_path / "run" / "brief.md"].decode()
+    assert "gh auth token" not in brief and "<url>" not in brief
+    assert "/scripts/issue_images.py <n>`" in brief and "-images" not in brief  # no copy in the run folder

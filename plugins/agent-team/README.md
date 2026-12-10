@@ -229,7 +229,7 @@ Or delete the seat from the roster. Either way the later seats move up a number,
 
 Add new seats at the **end** of `seats`, so no one is renumbered. An extra tab that reuses a roster seat's model goes in the lineup as `"extra": {"watch": "haiku"}`, as the lanes do. A lineup may skip the roster and list its own `"agents": {"<tab>": {...}}`, as alert triage does; a lineup with both is refused.
 
-Other lineup keys: `workspace` (the cmux title), `store` (a Postgres DSN; without one the record is files), `board_port`, `board_bind`, `templates` (a folder whose files replace the run templates, such as `brief.md`), `paths`, `sessions` (a session-name prefix for a second local-tmux team), and for the server `ssh_host`, `host_repo` and `host_lineup`.
+Other lineup keys: `workspace` (the cmux title), `store` (a Postgres DSN; without one the record is files), `board_port`, `board_bind`, `templates` (a folder whose files replace the run templates, such as `brief.md`; a `<name>.add.md` there is added to the end of `<name>.md` instead), `paths`, `sessions` (a session-name prefix for a second local-tmux team), and for the server `ssh_host`, `host_repo` and `host_lineup`.
 
 ### QA on released work
 
@@ -379,6 +379,7 @@ To stop a team: close the `Mac Orchestra` workspace. For the lanes, closing a ta
 | `bin/board`, `bin/team`, `scripts/with-python` | `board.py` and `team.py` on Python 3.14 or newer |
 | `scripts/board.py` | the board: add, take, note, put, block, done, reopen, ran, norun, hold, release, wrong, handoff, round, outcome, regression, backfill, grade, finding, ruling, reassign, size, ready, comment, show, cards, recover |
 | `scripts/review.py` | the one local review of a ticket's diff before its first push (built-in Sonnet, or the run's `review_command` or `review_commands`) |
+| `scripts/issue_images.py` | a GitHub issue's attached images for Stop 0, saved to a private temp folder: it reads the issue with `gh` and fetches only GitHub's own attachments, so no link from an issue is typed into a shell |
 | `hooks/`, `scripts/shell_commands.py`, `scripts/secrets_hidden.py` | the team-run hooks, for every CLI |
 | `scripts/holds.py` | the rules a seat is held by |
 | `scripts/checker.py`, `scripts/transcript.py`, `skills/mistakes.toml` | the second AI, how it reads each CLI's sessions, and the mistakes it looks for |

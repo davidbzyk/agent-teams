@@ -75,15 +75,20 @@ def test_the_lineup_puts_claude_lanes_on_this_mac():
     assert all(flag[s["cli"]] in s["command"] for s in seats if s["cli"] in flag)
 
 
-def test_the_lane_brief_replaces_the_team_brief_with_every_path_filled(tmp_path):
+def test_the_lane_brief_is_the_team_brief_with_the_lanes_own_rules_added(tmp_path):
     raw, _ = orchestra.load_lineup(LINEUP)
     opts = orchestra.lineup_options(LINEUP, raw)
     run = tmp_path / "11-18-26-studio"
     plan = dict(team.template_plan(run, opts["templates"], opts["paths"]))
     brief = plan[run / "brief.md"].decode()
-    assert brief.startswith(f"# Lane brief, run {run.name}")
+    team_brief = dict(team.template_plan(run))[run / "brief.md"].decode()
+    assert brief.startswith(team_brief.rstrip("\n") + "\n\n")  # every rule a team seat gets
     assert "{{" not in brief
-    assert f"python3 {PLUGIN / 'scripts' / 'pr_round.py'}" in brief
+    assert f"`PR` is `python3 {PLUGIN / 'scripts' / 'pr_round.py'}`" in brief
+    assert "Only the lane holding the UI token starts web or API servers" in brief  # run-lanes hands it out
+    assert "Test gates run one at a time on this Mac" in brief  # three lanes may build at once on 16 GB
+    assert "nothing you started is still running" in brief and "a folder named for your lane" in brief
+    assert run / "brief.add.md" not in plan  # added to the brief, not a file of its own
     assert (
         run / "logbook.md"
     ) in plan  # the rest still comes from agent-team's templates

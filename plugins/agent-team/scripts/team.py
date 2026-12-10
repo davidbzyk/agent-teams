@@ -1308,8 +1308,9 @@ def template_plan(
     run: Path, extra: Path | None = None, paths: dict[str, str] | None = None
 ) -> list[tuple[Path, bytes]]:
     """Every file a run gets from the templates (and an empty ledger), as (destination, bytes).
-    A file in `extra` (a lineup's own templates) replaces the team-run file of the same name, and
-    each `paths` entry fills {{name}} with its path."""
+    A file in `extra` (a lineup's own templates) replaces the team-run file of the same name, a
+    `<name>.add.md` there is added to the end of `<name>.md`, and each `paths` entry fills {{name}}
+    with its path."""
     if not TEMPLATE_DIR.is_dir():
         raise TeamError(f"template directory missing: {TEMPLATE_DIR}")
     if extra is not None and not extra.is_dir():
@@ -1329,9 +1330,12 @@ def template_plan(
         for p in sorted(base.rglob("*"))
         if p.is_file()
     }
+    adds = {rel.with_name(rel.name.removesuffix(".add.md") + ".md"): files.pop(rel) for rel in list(files) if rel.name.endswith(".add.md")}
     plan: list[tuple[Path, bytes]] = []
     for rel in sorted(files):
         text = files[rel].read_text()
+        if rel in adds:
+            text = text.rstrip("\n") + "\n\n" + adds[rel].read_text()
         for k, v in subs.items():
             text = text.replace(k, v)
         plan.append((run / rel, text.encode()))
