@@ -1025,6 +1025,7 @@ def test_a_ticket_names_its_repo_and_base_and_shows_alone(run, capsys):
     assert b(run, "add", "fix the loader", "--class", "build", "--repo", "acme/app", "--base", "dev",
              "--seat", "orchestrator") == 0  # fmt: skip
     assert (tickets(run)["T1"]["repo"], tickets(run)["T1"]["base"]) == ("acme/app", "dev")
+    assert b(run, "add", "y", "--repo", "not a repo", "--seat", "orchestrator") == 2
     b(run, "note", "T1", "started on the loader", "--seat", "orchestrator")
     capsys.readouterr()
     assert b(run, "show", "T1") == 0

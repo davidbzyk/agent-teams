@@ -1069,6 +1069,8 @@ def cmd_add(run: Path, args: argparse.Namespace) -> int:
     needs = split_ids(args.needs)
     spec = str(Path(args.spec).expanduser().resolve()) if args.spec else None
     cls = step_class(run, args.cls)
+    if args.repo and not REPO.match(args.repo):
+        raise BoardError(f"--repo {args.repo!r} is not OWNER/NAME")
 
     def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
         tid = args.id or next_id(tickets)

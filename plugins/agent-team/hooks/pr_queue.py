@@ -3,8 +3,9 @@
 
   pr_queue.py --run RUN_DIR [--repo OWNER/NAME] [--once]
 
-Every minute it reads the repo's open PRs from GitHub in one query. The repo is --repo, else $TEAM_REPO
-(OWNER/NAME), else the repo the run was started in, found again at each read. No model runs, and nothing is decided by one:
+Every minute it reads each watched repo's open PRs from GitHub in one query a repo. The run's repo is
+--repo, else $TEAM_REPO (OWNER/NAME), else the repo the run was started in, found again at each read;
+every other repo a PR of one of this run's tickets is on is read too. No model runs, and nothing is decided by one:
 
   1. A PR on one of the run's tickets (teams that share a repo each read every PR in it), of the repo's
      own people (owner, member or collaborator: anyone can open one on a public repo, and what reaches
@@ -67,6 +68,26 @@ def repo_of(run: Path, given: str | None) -> str:
     if not repo:
         raise board.BoardError("no repo to watch: pass --repo or set TEAM_REPO=OWNER/NAME")
     return repo
+
+
+def watched(run: Path, given: str | None) -> list[str]:
+    """The run's repo first, then every other repo a PR of one of this run's tickets is on."""
+    none: board.BoardError | None = None
+    try:
+        first: list[str] = [repo_of(run, given)]
+    except board.BoardError as e:
+        first, none = [], e
+    every, mine = ours(run)
+    now = {str(e["id"]) for e in mine}
+    out, seen = list(first), {r.lower() for r in first}
+    for t in board.fold(every).values():
+        repo = (slug(board.workdir(t)) if board.workdir(t) else t.get("repo")) or ""
+        if t["pr"] is not None and t["id"] in now and board.REPO.match(repo) and repo.lower() not in seen:
+            out.append(repo)
+            seen.add(repo.lower())
+    if none and not out:
+        raise none
+    return out
 
 
 def queue() -> tuple[dict[str, Any], list[dict[str, Any]]]:
@@ -155,7 +176,9 @@ def ticket(run: Path, tickets: Any, number: int, head: str | None) -> dict[str, 
 
     def here(t: dict[str, Any]) -> bool:
         # a ticket's own worktree decides; once it is gone, the repo recorded with it and the ticket's
-        # branch; the run's folder only for a ticket that never had one
+        # branch; a ticket that never had one, the repo it names, else the run's folder
+        if not t["worktree"] and t.get("repo"):
+            return str(t["repo"]).lower() == want
         if t["worktree"] and not board.workdir(t):
             return bool(head) and t.get("branch") == head and (t.get("repo") or "").lower() == want
         return (slug(board.workdir(t) if t["worktree"] else home) or "").lower() == want
@@ -205,10 +228,14 @@ def main(argv: list[str] | None = None) -> int:
             try:
                 if board.live_reading(run)[1]:
                     break
-                os.environ["GH_REPO"] = repo_of(run, args.repo)  # each read: a routing refresh can move the run
-                ref, prs = queue()
-                record(run, ref, prs)
-                ping(run, prs)
+                for repo in watched(run, args.repo):  # each read: a routing refresh can move the run
+                    try:
+                        os.environ["GH_REPO"] = repo
+                        ref, prs = queue()
+                        record(run, ref, prs)
+                        ping(run, prs)
+                    except (board.BoardError, pg.PgError, OSError) as e:  # this repo again at the next read
+                        minder.complain(f"pr_queue: {repo}: {e}")
             except (board.BoardError, pg.PgError, OSError) as e:  # asked again at the next read
                 minder.complain(f"pr_queue: {e}")
             if args.once:
