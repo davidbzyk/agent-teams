@@ -45,8 +45,9 @@ restarts), keeping each tab's model and command from RUN_DIR/lineup.json.
 Instead of `agents`, a lineup may name a `roster` file (relative to the lineup). Each machine has
 its own (lineups/mac-roster.json, lineups/server-roster.json, issue-lanes' lanes-roster.json): an
 `orchestrator` and a list of `seats`. The lineup's tabs are then `orchestrator` and <seat>1, <seat>2, ... (`seat` defaults to `agent`), one
-per roster seat in order. `without` leaves seats out by model_window (a CLI this machine lacks), and
-`extra` adds tabs, {tab: model_window}. The run folder's lineup.json is written with the agents
+per roster seat in order. `without` leaves seats out by model_window (a CLI this machine lacks),
+`extra` adds tabs, {tab: model_window}, and `orchestrator` names the seat, by model_window, that is
+the orchestrator in place of the roster's own. The run folder's lineup.json is written with the agents
 filled in.
 
 A lineup may also set `workspace` (its title; --workspace wins), `ssh` (a host; --ssh wins),
@@ -140,7 +141,7 @@ def cmux(*args: str) -> str:
     return r.stdout
 
 
-ROSTER_KEYS = ("roster", "seat", "without", "extra")
+ROSTER_KEYS = ("roster", "seat", "without", "extra", "orchestrator")
 
 
 def templated(where: Path, name: str, seat: Any) -> None:
@@ -183,7 +184,8 @@ def fill(seat: Any) -> Any:
 def from_roster(path: Path, data: dict[str, Any]) -> dict[str, Any]:
     """A lineup that names a `roster` file, with its `agents` filled in from that file: the
     roster's orchestrator, then <seat>1, <seat>2, ... for each of its seats in order, leaving out
-    the `without` ones, then each `extra` tab. Seats are named by their model_window."""
+    the `without` ones, then each `extra` tab. Seats are named by their model_window; the lineup's
+    `orchestrator`, when set, is the roster seat of that name in place of the roster's orchestrator."""
     if "agents" in data:
         raise OrchestraError(f"{path}: give `roster` or `agents`, not both")
     ref = data["roster"]
@@ -215,17 +217,21 @@ def from_roster(path: Path, data: dict[str, Any]) -> dict[str, Any]:
     prefix = data.get("seat", "agent")
     without = data.get("without") or []
     extra = data.get("extra") or {}
+    lead_name = data.get("orchestrator")
     if not isinstance(prefix, str) or not isinstance(without, list):
         raise OrchestraError(f"{path}: `seat` is a name and `without` a list")
+    if lead_name is not None and not isinstance(lead_name, str):
+        raise OrchestraError(f"{path}: `orchestrator` names a roster seat")
     if not isinstance(extra, dict):
         raise OrchestraError(f"{path}: `extra` must map tab names to seat names")
-    unknown = sorted({str(n) for n in [*without, *extra.values()] if n not in by_name})
+    named = [*without, *extra.values(), *([lead_name] if lead_name is not None else [])]
+    unknown = sorted({str(n) for n in named if n not in by_name})
     if unknown:
         raise OrchestraError(
             f"{path}: not in the roster: {', '.join(unknown)} (it has {', '.join(by_name)})"
         )
     kept = [s for name, s in by_name.items() if name not in without]
-    agents = {"orchestrator": lead}
+    agents = {"orchestrator": by_name[lead_name] if lead_name is not None else lead}
     agents |= {f"{prefix}{i}": s for i, s in enumerate(kept, 1)}
     for tab, name in extra.items():
         if tab in agents:

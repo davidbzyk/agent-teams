@@ -1,0 +1,17 @@
+{
+  "lineup": "mac-c",
+  "host": "this Mac: tabs of the cmux app (launch/mac, orchestra.py up)",
+  "roster": "mac-roster.json",
+  "orchestrator": "neon",
+  "seat": "agent",
+  "workspace": "Mac C",
+  "store": "postgresql:///agent_team_c",
+  "board_port": 8794,
+  "board_bind": "127.0.0.1",
+  "rungs": {
+    "XHIGH": ["opus", "neon", "sol"],
+    "HIGH": ["opus", "neon", "sol"],
+    "MEDIUM": ["sonnet", "terra", "deepseek", "grok", "hydrogen"],
+    "LOW": ["haiku", "luna"]
+  }
+}

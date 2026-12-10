@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- **A lineup can name its orchestrator, and MacC is a Mac team led by Neon.** `"orchestrator": "<model_window>"` in a lineup makes that roster seat the orchestrator in place of the roster's own. `lineups/mac-c.json` uses it for Gemini Neon at high effort, with its own `Mac C` workspace, `agent_team_c` database and board on port 8794.
+
 ## agent-team 0.12.0 and issue-lanes 0.5.2
 
 - **The PR queue's rows keep their repo.** A row recorded only the PR number, so after the watcher's repo changed, a row not yet sent went to the orchestrator as news about the new repo's PR of the same number, and an old row could stand in for a new one. Each row now records its repo, and only rows of the repo watched now are compared or sent. Rows written before this have no repo: each clear PR gets one new row and one more message.

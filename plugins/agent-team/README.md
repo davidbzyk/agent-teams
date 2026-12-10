@@ -102,6 +102,24 @@ AGENT_TEAM_MAC_LINEUP=lineups/mac-b.json launch/mac ~/Projects/my-repo
 
 Then `/agent-team:start-team` in its orchestrator tab, as above. Without the variable, `launch/mac` starts or tops up the first team. A run is matched to its team by workspace and each team keeps its own database, so the two never pick up each other's run or tickets.
 
+### A Mac team with a Neon orchestrator (MacC)
+
+`lineups/mac-c.json` is a third Mac team: the same roster, with its `neon` seat (Gemini Neon on `agy`, at high effort) as the orchestrator, by the lineup's `"orchestrator": "neon"`. It has its own `Mac C` workspace, database (`agent_team_c`) and board on `http://127.0.0.1:8794/`. Start it as MacB, with `lineups/mac-c.json`:
+
+```
+AGENT_TEAM_MAC_LINEUP=lineups/mac-c.json launch/mac --setup-db                     # once: its database
+AGENT_TEAM_MAC_LINEUP=lineups/mac-c.json launch/mac --dry-run ~/Projects/my-repo
+AGENT_TEAM_MAC_LINEUP=lineups/mac-c.json launch/mac ~/Projects/my-repo
+```
+
+`agy` loads no Claude Code plugin, so it has no `/agent-team:start-team`. Its hooks come from `--add-dir hooks/antigravity`, as for any `agy` seat. Give it the command's file as its first message, with `<plugin>` as the plugin folder's absolute path:
+
+```
+Read <plugin>/commands/start-team.md and follow it as the orchestrator. <plugin> is the plugin folder. My message: meet your team
+```
+
+The Neon seat on the roster is also a seat of this team (`agent9`); leave it out with `"without": ["neon"]` in the lineup.
+
 ### Linux server, viewed from the Mac
 
 On the server, once, with the clone at `~/Projects/agent-teams`:
@@ -175,12 +193,13 @@ Each setup reads a lineup, and the lineup names a roster:
 |---|---|---|
 | Mac | `lineups/mac.json` (or `$AGENT_TEAM_MAC_LINEUP`) | `lineups/mac-roster.json` |
 | MacB | `lineups/mac-b.json`, through `$AGENT_TEAM_MAC_LINEUP` | `lineups/mac-roster.json` |
+| MacC | `lineups/mac-c.json`, through `$AGENT_TEAM_MAC_LINEUP` | `lineups/mac-roster.json`, with its `neon` seat as the orchestrator |
 | Linux server | `lineups/server.json` (or `$AGENT_TEAM_SERVER_LINEUP`) | `lineups/server-roster.json` |
 | Linux server B | `lineups/server-b.json`, through `$AGENT_TEAM_SERVER_LINEUP` | `lineups/server-roster.json` |
 | Issue lanes | `../issue-lanes/lineups/lanes.json` | `../issue-lanes/lineups/lanes-roster.json` |
 | Alert triage | `lineups/alert-triage.json` | none: it lists its own `agents` |
 
-A roster has an `orchestrator` and a list of `seats`. Each entry has `cli`, `model`, `reasoning`, `model_window` (a short name for tab labels) and `command`. Seats are named by position: `agent1`, `agent2`, ... (`lane1`, ... for the lanes). The shipped rosters put a Claude orchestrator over Claude, Codex, Antigravity (`agy`), Grok and DeepSeek-on-`pi` seats; `--dry-run` shows exactly what a launcher would start.
+A roster has an `orchestrator` and a list of `seats`. Each entry has `cli`, `model`, `reasoning`, `model_window` (a short name for tab labels) and `command`. Seats are named by position: `agent1`, `agent2`, ... (`lane1`, ... for the lanes). A lineup's `"orchestrator": "<model_window>"` makes that roster seat the orchestrator in place of the roster's own. The shipped rosters put a Claude orchestrator over Claude, Codex, Antigravity (`agy`), Grok and DeepSeek-on-`pi` seats; `--dry-run` shows exactly what a launcher would start.
 
 ### Change a model
 
