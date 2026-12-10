@@ -371,6 +371,28 @@ def test_a_tab_whose_command_disagreed_with_its_reasoning_is_refused_by_its_comm
     assert f"agent1 runs {ran.replace('high', 'xhigh')!r}, the lineup asks for {ran!r}" in err
 
 
+
+def test_a_lineup_can_name_a_roster_seat_as_its_orchestrator(env, capsys):
+    mac = json.loads(env["lineup"].read_text())
+    path = env["tmp"] / "mac-c.json"
+    path.write_text(json.dumps(mac | {"orchestrator": "neon"}))
+    assert up(env, lineup=path) == 0
+    run = Path(capsys.readouterr().out.splitlines()[0])
+    by = {s["title"]: s["command"] for s in surfaces(env)}
+    assert " --model gemini-4-neon-high --add-dir " in by["orchestrator"]  # agy, with the team's hooks
+    roster = json.loads((run / "agents.json").read_text())["agents"]
+    assert (roster["orchestrator"]["cli"], roster["orchestrator"]["role"]) == ("agy", "orchestrator")
+    assert "orchestrator" not in json.loads((run / "lineup.json").read_text())  # filled into agents
+
+
+def test_a_lineup_orchestrator_not_in_the_roster_is_refused(env, capsys):
+    mac = json.loads(env["lineup"].read_text())
+    path = env["tmp"] / "mac-c.json"
+    path.write_text(json.dumps(mac | {"orchestrator": "fable"}))
+    assert up(env, lineup=path) == 2
+    assert "not in the roster: fable" in capsys.readouterr().err
+    assert not env["runs"].exists()
+
 @pytest.mark.parametrize(
     ("seat", "needs"),
     [
