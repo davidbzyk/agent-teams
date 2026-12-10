@@ -86,6 +86,8 @@ def test_the_lane_brief_is_the_team_brief_with_the_lanes_own_rules_added(tmp_pat
     assert "{{" not in brief
     assert f"`PR` is `python3 {PLUGIN / 'scripts' / 'pr_round.py'}`" in brief
     assert "Only the lane holding the UI token starts web or API servers" in brief  # run-lanes hands it out
+    assert "Test gates run one at a time on this Mac" in brief  # three lanes may build at once on 16 GB
+    assert "nothing you started is still running" in brief and "a folder named for your lane" in brief
     assert run / "brief.add.md" not in plan  # added to the brief, not a file of its own
     assert (
         run / "logbook.md"
