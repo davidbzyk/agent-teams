@@ -4,6 +4,7 @@ whose environment has TEAM_RUN (the launchers export it in every seat, the orche
 
 There it refuses:
   - the Agent, Task and Workflow tools: the team is the network, so a seat starts no subagents;
+  - the AskUserQuestion tool: team messages typed into the pane overwrite its answer;
   - a Bash command that starts a headless agent CLI (`claude -p`, `codex exec`, `cursor-agent -p`,
     `grok -p`, `gemini -p`, `pi -p`): the one local review per ticket runs through
     scripts/review.py, which this check lets pass. It reads the command line (shell_commands.py),
@@ -13,8 +14,8 @@ There it refuses:
   - `gh pr merge` of a PR whose last `board ready` at the commit the command merges (in the repo the
     command names, when it names one) did not pass, or whose ticket is stopped or held by a regression
     audit since;
-  - deleting a folder that is not in a git worktree, a main checkout's included, or one only a variable
-    names; a forced push to main or master, or deleting it; writing over a disk; reading a private key;
+  - deleting a folder that is not in a git worktree or the seat's scratch root (`<run>/scratch/<seat>/`),
+    a main checkout's included, or one only a variable names; a forced push to main or master, or deleting it; writing over a disk; reading a private key;
   - searching the home folder, one above it or one right in it that is no repo, and, with `grep -r` or
     `find`, a checkout that has worktrees in it: every copy of every file is read, and the machine crawls;
   - everything a held seat could ship (scripts/holds.py): an edit, a commit, a push, a PR opened or
@@ -43,6 +44,7 @@ import pg
 from shell_commands import Scope, expand, simple_commands
 
 SUBAGENT_TOOLS = {"Agent", "Task", "Workflow"}
+QUESTION_TOOLS = {"AskUserQuestion"}
 EDIT_TOOLS = {"Edit", "MultiEdit", "Write", "NotebookEdit", "apply_patch"}
 UNREADABLE = (board.BoardError, pg.PgError, OSError, ValueError)  # the board cannot be read
 PRINT_FLAGS = {"-p", "--print"}
@@ -209,6 +211,13 @@ def in_worktree(path: Path) -> bool:
     return mark is not None and mark.is_file() and real != mark
 
 
+def in_scratch(path: Path) -> bool:
+    """Whether `path` is inside this seat's scratch root, `<run>/scratch/<seat>/`, which it may clean."""
+    root = Path(os.environ["TEAM_RUN"]).resolve() / "scratch" / os.environ.get("TEAM_SEAT", "orchestrator")
+    real = path.parent.resolve() / path.name
+    return real == root or root in real.parents
+
+
 def spot(word: str, at: Path) -> Path:
     """The folder a search of `word` in `at` takes in: with a glob (`*`, `?`, `[`, `{`) in it, the
     folder above its first globbed part, all of which the shell may fill it in with."""
@@ -292,7 +301,7 @@ def never(text: str, cwd: str) -> str | None:
             path = place(word, at)
             if not word or "$" in str(path):
                 return "deleting a folder only a variable names is refused in a team run: type its path"
-            if not in_worktree(path):
+            if not in_worktree(path) and not in_scratch(path):
                 return f"deleting {path} is refused in a team run: a seat deletes folders only in a git worktree. Leave it"
         for path in searched(w, at):
             if too_wide(path, name not in SEARCHES):
@@ -459,6 +468,12 @@ def main() -> int:
             call,
             f"{tool} is off in a team run: the team is the network. Hand the work to a seat "
             "through the orchestrator, or do it in this session.",
+        )
+    if tool in QUESTION_TOOLS:
+        return calls.deny(
+            call,
+            f"{tool} is off in a team run: team messages typed into this pane overwrite its answer. "
+            "Ask in plain text, once, with your recommendation, and put the question on the board.",
         )
     text = str(call.given.get("command") or "") if tool == "Bash" else ""
     why = never(text, call.cwd)
