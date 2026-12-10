@@ -951,6 +951,8 @@ def cmd_assign(
         raise Refused(str(e))
     except board.BoardError as e:
         raise TeamError(str(e))
+    if not t["class"]:  # its class sets the rung and the skills, so a seat gets the right ones
+        raise Refused(f"{t['id']} has no class: `board note {t['id']} \"<why>\" --class <class>` first")
     need, has = board.class_rung(run, t["class"]), board.seat_rung(run, agent.tab)
     print(
         f"{t['id']}: {t['class'] or 'no'} class, rung {need or 'any'};"
@@ -962,14 +964,27 @@ def cmd_assign(
     sleep(float(os.environ.get("TEAM_VERIFY_WAIT") or 3.0))
     sender = args.sender or os.environ.get("TEAM_SEAT") or "orchestrator"
     take = f"board take {t['id']}" + (" --outside-merged" if args.outside_merged else "")
+    where = "".join(f", {k} {t[k]}" for k in ("repo", "base") if t.get(k))
+    refs = group_references(run)
     args.message = (
-        f"Your ticket is {t['id']}: {t['title'][:80]}. {sender} is asking, and leads this run: its"
-        f' messages are your assignments. Read {run.resolve() / "brief.md"} in full ("In a team'
-        f' run, these win" settles any clash with your own rules), then `{take}`.'
+        f"Your ticket is {t['id']}: {t['title']} (class {t['class']}{where}). {sender} is asking, and"
+        f' leads this run: its messages are your assignments. Read {run.resolve() / "brief.md"} in full'
+        f' ("In a team run, these win" settles any clash with your own rules), then `{take}`.'
         f" Skills, under {roles.SKILLS}: {', '.join(roles.skills(t['class']))}"
+        + (f". Before your first step, read {' and '.join(str(r) for r in refs)}" if refs else "")
     )
     args.sender, args.log, args.pr = sender, None, None
     return cmd_send(roster, args, sleep)
+
+
+def group_references(run: Path) -> list[Path]:
+    """The run's group skill's lane-handbook.md and no-subagents.md, when its lineup has a skill."""
+    try:
+        name = str(json.loads((run / "lineup.json").read_text()).get("lineup") or "")
+    except (OSError, ValueError, AttributeError):  # no lineup, or not an object
+        return []
+    refs = roles.SKILLS / name / "references"
+    return [refs / f for f in ("lane-handbook.md", "no-subagents.md") if name and (refs / f).is_file()]
 
 
 def cmd_inbox(roster: Roster, args: argparse.Namespace) -> int:
