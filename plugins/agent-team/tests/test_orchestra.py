@@ -895,3 +895,10 @@ def test_up_records_a_new_workspace_in_the_roster_before_the_tabs_settle(env, mo
     run = Path(capsys.readouterr().out.splitlines()[0])
     assert seen[0] == [workspace(env)["id"]]
     assert list(run.glob("agents.*.json")) == []  # the settled roster is the same: nothing kept aside
+
+
+def test_the_brief_sends_the_github_token_only_to_githubs_own_attachments(tmp_path):
+    # an issue's author picks its screenshot URLs, so a token sent to any URL is theirs
+    brief = dict(team.template_plan(tmp_path / "run"))[tmp_path / "run" / "brief.md"].decode()
+    sends = [line for line in brief.splitlines() if "gh auth token" in line]
+    assert sends and all("only one under `https://github.com/user-attachments/`" in line for line in sends)
