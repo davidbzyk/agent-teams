@@ -229,7 +229,7 @@ Or delete the seat from the roster. Either way the later seats move up a number,
 
 Add new seats at the **end** of `seats`, so no one is renumbered. An extra tab that reuses a roster seat's model goes in the lineup as `"extra": {"watch": "haiku"}`, as the lanes do. A lineup may skip the roster and list its own `"agents": {"<tab>": {...}}`, as alert triage does; a lineup with both is refused.
 
-Other lineup keys: `workspace` (the cmux title), `store` (a Postgres DSN; without one the record is files), `board_port`, `board_bind`, `templates` (a folder whose files replace the run templates, such as `brief.md`), `paths`, `sessions` (a session-name prefix for a second local-tmux team), and for the server `ssh_host`, `host_repo` and `host_lineup`.
+Other lineup keys: `workspace` (the cmux title), `store` (a Postgres DSN; without one the record is files), `board_port`, `board_bind`, `templates` (a folder whose files replace the run templates, such as `brief.md`; a `<name>.add.md` there is added to the end of `<name>.md` instead), `paths`, `sessions` (a session-name prefix for a second local-tmux team), and for the server `ssh_host`, `host_repo` and `host_lineup`.
 
 ### QA on released work
 
