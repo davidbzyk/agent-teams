@@ -19,8 +19,14 @@ def test_only_githubs_own_attachments_are_fetched():
         "![x](https://github.com/user-attachments/assets/b2) https://github.com.evil.example/user-attachments/c",
         "http://github.com/user-attachments/d https://github.com:8443/user-attachments/e",
         "https://me@github.com/user-attachments/f https://example.com/g.png https://github.com/o/r/issues/1",
+        "https://github.com:bad/user-attachments/h https://github.com/user-attachments/assets/i3",
     ])
-    assert own == ["https://github.com/user-attachments/assets/a1", "https://github.com/user-attachments/assets/b2"]
+    assert own == [  # a malformed link is skipped, and the links after it still read
+        "https://github.com/user-attachments/assets/a1",
+        "https://github.com/user-attachments/assets/b2",
+        "https://github.com/user-attachments/assets/i3",
+    ]
+    assert "https://github.com:bad/user-attachments/h" in other
     assert "https://github.com.evil.example/user-attachments/c" in other
     assert {"http://github.com/user-attachments/d", "https://github.com:8443/user-attachments/e"} <= set(other)
     assert "https://me@github.com/user-attachments/f" in other and "https://example.com/g.png" in other

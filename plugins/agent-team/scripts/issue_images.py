@@ -34,8 +34,11 @@ def links(texts: list[str]) -> tuple[list[str], list[str]]:
     other: list[str] = []
     for text in texts:
         for url in LINK.findall(text):
-            parts = urlsplit(url)
-            mine = parts.scheme == "https" and parts.hostname == HOST and parts.port is None
+            try:
+                parts = urlsplit(url)
+                mine = parts.scheme == "https" and parts.hostname == HOST and parts.port is None
+            except ValueError:  # a malformed link, such as a port that is no number: not fetched
+                mine = False
             to = own if mine and parts.path.startswith(PREFIX) and not parts.username else other
             if url not in to:
                 to.append(url)
