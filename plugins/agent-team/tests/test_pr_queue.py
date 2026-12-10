@@ -177,12 +177,13 @@ def test_a_row_of_another_repo_neither_hides_nor_stands_for_this_ones(monkeypatc
 
 def test_every_repo_a_run_ticket_has_a_pr_on_is_watched(monkeypatch, tmp_path):
     """A run's tickets can open PRs on more than its own repo; each such repo is read too."""
-    events = [{"op": "add", "id": i, "ts": "", "by": "o"} for i in ("A", "B", "C", "D")]
+    events = [{"op": "add", "id": i, "ts": "", "by": "o"} for i in ("A", "B", "C", "D", "E")]
     folded = {
         "A": {"id": "A", "pr": 3, "worktree": None, "repo": "o/lib"},
         "B": {"id": "B", "pr": 4, "worktree": "/b", "repo": None},
         "C": {"id": "C", "pr": None, "worktree": None, "repo": "o/idle"},  # no PR: nothing to watch
         "D": {"id": "D", "pr": 5, "worktree": None, "repo": "O/LIB"},  # already watched
+        "E": {"id": "E", "pr": 6, "worktree": "/b", "repo": "o/up"},  # a fork worktree, its PR upstream
     }
     monkeypatch.delenv("TEAM_REPO", raising=False)
     monkeypatch.setattr(pr_queue, "ours", lambda run: (events, events))
@@ -190,10 +191,16 @@ def test_every_repo_a_run_ticket_has_a_pr_on_is_watched(monkeypatch, tmp_path):
     monkeypatch.setattr(pr_queue.board, "roster_file", lambda run: {"dir": "/home"})
     monkeypatch.setattr(pr_queue.board, "workdir", lambda t: t["worktree"])
     monkeypatch.setattr(pr_queue, "slug", lambda cwd: {"/home": "o/app", "/b": "o/tools"}.get(cwd))
-    assert pr_queue.watched(tmp_path, None) == ["o/app", "o/lib", "o/tools"]
+    assert pr_queue.watched(tmp_path, None) == ["o/app", "o/lib", "o/tools", "o/up"]
 
 
 def test_a_ticket_that_names_its_repo_is_matched_there_not_through_the_run_folder(monkeypatch):
     named = {"id": "A", "pr": 7, "worktree": None, "repo": "o/r"}
     assert match(monkeypatch, [named], {"/home": "o/app"}) == "A"
     assert match(monkeypatch, [{**named, "repo": "o/other"}], {"/home": "o/r"}) is None
+
+
+def test_a_fork_worktree_ticket_is_matched_in_the_repo_it_names(monkeypatch):
+    fork = {"id": "A", "pr": 7, "worktree": "/wt", "repo": "o/r", "branch": "fix"}
+    assert match(monkeypatch, [fork], {"/wt": "me/fork"}) == "A"
+    assert match(monkeypatch, [{**fork, "repo": "me/fork"}], {"/wt": "o/r"}) is None

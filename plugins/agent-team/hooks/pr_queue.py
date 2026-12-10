@@ -82,7 +82,7 @@ def watched(run: Path, given: str | None) -> list[str]:
     now = {str(e["id"]) for e in mine}
     out, seen = list(first), {r.lower() for r in first}
     for t in board.fold(every).values():
-        repo = (slug(board.workdir(t)) if board.workdir(t) else t.get("repo")) or ""
+        repo = t.get("repo") or (slug(board.workdir(t)) if board.workdir(t) else "") or ""
         if t["pr"] is not None and t["id"] in now and board.REPO.match(repo) and repo.lower() not in seen:
             out.append(repo)
             seen.add(repo.lower())
@@ -176,12 +176,12 @@ def ticket(run: Path, tickets: Any, number: int, head: str | None) -> dict[str, 
     want = os.environ["GH_REPO"].lower()
 
     def here(t: dict[str, Any]) -> bool:
-        # a ticket's own worktree decides; once it is gone, the repo recorded with it and the ticket's
-        # branch; a ticket that never had one, the repo it names, else the run's folder
-        if not t["worktree"] and t.get("repo"):
-            return str(t["repo"]).lower() == want
+        # the repo the ticket names (its PR's, over a fork worktree's origin); once its worktree is gone,
+        # that repo and the ticket's branch; a ticket naming none, its worktree's repo, else the run's folder
         if t["worktree"] and not board.workdir(t):
             return bool(head) and t.get("branch") == head and (t.get("repo") or "").lower() == want
+        if t.get("repo"):
+            return str(t["repo"]).lower() == want
         return (slug(board.workdir(t) if t["worktree"] else home) or "").lower() == want
 
     return next((t for t in tickets if str(t["pr"]) == str(number) and here(t)), None)
