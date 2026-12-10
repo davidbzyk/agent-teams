@@ -71,7 +71,8 @@ def repo_of(run: Path, given: str | None) -> str:
 
 
 def watched(run: Path, given: str | None) -> list[str]:
-    """The run's repo first, then every other repo a PR of one of this run's tickets is on."""
+    """The run's repo first, then every other repo a PR of one of this run's tickets is on. Review text
+    from these is relayed under the same rule as the run's repo (SECURITY.md): bots and push access."""
     none: board.BoardError | None = None
     try:
         first: list[str] = [repo_of(run, given)]

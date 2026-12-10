@@ -209,6 +209,7 @@ TEMPLATE_DIR = Path(__file__).resolve().parents[1] / "templates" / "team-run"
 
 HELPERS = ("minder", "checker", "pr-queue")  # the run's scripts: they record events and are no seat
 UNSEEN = 3  # send's exit code for a message that went and was not seen to land
+PARKED = 4  # send's exit code for a message left in a file under msgs/: not sent, so callers try again
 
 
 class TeamError(Exception):
@@ -912,8 +913,15 @@ def park(run: Path, tab: str, sender: str, message: str, why: str) -> int:
     msgs = run / "msgs"
     try:
         msgs.mkdir(parents=True, exist_ok=True)
-        file = msgs / f"{utc_stamp()}-{safe_name(tab)}-queued.md"
-        file.write_text(f"[from {sender}] {message}\n")
+        stamp, n = utc_stamp(), 1
+        while True:  # created only if new, so two senders parked in one second keep both messages
+            file = msgs / f"{stamp}-{safe_name(tab)}-queued{f'-{n}' if n > 1 else ''}.md"
+            try:
+                with file.open("x") as out:
+                    out.write(f"[from {sender}] {message}\n")
+                break
+            except FileExistsError:
+                n += 1
     except OSError as e:
         raise TeamError(f"{why}, and cannot write the message file: {e.strerror}")
     held, text = None, f"message from {sender} not delivered (pane lock held): msgs/{file.name}"
@@ -932,7 +940,7 @@ def park(run: Path, tab: str, sender: str, message: str, why: str) -> int:
         raise TeamError(f"queued in {file}, but cannot log the message: {e}")
     print(f"queued, not delivered: {why}. The message is in {file}"
           + (f", and a note on {held} names it." if held else "; tell the seat with `board note`."))  # fmt: skip
-    return UNSEEN
+    return PARKED
 
 
 def cmd_assign(

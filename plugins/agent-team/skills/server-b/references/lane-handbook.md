@@ -8,8 +8,9 @@ Read this before your first task. Each line here was a failed call in an earlier
   command out, or use an array. A glob that matches nothing is an error: quote it or check first.
 - Don't name a shell helper after an existing alias (`g`, `gs`, `ll`, ...).
 - Quote every argument that holds spaces, `#`, `*`, `?` or brackets.
-- No `set -o pipefail` on a read-only pipeline: `| head` exits 141 and a grep with no match exits
-  1, so the call reads as a tool error when its output answered the question.
+- Keep `set -o pipefail`, and write a read-only pipeline so its normal end is not an error: `sed -n
+  1,20p` in place of `head -20` (head closes the pipe, and the command before it exits 141), and
+  `grep x || [ $? -eq 1 ]` where no match is an answer (a real grep error, exit 2, still fails).
 
 ## The team commands
 

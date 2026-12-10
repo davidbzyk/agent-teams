@@ -4,6 +4,7 @@ per ticket it lets through."""
 from __future__ import annotations
 
 import json
+import re
 import os
 import shlex
 import subprocess
@@ -192,6 +193,12 @@ def test_a_team_run_refuses_the_subagent_tools(run, tool):
 def test_a_team_run_refuses_the_question_tool(run):
     got = guard({"tool_name": "AskUserQuestion", "tool_input": {}}, run)
     assert got["permissionDecision"] == "deny" and "plain text" in got["permissionDecisionReason"]
+
+
+def test_claude_sends_the_question_tool_to_the_guard():
+    hooks = json.loads((PLUGIN / "hooks" / "hooks.json").read_text())["hooks"]["PreToolUse"]
+    guarded = [h["matcher"] for h in hooks if any("team_guard.py" in c["command"] for c in h["hooks"])]
+    assert guarded and all(re.fullmatch(m, "AskUserQuestion") for m in guarded)
 
 
 def test_a_seat_cleans_its_own_scratch_root_and_no_one_elses(run, tmp_path):

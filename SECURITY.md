@@ -34,7 +34,7 @@ The board server (`board_server.py`) answers only requests whose `Host` is its o
 
 A saved comment is delivered to an agent's prompt, so anyone who can post a comment can instruct that agent. On a loopback board that is any account on the machine: run a team on a Mac nobody else signs in to.
 
-What a reviewer writes on a run's PR is delivered to an agent's prompt too (`plugins/agent-team/scripts/minder.py`), but only from the repo's owner, members and collaborators and the bots installed on it. A bot can repeat what a stranger wrote, and an agent can still read the whole PR itself with `gh`.
+What a reviewer writes on a run's PR is delivered to an agent's prompt too (`plugins/agent-team/scripts/minder.py`), but only from the bots installed on the PR's repo and people with write, maintain or admin access to it. That holds for every repo a run ticket's PR is on, the run's own repo or another, and a seat whose PR it is reads the same reviews itself. A bot can repeat what a stranger wrote, and an agent can still read the whole PR itself with `gh`.
 
 The board page loads its fonts from Google Fonts, so Google sees each viewer's IP address. The font request is sent with no `Referer`, so the board's address does not go with it.
 

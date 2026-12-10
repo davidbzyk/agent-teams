@@ -1033,6 +1033,13 @@ def test_a_ticket_names_its_repo_and_base_and_shows_alone(run, capsys):
     assert out.startswith("T1: fix the loader\n") and "  base: dev" in out and "started on the loader" in out
 
 
+def test_add_takes_repo_and_a_worktree_with_its_own_origin_together(run, tmp_path, monkeypatch):
+    monkeypatch.setattr(board, "slug", lambda path: "acme/fork")
+    assert b(run, "add", "z", "--class", "build", "--worktree", str(tmp_path), "--repo", "acme/app",
+             "--seat", "orchestrator") == 0  # fmt: skip
+    assert tickets(run)["T1"]["repo"] == "acme/app"
+
+
 def test_run_and_seat_may_follow_the_subcommand(run, monkeypatch, capsys):
     monkeypatch.chdir(run)
     assert board.main(["add", "x", "--run", str(run), "--seat", "orchestrator"]) == 0

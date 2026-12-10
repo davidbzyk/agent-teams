@@ -1096,8 +1096,7 @@ def cmd_add(run: Path, args: argparse.Namespace) -> int:
                 followup_of=parent,
                 base=one_line(args.base, "base", 200) if args.base else None,
                 **{"class": cls},
-                **where(args),
-                **({"repo": one_line(args.repo, "repo", 200)} if args.repo else {}),
+                **where(args) | ({"repo": one_line(args.repo, "repo", 200)} if args.repo else {}),
             )
         ]
 
