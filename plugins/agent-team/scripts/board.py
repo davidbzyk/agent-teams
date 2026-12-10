@@ -406,6 +406,7 @@ def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
                 "branch": e.get("branch"),
                 "worktree": e.get("worktree"),
                 "repo": e.get("repo"),
+                "repo_named": bool(e.get("repo_named")),  # named with --repo: no worktree's origin replaces it
                 "base": e.get("base"),
                 "pr": e.get("pr"),
                 "class": e.get("class"),
@@ -442,7 +443,7 @@ def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
         if t is None:
             continue
         for key in ("branch", "worktree", "repo", "pr", "class"):
-            if e.get(key) not in (None, ""):
+            if e.get(key) not in (None, "") and not (key == "repo" and t.get("repo_named")):
                 t[key] = e[key]
         if op == "take":
             t.update(
@@ -1096,7 +1097,7 @@ def cmd_add(run: Path, args: argparse.Namespace) -> int:
                 followup_of=parent,
                 base=one_line(args.base, "base", 200) if args.base else None,
                 **{"class": cls},
-                **where(args) | ({"repo": one_line(args.repo, "repo", 200)} if args.repo else {}),
+                **where(args) | ({"repo": one_line(args.repo, "repo", 200), "repo_named": True} if args.repo else {}),
             )
         ]
 

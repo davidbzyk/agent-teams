@@ -1040,6 +1040,15 @@ def test_add_takes_repo_and_a_worktree_with_its_own_origin_together(run, tmp_pat
     assert tickets(run)["T1"]["repo"] == "acme/app"
 
 
+def test_a_named_repo_outlives_a_fork_worktree_recorded_later(run, tmp_path, monkeypatch):
+    monkeypatch.setattr(board, "slug", lambda path: "acme/fork")
+    b(run, "add", "named", "--class", "build", "--repo", "acme/app", "--seat", "orchestrator")
+    b(run, "add", "unnamed", "--class", "build", "--seat", "orchestrator")
+    for tid in ("T1", "T2"):
+        assert b(run, "note", tid, "in my fork", "--worktree", str(tmp_path), "--seat", "orchestrator") == 0
+    assert (tickets(run)["T1"]["repo"], tickets(run)["T2"]["repo"]) == ("acme/app", "acme/fork")
+
+
 def test_run_and_seat_may_follow_the_subcommand(run, monkeypatch, capsys):
     monkeypatch.chdir(run)
     assert board.main(["add", "x", "--run", str(run), "--seat", "orchestrator"]) == 0
