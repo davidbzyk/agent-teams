@@ -75,7 +75,7 @@ def test_the_lineup_puts_claude_lanes_on_this_mac():
     assert all(flag[s["cli"]] in s["command"] for s in seats if s["cli"] in flag)
 
 
-def test_the_lane_brief_is_the_team_brief_with_the_lanes_review_helper_added(tmp_path):
+def test_the_lane_brief_is_the_team_brief_with_the_lanes_own_rules_added(tmp_path):
     raw, _ = orchestra.load_lineup(LINEUP)
     opts = orchestra.lineup_options(LINEUP, raw)
     run = tmp_path / "11-18-26-studio"
@@ -85,6 +85,7 @@ def test_the_lane_brief_is_the_team_brief_with_the_lanes_review_helper_added(tmp
     assert brief.startswith(team_brief.rstrip("\n") + "\n\n")  # every rule a team seat gets
     assert "{{" not in brief
     assert f"`PR` is `python3 {PLUGIN / 'scripts' / 'pr_round.py'}`" in brief
+    assert "Only the lane holding the UI token starts web or API servers" in brief  # run-lanes hands it out
     assert run / "brief.add.md" not in plan  # added to the brief, not a file of its own
     assert (
         run / "logbook.md"

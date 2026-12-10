@@ -4,7 +4,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
-- **Lanes read the team's brief.** The lanes had their own copy of the seat brief, which had fallen behind: it left out `board ran`, what being held means, user comments, rungs and most of the skills table. Lanes now get agent-team's brief, with only the `PR` review helper added (`templates/lanes/brief.add.md`; a lineup's `<name>.add.md` template is added to the end of `<name>.md`). The brief's "Stop 0", checking that an issue still happens, now applies to every seat whose ticket is an issue.
+- **Lanes read the team's brief.** The lanes had their own copy of the seat brief, which had fallen behind: it left out `board ran`, what being held means, user comments, rungs and most of the skills table. Lanes now get agent-team's brief, with only the `PR` review helper and the UI token added (`templates/lanes/brief.add.md`; a lineup's `<name>.add.md` template is added to the end of `<name>.md`). The brief's "Stop 0", checking that an issue still happens, now applies to every seat whose ticket is an issue.
 
 - **A lineup can name its orchestrator, and MacC is a Mac team led by Neon.** `"orchestrator": "<model_window>"` in a lineup makes that roster seat the orchestrator in place of the roster's own. `lineups/mac-c.json` uses it for Gemini Neon at high effort, with its own `Mac C` workspace, `agent_team_c` database and board on port 8794.
 
