@@ -406,6 +406,7 @@ def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
                 "branch": e.get("branch"),
                 "worktree": e.get("worktree"),
                 "repo": e.get("repo"),
+                "base": e.get("base"),
                 "pr": e.get("pr"),
                 "class": e.get("class"),
                 "followup_of": e.get("followup_of"),
@@ -955,10 +956,14 @@ def one_line(text: str | None, what: str, limit: int = 300) -> str:
     if CONTROL.search(text):
         raise BoardError(f"{what} holds a control character")
     if len(text) > limit:
-        raise BoardError(
+        raise TooLong(
             f"{what} is over {limit} characters: put the detail in a file and name it"
         )
     return text
+
+
+class TooLong(BoardError):
+    """A note, answer, handoff or other line over its cap; main names the folder the detail goes in."""
 
 
 def seat_of(args: argparse.Namespace, run: Path) -> str:
@@ -1087,8 +1092,10 @@ def cmd_add(run: Path, args: argparse.Namespace) -> int:
                 prio=args.prio,
                 spec=spec,
                 followup_of=parent,
+                base=one_line(args.base, "base", 200) if args.base else None,
                 **{"class": cls},
                 **where(args),
+                **({"repo": one_line(args.repo, "repo", 200)} if args.repo else {}),
             )
         ]
 
@@ -1604,6 +1611,8 @@ def cmd_ran(run: Path, args: argparse.Namespace) -> int:
 
     change(run, build)
     print(f"{t['id']}: {text}", file=sys.stderr)
+    if code:  # last, on stdout, so a `| tail` of it still shows the verdict
+        print(f"exit {code}: not counted as a real run")
     return 0 if code == 0 else 1
 
 
@@ -1687,8 +1696,13 @@ def lessons(events: list[dict[str, Any]], seat: str) -> list[str]:
 
 
 def mistake(run: Path, n: int) -> dict[str, Any]:
-    m = next((m for m in mistakes(run, read_events(run)[0]) if m["n"] == n), None)
+    events, mine = read_events(run)[0], store.store_for(run).run_id
+    m = next((m for m in mistakes(run, events) if m["n"] == n), None)
     if m is None:
+        s = next((e for e in events if e["op"] == "wrong" and e.get("n") == n and ours(e, mine)), None)
+        if s:
+            why = str(s.get("text") or "").removeprefix(f"mistake {n} struck: ")
+            raise Refused(f"mistake {n} was struck by {s.get('by')}: {why}. Nothing to answer")
         raise Refused(f"there is no mistake {n}; the board lists them")
     return m
 
@@ -3804,6 +3818,8 @@ document.querySelectorAll('[data-last]').forEach(e=>{{if(mins(e.dataset.last)>={
 def cmd_show(run: Path, args: argparse.Namespace) -> int:
     events, bad = read_events(run)
     tickets = fold(events)
+    if args.id:
+        return show_one(ticket(tickets, args.id), events, args.json)
     if args.json:
         print(
             json.dumps(
@@ -3817,6 +3833,19 @@ def cmd_show(run: Path, args: argparse.Namespace) -> int:
     print(render_md(v), end="")
     if bad:
         print(f"\n{bad} unreadable lines in tickets.jsonl", file=sys.stderr)
+    return 0
+
+
+def show_one(t: dict[str, Any], events: list[dict[str, Any]], as_json: bool) -> int:
+    """One ticket: its title, state, where its work is, and every line recorded on it."""
+    if as_json:
+        print(json.dumps(t, indent=2, default=str))
+        return 0
+    keys = ("state", "seat", "class", "repo", "base", "branch", "worktree", "pr", "spec")
+    print(f"{t['id']}: {t['title']}")
+    print("\n".join(f"  {k}: {t[k]}" for k in keys if t.get(k) not in (None, "")))
+    for e in (e for e in events if str(e["id"]) == t["id"]):
+        print(f"  {e.get('ts', '')} {e.get('by', '')} {e['op']}: {e.get('text') or ''}".rstrip(": "))
     return 0
 
 
@@ -4226,6 +4255,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     def command(name: str, help: str, seat: bool = True) -> argparse.ArgumentParser:
         c = sub.add_parser(name, help=help)
+        c.add_argument("--run", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
         if (
             seat
         ):  # before or after the subcommand; SUPPRESS keeps a value given before it
@@ -4256,6 +4286,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--followup-of", help="the ticket whose leftover review findings this fixes"
     )
     c.add_argument("--class", dest="cls", help="its step class in team.toml, which sets its rung")
+    c.add_argument("--repo", help="OWNER/NAME of the repo its PR goes to")
+    c.add_argument("--base", help="the branch its PR goes into")
     place(c)
     c = command("import-epic", "one ticket per spec in an epic folder")
     c.add_argument("folder")
@@ -4389,11 +4421,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="do not wait for this review bot (repeatable): you judge it cannot review",
     )
     for name, help in (
-        ("show", "print the board"),
+        ("show", "print the board, or one ticket"),
         ("cards", "print the report cards"),
     ):
         c = command(name, help, seat=False)
         c.add_argument("--json", action="store_true")
+        if name == "show":
+            c.add_argument("id", nargs="?", help="one ticket: its fields and every line recorded on it")
     command("render", "rebuild board.md and board.html", seat=False)
     c = command(
         "recover", "worktrees with unfinished work, and the session that was in each"
@@ -4456,7 +4490,12 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_recover(run, args)
         if run is None:
             raise BoardError("which run? pass --run RUN_DIR or set TEAM_RUN")
+        if args.cmd != "watch" and not run.is_dir():  # watch stops when it goes
+            raise BoardError(f"run folder {run} is missing: pass the run's full folder path, not its id")
         return HANDLERS[args.cmd](run, args)
+    except TooLong as e:
+        print(f"board: {e}; the file goes under {run / 'plans'}/", file=sys.stderr)
+        return 2
     except Refused as e:
         print(f"refused: {e}", file=sys.stderr)
         return 1

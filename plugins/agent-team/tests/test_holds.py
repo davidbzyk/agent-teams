@@ -288,7 +288,9 @@ def test_a_pr_is_done_only_after_a_run_that_worked(run, capsys):
     assert b(run, "--seat", "agent2", "ran", "T1", "test -d . && true") == 0  # one quoted line
     assert b(run, "--seat", "agent2", "ran", "T1", "true", "--quick", "a b") == 0
     assert tickets(run)["T1"]["ran"]["text"] == "ran `true --quick 'a b'`: exit 0"
+    capsys.readouterr()
     b(run, "--seat", "agent2", "ran", "T1", "false")  # it worked, and no longer does
+    assert capsys.readouterr().out.splitlines()[-1] == "exit 1: not counted as a real run"
     assert b(run, "done", "T1", *ORCH) == 1
     b(run, "--seat", "agent2", "ran", "T1", "true")
     assert b(run, "done", "T1", *ORCH) == 0
@@ -894,6 +896,15 @@ def test_a_struck_mistake_is_gone(run, second):
     assert b(run, "wrong", "2", "it had run them", *ORCH) == 0
     second(wrong())
     assert [(m["n"], m["times"]) for m in board.mistakes(run, board.read_events(run)[0])] == [(1, 1), (3, 2)]
+
+
+def test_an_answer_to_a_struck_mistake_says_who_struck_it_and_why(run, second, capsys):
+    started(run)
+    second(wrong())
+    assert b(run, "wrong", "1", "the brief exempts it", *ORCH) == 0
+    capsys.readouterr()
+    assert b(run, "answer", "1", "fixed", "--seat", "agent2") == 1
+    assert "mistake 1 was struck by orchestrator: the brief exempts it" in capsys.readouterr().err
 
 
 def test_a_new_session_hears_what_the_team_got_wrong_in_any_run(run, second, monkeypatch, capsys):

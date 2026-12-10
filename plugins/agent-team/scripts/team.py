@@ -223,6 +223,10 @@ class Refused(Exception):
     """The action was refused or a problem was found: exit 1."""
 
 
+class LockHeld(Refused):
+    """Another sender held a pane's lock for the whole wait."""
+
+
 # ---------------------------------------------------------------------------------------- roster
 
 
@@ -415,7 +419,7 @@ class Tmux:
         """Type the line; a busy claude pane queues it. Returns the note and False (no problem)."""
         empty_input(self, agent)
         self.type_line(agent.target, line, sleep)
-        return (" (queued, pane was busy)" if state == "busy" else ""), False
+        return (" (queued, not delivered: the pane was busy)" if state == "busy" else ""), False
 
 
 def cmux_base(var: str) -> list[str]:
@@ -560,7 +564,7 @@ class Cmux:
                 raise Refused(f"{agent.tab}: cmux message {short} failed: {why}")
             if state == "busy":
                 return (
-                    f" (cmux message {short}, {got}: it takes it at its next step)",
+                    f" (cmux message {short}, {got}, not delivered: it takes it at its next step)",
                     False,
                 )
             note = (
@@ -773,7 +777,7 @@ def pane_lock(run: Path, tab: str):
                 break
             except BlockingIOError:
                 if time.monotonic() >= deadline:
-                    raise Refused(
+                    raise LockHeld(
                         f"{tab}: another sender held the pane lock for {wait:g}s"
                     )
                 time.sleep(0.05)
@@ -841,9 +845,19 @@ def cmd_send(
     to_file = "\n" in message or len(message) > MAX_LINE
     if not to_file:
         check_line(f"[from {sender}] {message}", "message")
-    run, file = Path(args.run), None
+    run = Path(args.run)
     if sender not in HELPERS:  # a script has no prompt of its own, only the tab it was started from
         tmux.guard(agent)
+    try:
+        return locked_send(run, agent, tmux, args, sender, message, to_file, row, sleep)
+    except LockHeld as e:
+        return park(run, agent.tab, sender, message, str(e))
+
+
+def locked_send(run: Path, agent: Agent, tmux: Any, args: argparse.Namespace, sender: str, message: str,
+                to_file: bool, row: tuple[Any, ...], sleep: Callable[[float], None]) -> int:  # fmt: skip
+    """Send under the pane's lock, log it, and say how it went."""
+    file = None
     with pane_lock(run, agent.tab):
         # Claude Code takes a line during a turn (tmux queues it, a cmux message waits for its
         # next step); over cmux a busy codex takes a message when its turn stops. Others do not.
@@ -888,6 +902,37 @@ def cmd_send(
             raise TeamError(f"sent, but cannot log the message: {e}")
     print(f"sent to {agent.tab}{note}" + (f" via {file}" if file else ""))
     return UNSEEN if problem else 0
+
+
+def park(run: Path, tab: str, sender: str, message: str, why: str) -> int:
+    """The pane's lock stayed held: put the message in a file under msgs/, name it in a note on the
+    ticket the seat holds, and say it was queued, not delivered."""
+    import board  # it imports this module
+
+    msgs = run / "msgs"
+    try:
+        msgs.mkdir(parents=True, exist_ok=True)
+        file = msgs / f"{utc_stamp()}-{safe_name(tab)}-queued.md"
+        file.write_text(f"[from {sender}] {message}\n")
+    except OSError as e:
+        raise TeamError(f"{why}, and cannot write the message file: {e.strerror}")
+    held, text = None, f"message from {sender} not delivered (pane lock held): msgs/{file.name}"
+    try:
+        tickets = board.tickets_now(run)
+        mine = [t for t in tickets.values() if t["state"] == "taken" and t["seat"] == tab]
+        held = (mine[0] if mine else board.in_review(tickets).get(tab) or {}).get("id")
+        if held:
+            board.change(run, lambda _: [board.event(sender, "note", held, text=text)])
+    except (board.BoardError, pg.PgError, OSError, ValueError):  # the board cannot be written
+        held = None
+    try:
+        store.store_for(run).append_message({"utc": utc_stamp(), "from": sender, "to": tab,
+            "chars": len(message), "file": str(file.resolve()), "how": "queued, not delivered: pane lock held"})  # fmt: skip
+    except (OSError, pg.PgError) as e:
+        raise TeamError(f"queued in {file}, but cannot log the message: {e}")
+    print(f"queued, not delivered: {why}. The message is in {file}"
+          + (f", and a note on {held} names it." if held else "; tell the seat with `board note`."))  # fmt: skip
+    return UNSEEN
 
 
 def cmd_assign(
