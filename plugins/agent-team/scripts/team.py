@@ -63,9 +63,9 @@ instead, because a newline would submit early. Every send is appended to RUN_DIR
 
 assign gives a seat a ticket: it makes `board.py take`'s checks, prints the ticket's class and rung
 beside the seat's rung, clears the seat, and sends one message naming who is asking, the brief, the
-ticket (its title cut at a word), its skills (skills/roles.toml) and the seat's mistakes still
-unanswered, which the clear wiped from its context. The seat takes the ticket itself. A ticket with no
-class, a refused check or a busy seat sends nothing.
+ticket (its full title, class, repo and base), its skills (skills/roles.toml) and the seat's
+mistakes still unanswered, which the clear wiped from its context. The seat takes the ticket itself.
+A ticket with no class, a refused check or a busy seat sends nothing.
 
 send --log EVENT also writes the message's logbook row, under the sender's name; a message that is
 not sent is not logged, and a row that could not be written stops the send.

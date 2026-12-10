@@ -70,13 +70,14 @@ def opened(tool: str, given: dict[str, Any], cwd: str = "", located: Located | N
         line = str(given.get("command") or "")
         commands = located(line, cwd) if located else ((w, Path(cwd)) for w, _ in simple_commands(line))
         loops: dict[str, list[str]] = {}  # a `for` loop's variable -> the words it takes
-        inside: list[str] = []  # the variables of the loops still open, innermost last
+        inside: list[str | None] = []  # each loop still open, innermost last: its variable, if a for-in
         for w, at in commands:
-            if w[0] == "for" and w[2:3] == ["in"]:
-                loops[w[1]] = w[3:]
-                inside.append(w[1])
-            elif w[0] == "done" and inside:  # after its loop, the variable keeps the last word
-                var = inside.pop()
+            if w[0] in ("for", "select", "while", "until"):  # every loop a `done` closes
+                literal = w[0] == "for" and w[2:3] == ["in"]
+                inside.append(w[1] if literal else None)
+                if literal:
+                    loops[w[1]] = w[3:]
+            elif w[0] == "done" and inside and (var := inside.pop()):  # after it, the last word stays
                 loops[var] = loops[var][-1:]
             elif Path(w[0]).name in READERS:
                 files += [(g, at) for f in w[1:] for g in looped(f, loops)]

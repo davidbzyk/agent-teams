@@ -47,10 +47,19 @@ def test_a_research_ticket_in_review_needs_no_pr(run, start):
     assert "Your ticket is T1" in start("agent2")
 
 
+def test_a_resumed_seat_that_never_read_its_skills_is_given_them_again(run, start):
+    b(run, "add", "work", "--class", "build", *ORCH)
+    b(run, "take", "T1", "--seat", "agent2")
+    again = start("agent2", "resume")  # the session ended before it opened any
+    assert "SKILL.md" in again and "You read your skills earlier" not in again
+
+
 def test_after_a_compaction_a_seat_is_given_the_counted_rules_not_every_skill(run, start):
     b(run, "add", "work", "--class", "build", *ORCH)
     b(run, "take", "T1", "--seat", "agent2")
     first = start("agent2")
+    for skill in board.wanted_skills(board.fold(board.read_events(run)[0]), "agent2"):  # it read them all
+        board.change(run, lambda _, s=skill: [board.event("agent2", "read", board.NO_TICKET, skill=s, session="s1")])
     assert "SKILL.md" in first and "Limits:" not in first
     for source in ("compact", "resume"):
         again = start("agent2", source)

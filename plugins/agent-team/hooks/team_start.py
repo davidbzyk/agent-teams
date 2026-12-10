@@ -14,6 +14,7 @@ from typing import Any
 
 import calls
 import board
+import holds
 import pg
 import roles
 import store
@@ -66,9 +67,11 @@ def main() -> int:
         lead = "The orchestrator leads this run: its messages are your assignments."
         wanted = roles.skills(t["class"]) if t else roles.table()["workers"]["everyone"]
         more = "" if t else "You hold no ticket: take none, not even one named before now, until `team assign` names you one.\n"
+    if call.source in ("resume", "compact"):  # the same session: only what it has not opened yet
+        wanted = holds.unread(events, seat, call.session, wanted)
     files = "\n".join(f"- {roles.SKILLS / s / 'SKILL.md'}" for s in wanted)
     wrong = "\n".join(f"- {line}" for line in board.lessons(events, seat))
-    if call.source in ("resume", "compact"):
+    if not wanted:
         read = f"You read your skills earlier in this session. The rules the second AI counts:\n{counted()}\n"
     else:
         read = (

@@ -536,6 +536,9 @@ def test_a_blank_or_missing_review_command_runs_the_built_in_review(
     "export B=/opt/agent-team/bin/board; cd wt && $B put T1",
     "B=/opt/agent-team/scripts/board.py; python3 $B take",
     "$BOARD show",
+    'B=/opt/agent-team/bin/board; env "$B" show',
+    "bash -c 'B=/opt/agent-team/bin/board; $B take T1'",
+    "B=/opt/agent-team/bin/board; eval '$B show'",
 ])  # fmt: skip
 def test_board_and_team_are_run_by_name_never_through_a_variable(run, monkeypatch, command):
     monkeypatch.setenv("BOARD", "/opt/agent-team/bin/board")
@@ -556,6 +559,8 @@ def test_other_variables_run_as_before(run, command):
     'printf "x\\n" >> "$TEAM_RUN/logbook.md"',
     "echo x | tee -a /var/runs/r/logbook.md",
     "cat > logbook.md <<'EOF'\nx\nEOF",
+    "bash -c 'echo x >> logbook.md'",
+    "timeout 5 tee -a logbook.md < note.txt",
 ])  # fmt: skip
 def test_the_logbook_is_written_only_through_team_log(run, command):
     got = guard(bash(command), run)

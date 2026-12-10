@@ -44,7 +44,7 @@ import calls
 import board
 import holds
 import pg
-from shell_commands import Command, Reader, Scope, expand, simple_commands
+from shell_commands import Scope, expand, followed, simple_commands
 
 SUBAGENT_TOOLS = {"Agent", "Task", "Workflow"}
 QUESTION_TOOLS = {"AskUserQuestion"}
@@ -85,7 +85,6 @@ DISKS = tuple(f"/dev/{d}" for d in ("disk", "rdisk", "sd", "nvme", "vd", "hd", "
 MERGE_VALUES = ("--repo", "--match-head-commit", "--body", "--body-file", "--subject", "--author-email")
 MERGE_SHORT_VALUES = "RbFtA"  # -R repo, -b body, -F body file, -t subject, -A author email
 TEAM_CLIS = {"board", "team", "board.py", "team.py"}
-ASSIGNED = re.compile(r"([A-Za-z_]\w*)=(.*)", re.DOTALL)  # NAME=value, as typed
 VARIABLE = re.compile(r"\$\{?([A-Za-z_]\w*)\}?")  # $NAME or ${NAME}, the whole word
 
 
@@ -338,16 +337,9 @@ def bypassed(text: str) -> str | None:
     """Why a command line goes around the team's own CLIs; None when it does not. This guard reads a
     command by its name, so `board` or `team` held in a variable is not seen, and the logbook is
     written only by `team log`."""
-    typed: list[Command] = []
-    Reader(text, typed, count()).commands(())
     values: dict[str, str] = {}  # what each variable holds so far, in the order the commands run
-    for w, _ in typed:
-        sets = {m[1]: m[2] for word in w if (m := ASSIGNED.fullmatch(word))}
-        if len(sets) == len(w):  # an assignment, no command
-            values |= sets
-            continue
+    for w, _ in followed(text, (), count(), values):  # one at a time; past `env "$B"`, into `bash -c`
         run = w[:2] if Path(w[0]).name.startswith("python") else w[:1]  # or python3 $B
-        values |= sets  # `export B=...`: set from here on
         for m in filter(None, map(VARIABLE.fullmatch, run)):
             if any(Path(expand(p)).name in TEAM_CLIS for p in values.get(m[1], os.environ.get(m[1], "")).split()):
                 return "running `board` or `team` through a variable is refused: type `board` or `team` by name, as they are on PATH"

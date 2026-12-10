@@ -1677,18 +1677,24 @@ def test_a_runs_scope_holds_in_that_run_only(prun, tmp_path, capsys):
     assert b(later, "take", "T2", "--seat", "agent1") == 0  # the next run named none
 
 
-def by_branch(monkeypatch, prs: dict) -> list:
+def pr(number: int, head_repo: str = "acme/app", head: str = "abc") -> dict:
+    """One open PR's node as BRANCH_PR reads it: its number, the repo its branch is in, its head commit."""
+    return {"number": number, "headRepository": {"nameWithOwner": head_repo}, "headRefOid": head}
+
+
+def by_branch(monkeypatch, prs: dict, origin: str = "acme/app") -> list:
     """Answer board.gh_graphql's question for a branch's open PRs as GitHub does: `prs` maps a branch
-    to its PR's number, or to its PRs' nodes."""
+    to its PR's number, or to its PRs' nodes. Each question is kept as (branch, repo asked)."""
     asked = []
 
     def fake(variables: dict, cwd: str | None, repo: str | None, query: str = board.PR_QUERY) -> dict:
-        asked.append(variables["branch"])
+        asked.append((variables["branch"], repo))
         got = prs.get(variables["branch"], [])
-        nodes = [{"number": got, "isCrossRepository": False, "headRefOid": "abc"}] if isinstance(got, int) else got
+        nodes = [pr(got)] if isinstance(got, int) else got
         return {"data": {"repository": {"pullRequests": {"nodes": nodes}}}}
 
     monkeypatch.setattr(board, "gh_graphql", fake)
+    monkeypatch.setattr(board, "slug", lambda path: origin)  # the repo the worktree pushes to
     # a ticket with a branch has its worktree checked out at abc, its branch's tip left at old, and
     # nothing left running in it
     monkeypatch.setattr(board, "workdir", lambda t: "/wt" if t["branch"] else None)
@@ -1697,13 +1703,16 @@ def by_branch(monkeypatch, prs: dict) -> list:
     return asked
 
 
-def test_a_pr_is_found_only_from_a_worktree_at_its_head(run, monkeypatch):
-    by_branch(monkeypatch, {"fix-a": [{"number": 12, "isCrossRepository": False, "headRefOid": "other"}]})
+def test_a_pr_is_found_only_from_a_worktree_at_its_head_and_the_refusal_says_why(run, monkeypatch, capsys):
+    by_branch(monkeypatch, {"fix-a": [pr(12, head="other")]})
     b(run, "add", "one", "--branch", "fix-a", "--seat", "user")
     b(run, "take", "T1", "--seat", "agent1")
+    capsys.readouterr()
     assert b(run, "put", "T1", "--seat", "agent1") == 1  # its head is not this worktree's commit
+    assert "PR #12 from fix-a is not at your worktree's commit abc: push it" in capsys.readouterr().err
     monkeypatch.setattr(board, "workdir", lambda t: None)
     assert b(run, "put", "T1", "--seat", "agent1") == 1  # no worktree, so no commit to match
+    assert "no worktree on this machine" in capsys.readouterr().err
     assert tickets(run)["T1"]["pr"] is None
 
 
@@ -1728,12 +1737,11 @@ def test_a_ticket_goes_to_review_with_its_pr(run, monkeypatch, capsys):
     assert b(run, "put", "T3", "--done", "--seat", "agent1") == 0  # nothing to merge
     b(run, "take", "T4", "--seat", "agent4")
     assert b(run, "put", "T4", "--seat", "agent4") == 0  # a research ticket builds nothing
-    assert asked == ["fix-a", "fix-c"]
+    assert asked == [("fix-a", None), ("fix-c", None)]
 
 
 def test_a_fork_pr_from_a_branch_of_the_same_name_is_not_taken(run, monkeypatch):
-    fork = {"number": 99, "isCrossRepository": True, "headRefOid": "bad"}
-    ours = {"number": 12, "isCrossRepository": False, "headRefOid": "abc"}
+    fork, ours = pr(99, "stranger/app"), pr(12)  # the same branch name and commit, from someone's fork
     by_branch(monkeypatch, {"fix-a": [fork], "fix-b": [fork, ours]})
     b(run, "add", "one", "--branch", "fix-a", "--seat", "user")
     b(run, "add", "two", "--branch", "fix-b", "--seat", "user")
@@ -1741,6 +1749,23 @@ def test_a_fork_pr_from_a_branch_of_the_same_name_is_not_taken(run, monkeypatch)
     b(run, "take", "T2", "--seat", "agent4")
     assert b(run, "put", "T1", "--seat", "agent1") == 1 and tickets(run)["T1"]["pr"] is None
     assert b(run, "put", "T2", "--seat", "agent4") == 0 and tickets(run)["T2"]["pr"] == 12
+
+
+def test_a_pr_from_the_tickets_own_fork_is_found_on_the_repo_it_names(run, monkeypatch):
+    asked = by_branch(monkeypatch, {"fix-a": [pr(31, "me/app")]}, origin="me/app")  # pushed to a fork
+    b(run, "add", "one", "--branch", "fix-a", "--repo", "acme/app", "--class", "build", "--seat", "orchestrator")
+    b(run, "take", "T1", "--seat", "agent1")
+    assert b(run, "put", "T1", "--seat", "agent1") == 0 and tickets(run)["T1"]["pr"] == 31
+    assert asked == [("fix-a", "acme/app")]  # its PR is on the repo it names, not on the fork
+
+
+def test_two_prs_from_one_branch_at_its_commit_are_named_not_guessed(run, monkeypatch, capsys):
+    by_branch(monkeypatch, {"fix-a": [pr(12), pr(13)]})  # one branch, opened against two bases
+    b(run, "add", "one", "--branch", "fix-a", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    capsys.readouterr()
+    assert b(run, "put", "T1", "--seat", "agent1") == 1 and tickets(run)["T1"]["pr"] is None
+    assert "2 open PRs come from fix-a at this commit" in capsys.readouterr().err
 
 
 def test_put_on_a_blocked_ticket_names_reopen(run, capsys):

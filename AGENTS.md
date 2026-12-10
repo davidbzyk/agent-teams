@@ -13,7 +13,8 @@ Rules for any coding agent working in this repository. One sentence per rule; re
 7. Add a cap (a limit on size, count, length or rate) only for a measured incident, named with its date beside the constant.
 8. Add a new gate, check or refusal to a launcher, push or merge only when the maintainer asked for it.
 9. No script or server holds team data in memory across requests: it reads the record that owns the data (the run's Postgres rows or its files) each time.
-10. Shipped files stay personal-detail-free: lineups, docs and tests use `~`, `<repo>` or an example name in place of hostnames, tailnet names, home paths and private repo names.
+10. Before a change or a review fix, list every caller of what it changes, every doc or skill that describes it, and each case its inputs can take (a fork, no worktree, a moved `HEAD`, dash as `/bin/sh`), and check each one; a second finding in one function means redesigning that function whole.
+11. Shipped files stay personal-detail-free: lineups, docs and tests use `~`, `<repo>` or an example name in place of hostnames, tailnet names, home paths and private repo names.
 
 ## Tests
 

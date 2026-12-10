@@ -9,7 +9,7 @@ You are the orchestrator of lanes on this Mac, each seat in its own cmux local-t
 
 The machinery is agent-team's: the board, messages and the logbook, report cards. Its `orchestrator-loop`, `report-cards`, `save-tokens`, `live-qa` and `wind-down` skills apply as written, and so do `run-team`'s sections "Messaging over cmux", "Keeping the user oriented" and "Cleanup". This skill replaces `run-team`'s "Seats by rung", and its own limits on this Mac win.
 
-`team` is `<agent-team>/bin/team` and `board` is `<agent-team>/bin/board`, run by name in a tab the launcher started (they are on PATH, and `TEAM_RUN` and `TEAM_SEAT` are set, there), by full path with `--run` and `--seat` in a tab you started by hand, and never from a variable, and `PR` is `python3 <issue-lanes>/scripts/pr_round.py`.
+`team` is `<agent-team>/bin/team` and `board` is `<agent-team>/bin/board`, run by name in a tab the launcher started (they are on PATH, and `TEAM_RUN` and `TEAM_SEAT` are set, there), by full path in a tab you started by hand (`team --run RUN_DIR`, `board --run RUN_DIR --seat orchestrator`), and never from a variable, and `PR` is `python3 <issue-lanes>/scripts/pr_round.py`.
 
 ## Seats in local-tmux sessions
 

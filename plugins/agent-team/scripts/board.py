@@ -319,7 +319,7 @@ PR_QUERY = (  # one line: gh passes it as a field
 )
 BRANCH_PR = (  # one line: gh passes it as a field
     "query($owner: String!, $name: String!, $branch: String!) { repository(owner: $owner, name: $name) {"
-    " pullRequests(headRefName: $branch, states: OPEN, first: 100) { nodes { number isCrossRepository headRefOid } } } }"
+    " pullRequests(headRefName: $branch, states: OPEN, first: 100) { nodes { number headRepository { nameWithOwner } headRefOid } } } }"
 )
 
 
@@ -1825,12 +1825,11 @@ def cmd_put(run: Path, args: argparse.Namespace) -> int:
     if args.done:
         must_have_run(run, seat, held, args.pr or held["pr"])
     elif up and args.pr is None and not held["pr"] and held["class"] not in NOT_RUN:
-        branch, args.pr = branch_pr(held)
+        args.pr, why = branch_pr(held)
         if args.pr is None:
-            found = f" (no open PR from branch {branch} was found on GitHub)" if branch else ""
             raise Refused(
-                f"{held['id']} goes to review with its PR{found}: `board put {held['id']} --pr <number>`,"
-                " or --done when there is nothing to merge"
+                f"{held['id']} goes to review with its PR, and none was taken ({why}):"
+                f" `board put {held['id']} --pr <number>`, or --done when there is nothing to merge"
             )
 
     def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
@@ -1971,23 +1970,33 @@ def workdir(t: dict[str, Any]) -> str | None:
     return t["worktree"] if t["worktree"] and Path(t["worktree"]).is_dir() else None
 
 
-def branch_pr(t: dict[str, Any]) -> tuple[str | None, int | None]:
-    """Ticket `t`'s branch (recorded, else checked out in its worktree) and the number of its open PR
-    on GitHub: the one PR from that branch of this repo (a fork's of the same name is not ours) at the
-    worktree's commit. With no worktree there is no commit to match, so no PR is found."""
+def branch_pr(t: dict[str, Any]) -> tuple[int | None, str]:
+    """The number of ticket `t`'s open PR, else None and why none was taken. It is asked of the repo
+    the ticket names, else of its worktree's origin, and taken only when exactly one PR comes from the
+    ticket's branch (recorded, else checked out) in the repo that worktree pushes to, at its HEAD."""
     wd = workdir(t)
-    branch = t["branch"] or ((ask(["git", "-C", wd, "symbolic-ref", "--short", "HEAD"]) or "").strip() if wd else "")
-    head = (ask(["git", "-C", wd, "rev-parse", "HEAD"]) or "").strip() if wd and branch else ""  # what is checked out
-    if not head:
-        return branch or None, None
+    if wd is None:
+        return None, "it has no worktree on this machine to match a PR's commit against"
+    branch = t["branch"] or (ask(["git", "-C", wd, "symbolic-ref", "--short", "HEAD"]) or "").strip()
+    head = (ask(["git", "-C", wd, "rev-parse", "HEAD"]) or "").strip()  # what is checked out
+    pushed = slug(wd)  # the ticket's repo, or the fork its PR comes from
+    if not (branch and head and pushed):
+        return None, f"its worktree {wd} has no branch, commit or origin remote to match a PR by"
     try:
-        got = gh_graphql({"branch": branch}, wd, None, BRANCH_PR)
-    except BoardError:
-        return branch, None
+        got = gh_graphql({"branch": branch}, wd, t["repo"], BRANCH_PR)
+    except BoardError as e:
+        return None, f"GitHub was not answered: {e}"
     nodes = (((got.get("data") or {}).get("repository") or {}).get("pullRequests") or {}).get("nodes") or []
     # the base is not checked: a stacked ticket's PR targets its parent's branch, and `ready` prints the base
-    ours = [n for n in nodes if not n.get("isCrossRepository") and n.get("headRefOid") == head]
-    return branch, ours[0]["number"] if len(ours) == 1 else None
+    mine = [n for n in nodes if (n.get("headRepository") or {}).get("nameWithOwner") == pushed]
+    at = [n for n in mine if n.get("headRefOid") == head]
+    if len(at) == 1:
+        return at[0]["number"], ""
+    if at:
+        return None, f"{len(at)} open PRs come from {branch} at this commit"
+    if mine:
+        return None, f"PR #{mine[0]['number']} from {branch} is not at your worktree's commit {head[:7]}: push it"
+    return None, f"no open PR from branch {branch} of {pushed} was found on GitHub"
 
 
 def gh_graphql(

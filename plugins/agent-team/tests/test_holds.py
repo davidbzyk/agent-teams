@@ -131,6 +131,9 @@ def test_a_loop_over_literal_skill_paths_reads_each():
     assert holds.opened("Bash", after, "/", team_guard.located) == ["everyone/wind-down"]  # its last word only
     nested = {"command": f'for d in {one}; do for f in seat-basics wind-down; do cat "$d/$f/SKILL.md"; done; done'}
     assert holds.opened("Bash", nested, "/", team_guard.located) == ["everyone/seat-basics", "everyone/wind-down"]
+    for inner in ("while false; do :; done", "until true; do :; done", "for ((i = 0; i < 1; i++)); do :; done"):
+        line = {"command": f'cd {one} && for d in seat-basics wind-down; do {inner}; cat "$d/SKILL.md"; done'}
+        assert holds.opened("Bash", line, "/", team_guard.located) == ["everyone/seat-basics", "everyone/wind-down"]
 
 
 def test_a_repos_own_skill_of_a_skills_name_is_not_that_skill(tmp_path):
