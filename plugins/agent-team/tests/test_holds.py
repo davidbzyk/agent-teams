@@ -396,6 +396,22 @@ def test_a_session_is_told_its_seat_its_skills_and_its_ticket(run, monkeypatch, 
         assert out["hookEventName"] == "SessionStart" and says in out["additionalContext"]
 
 
+def test_a_ticket_in_review_from_an_earlier_run_is_not_named(run):
+    started(run, pr=7)
+    events = [{**e, "run_id": "earlier"} for e in board.read_events(run)[0]]
+    assert team_start.ticket(events, "agent2", "earlier")["id"] == "T1"
+    assert team_start.ticket(events, "agent2", "now") is None
+
+
+def test_a_seat_is_told_its_own_cli_hooks_do_not_bind(run, monkeypatch, capsys):
+    monkeypatch.setenv("TEAM_RUN", str(run))
+    monkeypatch.setenv("TEAM_SEAT", "agent2")
+    monkeypatch.setattr(sys, "stdin", io.StringIO("{}"))
+    team_start.main()
+    said = json.loads(capsys.readouterr().out)["hookSpecificOutput"]["additionalContext"]
+    assert "Hooks from your own CLI setup" in said and "do not bind in a team run" in said
+
+
 @pytest.mark.skipif(not shutil.which("node"), reason="Pi's extension runs in Node")
 def test_pi_keeps_a_hidden_result_larger_than_a_mebibyte_whole(tmp_path):
     (tmp_path / "pi.ts").write_bytes((PLUGIN / "hooks" / "pi.ts").read_bytes())
