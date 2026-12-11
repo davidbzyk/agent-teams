@@ -258,6 +258,7 @@ OP_TEXT = {
     "clear": "clear on GitHub",
     "pinged": "orchestrator told a PR is clear",
     "scope": "named this run's tickets",
+    "resume": "picked up in this run",
 }
 NO_TICKET = "-"  # the id of an event about a seat
 
@@ -1462,6 +1463,11 @@ def cmd_take(run: Path, args: argparse.Namespace) -> int:
     now_ = tickets_now(run)
     # the ticket take would start, so a PR it carries on with passes the gate in both forms
     want = now_.get(args.id) if args.id else first_free(run, seat, now_)
+    held = want and (want["seat"] if want["state"] == "taken" else want["owner"] if want["state"] == "review" else None)
+    if held == seat and want["id"] not in run_tickets(read_events(run)[0], store.store_for(run).run_id):
+        # its own ticket from an earlier run: this run picks it up, its state as it was
+        change(run, lambda _: [event(seat, "resume", want["id"])])
+        return print_taken(run, seat, want["id"])
     if want and want["state"] == "taken" and want["seat"] == seat:  # it has it already: what take prints
         return print_taken(run, seat, want["id"])
     before_take(run, seat, want)
@@ -2931,7 +2937,7 @@ def ours(e: dict[str, Any], run_id: str | None) -> bool:
     return run_id is None or e.get("run_id") == run_id
 
 
-GIVEN = ("add", "take", "reassign", "reopen")  # how a ticket comes to a run
+GIVEN = ("add", "take", "reassign", "reopen", "resume")  # how a ticket comes to a run
 
 
 def run_tickets(events: list[dict[str, Any]], run_id: str | None) -> dict[str, dict[str, Any]]:

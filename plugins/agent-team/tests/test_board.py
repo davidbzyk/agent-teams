@@ -1287,6 +1287,27 @@ def test_a_seat_not_in_the_roster_cannot_comment(prun, capsys):
     assert "is not in the run's roster" in capsys.readouterr().err
 
 
+def test_a_seat_that_takes_its_own_ticket_from_an_earlier_run_picks_it_up_for_this_run(prun, tmp_path, pg_dsn):
+    """A ticket a seat still holds, or has in review, from an earlier run on the team's store is
+    history to a new run until that seat takes it again; then the new run has it, its state as it was."""
+    import store
+
+    assert b(prun, "take", "T1", "--seat", "agent1") == 0
+    assert b(prun, "take", "T2", "--seat", "agent4") == 0
+    assert b(prun, "put", "T2", "--pr", "7", "--seat", "agent4") == 0
+    later = tmp_path / "later"
+    store.new_run(later, pg_dsn, "mac", "later", tmp_path / "mac.lock").write_roster(ROSTER)
+
+    def has() -> dict[str, str]:
+        return {k: t["state"] for k, t in board.run_tickets(board.read_events(later)[0], "later").items()}
+
+    assert has() == {}
+    assert b(later, "take", "T1", "--seat", "agent1") == 0
+    assert b(later, "take", "T2", "--seat", "agent4") == 0
+    assert has() == {"T1": "taken", "T2": "review"}
+    assert set(board.run_tickets(board.read_events(prun)[0], "prun")) == set()  # the earlier run let them go
+
+
 def test_take_shows_the_tickets_comments(prun, capsys):
     b(prun, "--seat", "user", "comment", "T1", "Read the spec's last section\nthen start")
     capsys.readouterr()
