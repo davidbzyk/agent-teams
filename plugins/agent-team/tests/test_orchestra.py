@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import stat
 import subprocess
 import sys
@@ -871,15 +872,27 @@ def test_a_failed_create_stops_the_board_server_it_started(pg_env, capsys, monke
     monkeypatch.setenv("ORCHESTRA_BOARD_SERVER", "1")
     monkeypatch.setattr(orchestra, "CREATE_WAIT_S", 0)
     monkeypatch.setenv("FAKE_CMUX_DROPS", "9")
-    assert up(env, lineup=lineup) == 2
     url = f"http://127.0.0.1:{port}/"
-    for _ in range(50):  # the server exits on its SIGTERM
-        if orchestra.board_server.probe(url) is None:
-            break
-        import time
+    try:
+        assert up(env, lineup=lineup) == 2
+        for _ in range(50):  # the server exits on its SIGTERM
+            if orchestra.board_server.probe(url) is None:
+                break
+            import time
 
-        time.sleep(0.05)
-    assert orchestra.board_server.probe(url) is None
+            time.sleep(0.05)
+        assert orchestra.board_server.probe(url) is None
+    finally:
+        kill_board(url)
+
+
+def kill_board(url: str) -> None:
+    """Stop a board server a test left behind, whatever the code under test did."""
+    import signal
+
+    found = orchestra.board_server.probe(url)
+    if found:
+        os.kill(found["pid"], signal.SIGTERM)
 
 
 def test_a_failed_create_leaves_a_board_server_it_reused_running(pg_env, capsys, monkeypatch):
@@ -903,7 +916,7 @@ def test_a_failed_create_leaves_a_board_server_it_reused_running(pg_env, capsys,
         assert up(env, "--run", run.name, lineup=lineup) == 2
         assert orchestra.board_server.probe(url)["pid"] == before["pid"]
     finally:
-        orchestra.stop_board(url)
+        kill_board(url)
 
 
 def test_a_running_postgres_tab_keeps_its_model(pg_env, capsys):
