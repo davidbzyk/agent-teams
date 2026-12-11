@@ -40,6 +40,7 @@ def home(tmp_path, monkeypatch, run):
         fake.chmod(0o755)
     monkeypatch.setenv("ORCHESTRA_CMUX", str(tmp_path / "cmux"))
     monkeypatch.setenv("TEAM_TMUX", str(tmp_path / "tmux"))
+    monkeypatch.setenv("LANES_TMUX", str(tmp_path / "tmux"))
     proj = h / ".claude/projects/-repo"
     (proj / "aaaaaaaa-lead/subagents").mkdir(parents=True)
     (proj / "aaaaaaaa-lead.jsonl").write_text('{"lead": 1}\n')
@@ -145,39 +146,63 @@ def test_end_saves_only_the_runs_sessions_as_a_lane_run_and_closes_the_workspace
     assert not list((tmp_path / "saved").glob(".unchecked-*"))
 
 
-def tmux_team(run, tmp_path, monkeypatch, lane1_run):
+def tmux_team(run, tmp_path, monkeypatch, lane1_run, targets=("orchestrator", "lane1"), panes_fail=False, no_server=False):
     """A tmux roster of two seats and its lanes' cmux workspace; tmux says which run made each
-    seat's session (its @team-run)."""
+    seat's session (its @team-run), or fails to answer. What tmux and cmux were told to close."""
     sock = tmp_path / "server.sock"
     sock.touch()
     panes = f"orchestrator\t%%1\t100\t{run}\nlane1\t%%2\t100\t{lane1_run}\n"  # printf: %% is a %
-    (tmp_path / "tmux").write_text(FAKE.format(log=tmp_path / "tmux.log", tail=f"case \"$*\" in *list-panes*) printf '{panes}';; esac\n"))
-    monkeypatch.setenv("LANES_TMUX", str(tmp_path / "tmux"))
+    listing = "exit 1" if panes_fail else f"printf '{panes}'"
+    dead = f'echo "no server running on {sock}" >&2; exit 1'  # its server is gone, the socket file left behind
+    tail = dead if no_server else f"case \"$*\" in *list-panes*) {listing};; esac"
+    (tmp_path / "tmux").write_text(FAKE.format(log=tmp_path / "tmux.log", tail=tail + "\n"))
     tree = {"windows": [{"workspaces": [{"title": "Issue Lanes", "id": "LANES-1", "ref": "workspace:9"}]}]}
     (tmp_path / "cmux").write_text(FAKE.format(log=tmp_path / "cmux.log", tail=f"""case "$1" in tree) echo '{json.dumps(tree)}';; close-workspace) case "$*" in *--force*) ;; *) exit 1;; esac;; esac\n"""))
+    seat = {"orchestrator": {"role": "orchestrator", "command": "claude"}, "lane1": {"command": "codex"}}
     roster = {"transport": "tmux", "tmux_socket": str(sock),
-              "agents": {"orchestrator": {"tab_title": "orchestrator", "role": "orchestrator",
-                                          "tmux_target": "orchestrator", "command": "claude"},
-                         "lane1": {"tab_title": "lane1", "tmux_target": "lane1", "command": "codex"}},
+              "agents": {tab: {"tab_title": tab, "tmux_session": tab, "tmux_target": target, **seat[tab]}
+                         for tab, target in zip(seat, targets)},
               "lanes_workspace": "Issue Lanes"}  # fmt: skip
     (run / "agents.json").write_text(json.dumps(roster))
-    assert team.main(["--run", str(run), "end"]) == 0
-    kills = [c.split()[-1] for c in (tmp_path / "tmux.log").read_text().splitlines() if "kill-pane" in c]
+    code = team.main(["--run", str(run), "end"])
+    kills = [c.split(" ", 2)[2] for c in (tmp_path / "tmux.log").read_text().splitlines() if " kill" in c]  # past -S <socket>
     cmux = tmp_path / "cmux.log"
     closes = [c for c in (cmux.read_text() if cmux.exists() else "").splitlines() if c.startswith("close")]
-    return kills, closes
+    return code, kills, closes
 
 
-def test_end_closes_a_tmux_rosters_seats_pane_by_pane(home, run, tmp_path, monkeypatch):
-    kills, closes = tmux_team(run, tmp_path, monkeypatch, lane1_run=run)
-    assert kills == ["orchestrator", "lane1"]
+def test_end_closes_a_tmux_rosters_seats_session_by_session(home, run, tmp_path, monkeypatch):
+    code, kills, closes = tmux_team(run, tmp_path, monkeypatch, lane1_run=run)
+    assert code == 0
+    assert kills == ["kill-session -t =orchestrator", "kill-session -t =lane1"]  # = : never lane10 for lane1
     assert closes == ["close-workspace --workspace LANES-1 --force"]  # the lanes' cmux tabs too
 
 
+def test_a_server_seat_is_closed_with_every_window_it_opened(home, run, tmp_path, monkeypatch):
+    # the server records a seat's pane; the seat may have opened more windows in its session
+    code, kills, _ = tmux_team(run, tmp_path, monkeypatch, lane1_run=run, targets=("%1", "%2"))
+    assert code == 0
+    assert kills == ["kill-session -t %1", "kill-session -t %2"]  # each pane's whole session
+
+
 def test_end_leaves_a_seat_whose_session_a_later_run_has_taken(home, run, tmp_path, monkeypatch):
-    kills, closes = tmux_team(run, tmp_path, monkeypatch, lane1_run=tmp_path / "later")
-    assert kills == ["orchestrator"]
+    code, kills, closes = tmux_team(run, tmp_path, monkeypatch, lane1_run=tmp_path / "later")
+    assert kills == ["kill-session -t =orchestrator"]
     assert closes == []  # the lanes' workspace holds the later run's seat
+
+
+def test_seats_of_a_tmux_with_no_server_are_closed_and_so_is_their_workspace(home, run, tmp_path, monkeypatch):
+    code, kills, closes = tmux_team(run, tmp_path, monkeypatch, lane1_run=run, no_server=True)
+    assert code == 0 and kills == []  # nothing runs there
+    assert closes == ["close-workspace --workspace LANES-1 --force"]
+
+
+def test_seats_tmux_cannot_list_are_named_as_maybe_open_and_their_workspace_stays(home, run, tmp_path, monkeypatch):
+    code, kills, closes = tmux_team(run, tmp_path, monkeypatch, lane1_run=run, panes_fail=True)
+    assert code == 1 and kills == [] and closes == []  # whose seats run there is unknown
+    (meta,) = saved_runs(tmp_path)
+    left = json.loads(meta.read_text())["not_closed"]
+    assert [ln.split(":")[0] for ln in left] == ["tmux seat orchestrator", "tmux seat lane1"]
 
 
 def test_a_copy_that_does_not_match_what_was_read_is_not_saved(home, run, tmp_path, monkeypatch, capsys):
@@ -275,6 +300,7 @@ def test_a_postgres_run_saves_its_board_rows_and_its_sessions(tmp_path, monkeypa
     (tmp_path / "tmux").write_text(FAKE.format(log=tmp_path / "tmux.log", tail=""))
     (tmp_path / "tmux").chmod(0o755)
     monkeypatch.setenv("TEAM_TMUX", str(tmp_path / "tmux"))
+    monkeypatch.setenv("LANES_TMUX", str(tmp_path / "tmux"))
     log = h / ".claude/projects/-repo/dddddddd-lead.jsonl"
     log.parent.mkdir(parents=True)
     log.write_text('{"lead": 1}\n')
@@ -332,6 +358,38 @@ def test_seats_left_open_are_named_in_the_saved_run(home, run, tmp_path):
     (meta,) = saved_runs(tmp_path)
     (why,) = json.loads(meta.read_text())["not_closed"]
     assert "other-mac" in why
+
+
+@pytest.mark.parametrize("later_ended", [False, True])
+def test_a_workspace_a_later_run_started_in_is_closed_only_once_that_run_ended(home, run, tmp_path, later_ended):
+    data = json.loads((run / "agents.json").read_text())
+    (run / "agents.json").write_text(json.dumps({**data, "workspace_id": "WS-1"}))
+    later = tmp_path / "later"
+    later.mkdir()
+    (later / "agents.json").write_text(json.dumps({**data, "run": "later", "workspace_id": "WS-1"}))
+    if later_ended:
+        (later / "ended").touch()
+    code = team.main(["--run", str(run), "end"])
+    cmux = tmp_path / "cmux.log"
+    closes = [c for c in (cmux.read_text() if cmux.exists() else "").splitlines() if c.startswith("close")]
+    (meta,) = saved_runs(tmp_path)
+    left = json.loads(meta.read_text())["not_closed"]
+    if later_ended:
+        assert code == 0 and closes == ["close-workspace --workspace WS-1 --force"] and left == []
+    else:
+        assert code == 1 and closes == []  # its seats are the later run's now
+        assert "later" in left[0]
+
+
+def test_a_run_whose_roster_is_a_list_of_seats_is_saved_with_them(home, run, tmp_path):
+    data = json.loads((run / "agents.json").read_text())
+    seats = [{**{k: v for k, v in a.items() if k != "surface"}, "tmux_target": a["tab_title"]} for a in data["agents"].values()]
+    (run / "agents.json").write_text(json.dumps(seats))  # team.parse_roster's other shape: tmux seats, socket "default"
+    assert team.main(["--run", str(run), "end"]) == 0
+    (meta,) = saved_runs(tmp_path)
+    seats = {s["seat"]: s for s in json.loads(meta.read_text())["seats"]}
+    assert seats["orchestrator"]["cli"] == "claude" and seats["orchestrator"]["model"] == "opus"
+    assert seats["orchestrator"]["sessions"][0]["id"] == "aaaaaaaa-lead"
 
 
 def test_a_run_whose_seats_moved_to_a_later_run_is_still_saved(home, run, tmp_path):

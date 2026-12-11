@@ -94,9 +94,10 @@ class FileStore:
         except (OSError, ValueError):
             return None
 
-    def other_workspace_ids(self) -> set[str]:
-        """The cmux workspace ids that the rosters of the runs beside this one recorded."""
-        out: set[str] = set()
+    def other_workspaces(self) -> dict[str, list[Path]]:
+        """The cmux workspace ids that the rosters of the runs beside this one recorded, each with
+        the folders of the runs that recorded it."""
+        out: dict[str, list[Path]] = {}
         for path in self.run.parent.glob("*/agents.json"):
             if path.parent.name == self.run.name:
                 continue
@@ -105,7 +106,7 @@ class FileStore:
             except (OSError, ValueError, AttributeError):  # unreadable, or not an object
                 continue
             if wid:
-                out.add(wid)
+                out.setdefault(wid, []).append(path.parent)
         return out
 
     def append_message(self, entry: dict[str, Any]) -> None:
@@ -228,13 +229,17 @@ class PgStore:
             seats=json.dumps(seats, ensure_ascii=False),
         )
 
-    def other_workspace_ids(self) -> set[str]:
-        """The cmux workspace ids that the other runs of this team recorded."""
+    def other_workspaces(self) -> dict[str, list[Path]]:
+        """The cmux workspace ids that the other runs of this team recorded, each with the scratch
+        folders of the runs that recorded it."""
         got = self._rows(
-            "select roster->>'workspace_id' as wid from runs "
+            "select roster->>'workspace_id' as wid, scratch from runs "
             "where team = :'team' and id <> :'run' and roster->>'workspace_id' is not null"
         )
-        return {r["wid"] for r in got}
+        out: dict[str, list[Path]] = {}
+        for r in got:
+            out.setdefault(r["wid"], []).append(Path(r["scratch"]))
+        return out
 
     def append_message(self, entry: dict[str, Any]) -> None:
         self._run(

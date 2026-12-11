@@ -858,7 +858,7 @@ def live_reading(run: Path) -> tuple[dict[str, str] | None, bool]:
     found = [w for w in spaces if wid and w.get("id") == wid]
     taken: list[dict[str, Any]] = []
     if not found:
-        claimed = store.store_for(run).other_workspace_ids()
+        claimed = store.store_for(run).other_workspaces()
         taken = [w for w in spaces if w.get("id") in claimed]
         spaces = [w for w in spaces if w not in taken]
         found = [

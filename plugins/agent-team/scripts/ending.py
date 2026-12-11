@@ -144,8 +144,17 @@ def helpers(run: Path) -> list[int]:
     return out
 
 
-def close(run: Path, data: dict[str, Any]) -> list[str]:
-    """Stop the run's helpers and close its seats. What could not be closed, one line each."""
+def roster_of(data: Any) -> team.Roster | None:
+    """The run's roster (an object or a list of seats), or None when it holds no seat: they are a
+    later run's now, as a seat is on one run at a time. TeamError when it cannot be read."""
+    if not (data.get("agents") if isinstance(data, dict) else data):
+        return None
+    return team.parse_roster(data)
+
+
+def close(run: Path, st: Any, data: Any) -> list[str]:
+    """Stop the run's helpers and close what is still this run's; a seat or workspace that a later
+    run took is that run's to close. What this run had that may still be open, one line each."""
     left = []
     for pid in helpers(run):
         try:
@@ -154,29 +163,50 @@ def close(run: Path, data: dict[str, Any]) -> list[str]:
             pass
         except OSError as e:
             left.append(f"helper {pid}: {e}")
-    if not data.get("agents"):  # its seats are a later run's now (a seat is on one run at a time)
+    try:
+        roster = roster_of(data)
+    except team.TeamError as e:
+        return [*left, f"the seats: their roster cannot be read ({e})"]
+    if roster is None:
         return left
-    roster = team.parse_roster(data)
+    meta = data if isinstance(data, dict) else {}
     if roster.transport == "cmux" and not roster.ssh:
-        ws = data.get("workspace_id") or data.get("workspace")
+        ws = meta.get("workspace_id") or meta.get("workspace")
         try:
-            if ws:
+            # a run that started in this workspace after this one ended holds it now
+            later = [p for p in st.other_workspaces().get(str(ws), []) if not orchestra.ended(p)] if ws else []
+            if later:
+                left.append(f"cmux workspace {ws}: run {later[0].name} has it now, so it was left open")
+            elif ws:
                 orchestra.cmux("close-workspace", "--workspace", str(ws), "--force")  # its seats still run
-        except orchestra.OrchestraError as e:
+        except (orchestra.OrchestraError, pg.PgError) as e:
             left.append(f"cmux workspace {ws}: {e}")
     elif roster.transport == "tmux":
         tmux = team.Tmux(roster.socket)
-        # only a seat still this run's: a later run may have made a session of the same name
-        ours, others = board.tmux_seats(run, data)
-        for tab, target in (ours or {}).items():  # the seat's pane; its own session ends with its one pane
-            r = tmux.run("kill-pane", "-t", target)
-            if r.returncode != 0 and tmux.run("display-message", "-p", "-t", target, "#{pane_id}").returncode == 0:
-                left.append(f"tmux pane {target} ({tab}): {r.stderr.strip()}")
-        title = data.get("lanes_workspace")
+        ours, others = board.tmux_seats(run, {"tmux_socket": roster.socket})
         try:
-            ws = orchestra.find_workspace(orchestra.tree(), str(title)) if title and not others else None
-            if ws:
-                orchestra.cmux("close-workspace", "--workspace", str(ws.get("id") or ws.get("ref")), "--force")
+            gone = "/" in roster.socket and not Path(roster.socket).exists()
+            if ours is None and not gone:  # no tmux server there means nothing of this run runs there
+                err = tmux.run("list-sessions").stderr
+                gone = any(m in err for m in ("no server running", "error connecting to"))
+                if not gone:
+                    left += [f"tmux seat {a.tab}: tmux did not answer, so it may still be open" for a in roster.agents]
+            for tab, target in (ours or {}).items():
+                # the seat's whole session, as a seat may open more windows in it; a pane id finds its
+                # session, and = keeps a name from matching a longer one (lane1, lane10)
+                exact = target if target.startswith("%") else f"={target}"
+                r = tmux.run("kill-session", "-t", exact)
+                if r.returncode != 0 and tmux.run("has-session", "-t", exact).returncode == 0:
+                    left.append(f"tmux session of {tab} ({target}): {r.stderr.strip()}")
+        except team.TeamError as e:
+            left.append(f"tmux seats: {e}")
+            gone = False
+        title = meta.get("lanes_workspace")
+        try:
+            if title and not others and (ours is not None or gone):
+                ws = orchestra.find_workspace(orchestra.tree(), str(title))
+                if ws:
+                    orchestra.cmux("close-workspace", "--workspace", str(ws.get("id") or ws.get("ref")), "--force")
         except (orchestra.OrchestraError, team.TeamError) as e:
             left.append(f"cmux workspace {title}: {e}")
     else:  # cmux-tui, or seats on another Mac over cmux ssh
@@ -311,7 +341,7 @@ def cmd_end(run: Path) -> int:
     except (pg.PgError, OSError, ValueError) as e:
         tell(f"{run.name} could NOT be ended: its record cannot be read")
         raise team.TeamError(f"the run's record cannot be read: {e}")
-    left = close(run, data)
+    left = close(run, st, data)
     for x in left:
         say(run, f"team end: not closed: {x}")
     try:
@@ -340,7 +370,7 @@ def after_save(run: Path, dest: Path) -> None:
         say(run, f"team end: AGENT_TEAM_AFTER_SAVE exited {r.returncode}")
 
 
-def keep(run: Path, st: Any, data: dict[str, Any], left: list[str]) -> Path:
+def keep(run: Path, st: Any, data: Any, left: list[str]) -> Path:
     """Save the run, checked, in its lane's folder, with DONE written last; the folder it went to.
     The copy is made in a folder of its own beside the saved runs and moved into place in one rename,
     which a folder already there refuses; a copy that does not get there is removed."""
@@ -365,14 +395,18 @@ def keep(run: Path, st: Any, data: dict[str, Any], left: list[str]) -> Path:
         for piece in (name, leaf):  # each one folder under the root, never a way out of it
             if not piece or Path(piece).name != piece or piece in (".", ".."):
                 raise Kept(f"{piece!r} cannot name a folder of saved runs")
-        agents = data.get("agents") if isinstance(data.get("agents"), dict) else {}
-        seats = [{"seat": tab, "cli": a.get("cli") or (str(a.get("command") or "").split() or [""])[0],
-                  "model": a.get("model"), "sessions": logs.get(tab, [])}
-                 for tab, a in agents.items() if isinstance(a, dict)]  # fmt: skip
-        seats += [{"seat": tab, "cli": None, "model": None, "sessions": s} for tab, s in logs.items() if tab not in agents]
+        try:
+            roster = roster_of(data)
+        except team.TeamError:
+            roster = None
+        agents = roster.agents if roster else []
+        seats = [{"seat": a.tab, "cli": a.harness or None, "model": a.model or None, "sessions": logs.get(a.tab, [])}
+                 for a in agents]  # fmt: skip
+        seats += [{"seat": tab, "cli": None, "model": None, "sessions": s}
+                  for tab, s in logs.items() if tab not in {a.tab for a in agents}]  # fmt: skip
         info = {
             "workflow": name, "lane": name, "run": run.name, "session": lead,
-            "host": socket.gethostname().split(".")[0], "repo": data.get("dir"),
+            "host": socket.gethostname().split(".")[0], "repo": data.get("dir") if isinstance(data, dict) else None,
             "store": {"team": st.team, "run": st.run_id} if getattr(st, "pg", False) else None,
             "started_at": started_at(st), "saved_at": at.isoformat(timespec="seconds"), "seats": seats,
             "not_closed": left,  # what was still open when this was copied: its logs may have gone on
