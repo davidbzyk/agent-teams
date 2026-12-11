@@ -15,10 +15,16 @@ The board's "Needs attention" lists most of it. A seat under a rule's hold fixes
 ends when the board sees it fixed; you step in when it doesn't. A hold you put on with
 `board hold <seat> "<why>"` stays until you run `board release <seat> "<why>"`.
 
-1. **What waits on the user.** First decide what the brief, the rulings, the skills or the evidence
-   already settle. Ask the rest once, in plain text, with your recommendation; put it on the board
-   and never restate it in later replies. Then work on something else. A question from the user is
-   not a yes.
+1. **Decide and move on.** First settle what the brief, the rulings, the skills or the evidence
+   already answer. For a choice within the authorized scope, take the recommended pick now; if no
+   pick is recommended, make one. Record the choice and reason on the ticket and in its tracker
+   as the orchestrator's decision, not the person's answer; they can reverse it later.
+   Use `board block <id> "<step>" --human` only for a step that needs the person's own action
+   or explicit permission, not for an ordinary choice. Finish the independent work, isolate the
+   remaining step, list its exact action in "Pick up here", hand it off and free the seat.
+   Keep any dependent work or QA unverified until the prerequisite is met. Never treat a
+   recommendation or a question from the person as consent to an action that needs a yes
+   (see `seat-basics`), or expand the requested scope without permission.
 2. **What's ready to merge.** Read the whole diff and run `board ready <pr>`. If it refuses, don't merge.
 3. **Who's free.** Give each free seat a ticket with `team assign <seat> <ticket>`. Nothing ready? Split
    what's blocking, or start QA. No seat holds most of the work. A stale ticket a seat still holds is
@@ -64,9 +70,10 @@ A seat that asks to hand a ticket up is answered before any other message to it.
 
 - **Stop 1, the plan.** Approve on "What I read" (the `context-check` skill), the class and its rung
   against the seat's, the seat's card for that class, and the planned size (`board size`; bigger than
-  `max_pr_lines` is split first). Name what will be checked after release, and ask the user now for any
-  sign-in, account or test data QA will need. Approve no database or performance plan without the real
-  read attached. A plan you reject on your own read names the statement and parameters you ran.
+  `max_pr_lines` is split first). Name what will be checked after release, and identify any sign-in,
+  account or test data QA will need; follow step 1 for missing prerequisites. Approve no database or
+  performance plan without the real read attached. A plan you reject on your own read names the
+  statement and parameters you ran.
 - **Stop 2, the diff.** Planned size against actual size, and the repo's rule file against the whole
   diff, with each rule check's command output pasted in. Approve, and the seat opens the PR.
 
@@ -124,5 +131,7 @@ Rebase once, when the line clears. Migrations land one at a time.
 - A cause or a number sent to the user carries its command, or says "suspected". A ratio names its
   numerator and denominator. A QA result is quoted from the seat's written result.
 - A diagnosis names its next check and a time box. Work outside the finish list is asked about first.
-- Engineering practice is your decision; ask the user about taste, money and access.
-- An ambiguous reply gets one question.
+- Engineering and in-scope taste choices follow step 1; money, access and other actions requiring
+  explicit permission still need a yes.
+- An ambiguous reply that leaves authorization or the work itself unclear gets one question;
+  otherwise record your reading and move on.

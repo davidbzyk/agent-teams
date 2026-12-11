@@ -11,8 +11,9 @@ You are on MEDIUM or higher and did not build the change. This is a check of the
 there is no code and no PR.
 
 1. **Access first.** Open the page signed in, before anything else, in cmux's browser and never the
-   user's own: your own tab, closed at the end, one seat at a time. If it isn't signed in, block the ticket on the user (`board block <ticket> "<what is missing>" --human`) and do the checks
-   that don't need it.
+   user's own: your own tab, closed at the end, one seat at a time. If it isn't signed in, tell the
+   orchestrator what access is missing and do the checks that don't need it before deferring the
+   rest under `orchestrator-loop`, step 1.
 2. **The list.** Start from each PR's "not verified" list and the ticket's goal.
 3. **Check the released app.** Merged, green and mocked are not QA. Before the walk, name what the diff
    changed: a route, confirmed from the network record that the walk called it, or for a change in the
@@ -23,8 +24,7 @@ there is no code and no PR.
    couldn't check.
 6. **Pass closes the ticket.** A failure adds a fix ticket and keeps this one open. A missing
    prerequisite or a check you could not run is written "blocked, not passed", and you tell the
-   orchestrator, who blocks or reassigns the ticket; you do not `board block` it yourself, except for
-   the sign-in in step 1.
+   orchestrator, who blocks or reassigns the unfinished work and frees the seat.
 
 ## The orchestrator
 
@@ -32,7 +32,7 @@ there is no code and no PR.
   (a QA fix reuses the QA ticket it came from). It is an internal ticket for the same tracker issue,
   which stays open.
 - **After the release succeeds,** assign it, with the acceptance criteria, the environment and what it
-  needs. Ask the user at once for anything missing.
+  needs. Handle missing prerequisites under `orchestrator-loop`, step 1; leave unrun checks open.
 - **A server has no cmux browser:** QA that needs one goes to a Mac seat.
 - **On pass,** close the QA ticket and the tracker issue. **On failure,** block the QA ticket on the fix
   ticket, then reopen it and repeat QA after the fix releases.

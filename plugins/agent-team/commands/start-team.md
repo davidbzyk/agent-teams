@@ -41,7 +41,7 @@ The user's later comments on tickets reach you as `[from <seat>] <Name> commente
 
 **3. What they want from you now.** For example: start, keep going, just status, or merge when CI is clean. If their message says nothing, keep going with what the board says is next.
 
-If any one of these can't be worked out from their message and the files, ask them that one question, with your best guess as the recommendation.
+If any of these remain unclear, apply `orchestrator-loop`, step 1. Ask only for missing information needed to identify the work or team, or for actions requiring the person's permission.
 
 ## Where everything is
 
@@ -55,7 +55,7 @@ If any one of these can't be worked out from their message and the files, ask th
 2. `team send <seat> "ping: run <plugin>/bin/team send orchestrator pong --from <seat> --run '<RUN_DIR>'"` to every seat. Each send must report `delivered`, and every seat must answer. A seat that doesn't gets fixed before it gets work; the run-team skill says how.
 3. Fill `team.toml`'s tabs from the lineup's `rungs`: each step class lists every seat on its `rung`, one lane per seat, each seat on the one rung the lineup gives it (`docs/tiering.md`). Never fill tabs by model name. Set `merge_by` to what the user said (default: you merge once CI and reviews are clean). When picking up, check the run's `team.toml` against `<plugin>/templates/team-run/team.toml` and add what it lacks.
 4. Measure the machine (cores, load, memory) and `team log orchestrator "measured" "<numbers>"`.
-5. Put the work on the board: `board import-epic <spec folder>`, or `board add -` per item, in priority order, with the title on stdin as `docs/trackers.md` shows (a Linear issue adds `--id <ID>`). Open "Pick up here", one issue in the project being worked on (on GitHub, the master-list issue), or update it. Questions only the user can answer are tickets blocked with `--human`, each with your recommendation.
-6. Check QA can run, now: open the app signed in, in a tab of cmux's browser (never the user's own), and close it. Ask them for a missing sign-in, and for any test data QA will need.
+5. Put the work on the board: `board import-epic <spec folder>`, or `board add -` per item, in priority order, with the title on stdin as `docs/trackers.md` shows (a Linear issue adds `--id <ID>`). Open "Pick up here", one issue in the project being worked on (on GitHub, the master-list issue), or update it. Record and act on recommended choices; defer only steps needing the person under `orchestrator-loop`, step 1.
+6. Check QA can run, now: open the app signed in, in a tab of cmux's browser (never the user's own), and close it. Identify any missing sign-in or test data and handle it under `orchestrator-loop`, step 1.
 7. `team assign <seat> <ticket>` for the first seats (skill: `orchestrator-loop`).
 8. Tell the user the board's address (`http://127.0.0.1:8797/` for a Postgres run, also the `board` tab), who has what, and what you need from them.

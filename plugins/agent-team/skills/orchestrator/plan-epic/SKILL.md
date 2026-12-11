@@ -29,6 +29,9 @@ Run `E check <epic>` after every round of edits. Errors are fixed before the use
 
 ## 3. Questions and answers
 
+These rounds are for interactive planning. Once a team is running, resolve routine choices under
+`orchestrator-loop`, step 1 rather than waiting for another round.
+
 The user answers better from a recommendation than from an open question. Asked an open question, a user will often say they don't know how to answer and expect you to work it out from the conversation so far. So:
 
 1. **Settle what can be settled first.** Every open point that code, production logs or a cheap measurement can answer is answered before the user is asked anything. In one epic, 17 of 49 were settled this way. Mark each one `**Settled <date>, <how>:** <fact>` under Not verified. What is left needs a test, a production measure or a browser walk, and stays as that lane's first step.

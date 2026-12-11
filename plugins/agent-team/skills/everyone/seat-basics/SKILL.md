@@ -73,6 +73,9 @@ user's own browsers, and never your CLI's own browser or computer-use tools.
 
 ## Actions that need a yes
 
+In-scope choices follow `orchestrator-loop`, step 1; a recommendation never substitutes for
+permission. Work outside the requested scope needs a yes as well.
+
 Ask the orchestrator first, and wait: anything against a live system (a VM, a production or shared
 database, a deploy, a cloud resource), any paid run or paid check, anything destructive (deleting a
 branch, worktree, file or row you did not create), and anything that sends a message outside the
