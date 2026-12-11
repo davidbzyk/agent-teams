@@ -95,6 +95,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -382,6 +383,42 @@ def find_workspace(t: dict[str, Any], title: str) -> dict[str, Any] | None:
             f"{len(found)} workspaces are titled {title!r}; close or rename the extras"
         )
     return found[0] if found else None
+
+
+CREATE_TRIES = 3  # cmux closed the socket before replying to a create (2026-12-10, 19:54 and 20:06)
+CREATE_WAIT_S = 2.0  # how long cmux gets to show a workspace whose reply it dropped
+DROPPED = "Socket closed before reply"
+
+
+def create_workspace(title: str, workdir: Path, surfaces: list[dict[str, Any]]) -> None:
+    """Make the workspace with every tab in one call; when cmux drops the socket before its reply,
+    look for the workspace first (only the reply may be lost) and ask again only when it is not
+    there."""
+    for left in range(CREATE_TRIES - 1, -1, -1):
+        try:
+            cmux(
+                "workspace", "create", "--name", title, "--cwd", str(workdir),
+                "--layout", json.dumps({"pane": {"surfaces": surfaces}}), "--focus", "false",
+            )  # fmt: skip
+            return
+        except OrchestraError as e:
+            if DROPPED not in str(e) or not left:
+                raise
+        time.sleep(CREATE_WAIT_S)
+        if find_workspace(tree(), title):
+            return
+
+
+def stop_board(url: str) -> None:
+    try:
+        found = board_server.probe(url)
+    except board_server.ServerError:
+        return
+    if found:
+        try:
+            os.kill(found["pid"], signal.SIGTERM)
+        except ProcessLookupError:
+            pass
 
 
 def tabs_of(ws: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
@@ -1058,18 +1095,12 @@ def cmd_up(args: argparse.Namespace) -> int:
         ]
         if want_board:
             surfaces.append({"type": "browser", "name": BOARD_TAB, "url": url})
-        cmux(
-            "workspace",
-            "create",
-            "--name",
-            title,
-            "--cwd",
-            str(workdir),
-            "--layout",
-            json.dumps({"pane": {"surfaces": surfaces}}),
-            "--focus",
-            "false",
-        )
+        try:
+            create_workspace(title, workdir, surfaces)
+        except OrchestraError:
+            if serve:  # a failed launch leaves no board server holding the port
+                stop_board(url)
+            raise
         note = "created"
         made = find_workspace(tree(), title)
         if made:  # on record before the tabs settle, so no other run's watcher takes it by title
