@@ -80,10 +80,13 @@ text, or the line `esc to cancel`; grok a braille spinner line; cursor-agent a s
 text such as "Working tree clean" is not busy. A message holding a control character (C0 except tab
 and newline, DEL, C1, U+2028/9) is refused with exit 2, sender included. clear refuses a busy pane
 unless --force (cmux can take Antigravity's empty prompt for an open dialog, so a line goes there
-with cmux's own --force); send does too, except to a claude pane (tmux: Claude Code queues the typed line for
-after the current turn, and the output says "queued"; cmux: the message waits for its next step)
-and, over cmux, a codex pane. Both always refuse a missing pane, and hold RUN_DIR/locks/<tab>.lock across text, pause
-and Enter so two senders never interleave; they wait up to 60 s ($TEAM_LOCK_WAIT), then exit 1.
+with cmux's own --force). send never refuses a busy pane, since every harness queues what comes in
+during a turn: in a cmux workspace on this Mac, a claude pane, and a busy codex pane, get a cmux
+message that waits for its next step; any other pane (and every pane over tmux, cmux-tui or a cmux
+ssh tab) gets the line typed, which its CLI queues for after its current step, and the output says
+"queued" (cmux takes Antigravity's empty prompt, idle or busy, for an open dialog, so the line goes
+there with cmux's own --force; never over a draft). Both always refuse a missing pane, and hold RUN_DIR/locks/<tab>.lock across text, pause and Enter so two senders never interleave;
+they wait up to 60 s ($TEAM_LOCK_WAIT), then exit 1.
 
 tally reads RUN_DIR/ledger.jsonl, one row per assignment: round, dataset, step, tab, model, started,
 ended, outcome (pass|fail|escalated|abandoned; empty means still open), rework_rounds,
@@ -590,10 +593,13 @@ class Cmux:
                 )
             typed = f"cmux message {short} still queued when its turn ended, so "
         empty_input(self, agent)
+        # cmux takes agy's empty prompt, idle or mid-turn, for a dialog; a draft is never forced
         r = self.type_line(agent.target, line, sleep, force=self.empty_agy(agent))
         if r.returncode != 0:  # cmux refuses to type over a draft or into a dialog
             tail = (r.stderr or r.stdout or "").strip()[-200:]
             raise Refused(f"{agent.tab}: cmux would not type into its prompt: {tail}")
+        if state == "busy" and not typed:  # typed: a codex whose turn has ended, so it starts now
+            return " (queued, not delivered: it reads it after its current step)", False
         sleep(wait)
         if pane_state(self, agent) != "busy":
             return f" ({typed}typed, but it still looks idle: peek to check it started)", True
@@ -765,12 +771,12 @@ def check_line(text: str, what: str) -> None:
         raise TeamError(f"{what} holds control character U+{ord(m.group()):04X}")
 
 
-def check_pane(tmux: Tmux, agent: Agent, force: bool, queue_ok: bool = False) -> str:
-    """The pane's state. Missing is refused; busy too, unless forced or queue_ok."""
+def check_pane(tmux: Tmux, agent: Agent, force: bool) -> str:
+    """The pane's state. Missing is refused; busy too, unless forced."""
     state = pane_state(tmux, agent)
     if state == "missing":
         raise Refused(f"{agent.tab}: pane {agent.target} is missing")
-    if state == "busy" and not (force or queue_ok):
+    if state == "busy" and not force:
         raise Refused(f"{agent.tab}: busy; wait for its reply or pass --force")
     return state
 
@@ -875,12 +881,8 @@ def locked_send(run: Path, agent: Agent, tmux: Any, args: argparse.Namespace, se
     """Send under the pane's lock, log it, and say how it went."""
     file = None
     with pane_lock(run, agent.tab):
-        # Claude Code takes a line during a turn (tmux queues it, a cmux message waits for its
-        # next step); over cmux a busy codex takes a message when its turn stops. Others do not.
-        queue_ok = agent.harness == "claude" or (
-            isinstance(tmux, Cmux) and agent.harness == "codex"
-        )
-        state = check_pane(tmux, agent, args.force, queue_ok=queue_ok)
+        # every harness queues a message that comes during a turn, so only a missing pane is refused
+        state = check_pane(tmux, agent, force=True)
         try:
             if to_file:
                 msgs = run / "msgs"
@@ -1583,7 +1585,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="sender tab (default: $TEAM_FROM, then $TEAM_SEAT, then orchestrator)",
     )
     s.add_argument(
-        "--force", action="store_true", help="send even when the pane looks busy"
+        "--force", action="store_true", help="no longer needed: send never refuses a busy pane"
     )
     s.add_argument("--log", metavar="EVENT", help="also write it to the logbook, as this event")
     s.add_argument("--pr", help="with --log, the row's PR or spec number")

@@ -500,7 +500,14 @@ def test_a_line_goes_to_agys_empty_prompt_that_cmux_takes_for_a_dialog(env, caps
     ]
 
 
-@pytest.mark.parametrize("shown", [AGY_MENU, f"out\n{RULE}\n> a draft\n{RULE}\n{AGY_STATUS}\n"])
+@pytest.mark.parametrize(
+    "shown",
+    [
+        AGY_MENU,
+        f"out\n{RULE}\n> a draft\n{RULE}\n{AGY_STATUS}\n",
+        f"⣾  Reading file...\n{RULE}\n> a draft\n{RULE}\n{AGY_STATUS}\n",  # busy, with a draft
+    ],
+)
 def test_a_line_is_never_forced_over_agys_draft_or_menu(env, capsys, shown):
     agy_seat(env)
     screen(env, "surface:4", shown)
@@ -509,11 +516,16 @@ def test_a_line_is_never_forced_over_agys_draft_or_menu(env, capsys, shown):
     assert forced(env) == []
 
 
-def test_an_agy_seat_reading_a_file_is_busy(env, capsys):
+def test_a_busy_agy_seat_gets_the_line_forced_into_its_own_queue(env, capsys):
     agy_seat(env)
     screen(env, "surface:4", "⣾  Reading file...\n" + AGY_EMPTY.split("\n", 1)[1])
-    assert team(env, "send", "agy1", "hello") == 1
-    assert "busy" in capsys.readouterr().err and sent(env) == []
+    listed(env, "refuses", "surface:4")  # cmux takes agy's turn for an open dialog
+    assert team(env, "send", "agy1", "hello") == 0
+    assert "queued" in capsys.readouterr().out
+    assert sent(env) == [
+        ["send", "--surface", "surface:4", "--force", "--paste", "--", "[from orchestrator] hello"],
+        ["send-key", "--force", "--surface", "surface:4", "enter"],
+    ]
 
 
 # ---------------------------------------------------------------------------------- send --log

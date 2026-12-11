@@ -331,17 +331,16 @@ def test_send_message_from_stdin(env, monkeypatch):
 @pytest.mark.parametrize(
     "tab,target", [("agent4", "%27"), ("agent7", "%30"), ("agent10", "%33")]
 )
-def test_send_refuses_busy_non_claude_unless_forced(env, capsys, tab, target):
+def test_send_types_into_a_busy_non_claude_seat_for_its_own_queue(env, capsys, tab, target):
     pane(
         env,
         target,
         BUSY_BY[{"agent4": "codex", "agent7": "agy", "agent10": "grok"}[tab]],
     )
-    assert team(env, "send", tab, "hello") == 1
-    assert "busy" in capsys.readouterr().err
-    assert keys(env) == [] and not (env.run / "messages.jsonl").exists()
-    assert team(env, "send", tab, "hello", "--force") == 0
-    assert len(keys(env)) == 2
+    assert team(env, "send", tab, "hello", "--from", "agent2") == 0
+    assert "queued" in capsys.readouterr().out
+    assert [k[-1] for k in keys(env)] == ["[from agent2] hello", "Enter"]
+    assert (env.run / "messages.jsonl").exists()
 
 
 def test_send_to_busy_claude_is_queued(env, capsys):
