@@ -27,7 +27,7 @@ Your work comes from the board, one ticket at a time.
 - `board note <id> "<one line>"` at every step and at least every 15 minutes. Add `--branch`, `--worktree` and `--pr` as soon as they exist, so whoever takes it over can find your work. `--pr` moves the ticket to review.
 - `board handoff <id> "<state; what's left; next step>"` before you are cleared, held or moved.
 - `board put <id> --pr <n>` when the PR is up and its checks are green; then `board take` the next one. `board put <id> --done` when there is no PR.
-- `board drop <id> "<why>"` if you must stop; `board block <id> "<why>"` if you are stuck, with `--human` for a question only the user can answer.
+- `board drop <id> "<why>"` if you must stop; `board block <id> "<why>"` if you are stuck. For an in-scope choice, give the orchestrator your recommended pick to record and act on. Reserve `--human` for a step needing the person's own action or explicit permission; finish independent work, hand off the exact step to "Pick up here" and free the seat (`orchestrator-loop`, step 1).
 - `board add "<title>"` for new work you find. Don't start it.
 - Never change the board's record except with `board`.
 

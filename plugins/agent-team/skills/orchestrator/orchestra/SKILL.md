@@ -58,7 +58,8 @@ Seats, one ticket at a time:
 - `board note <id> "<what changed>" [--branch B] [--worktree PATH] [--pr N]`: at every step, and at least every 15 minutes. A seat with no event on its ticket for 20 minutes shows as quiet.
 - `board put <id> --pr N`: the PR is up and its checks are green. `--done` when there is no PR.
 - `board drop <id> "<why>"`: stop without finishing; the branch and worktree stay on the ticket.
-- `board block <id> "<why>" [--human]`: blocked, or a question for the user.
+- `board block <id> "<why>" [--human]`: blocked; use `--human` only for a step that needs the
+  person's own action or explicit permission (`orchestrator-loop`, step 1).
 - `board add "<title>"`: new work found along the way. Put it on the board; don't start it.
 
 The orchestrator:

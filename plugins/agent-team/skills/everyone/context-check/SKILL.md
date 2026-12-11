@@ -15,8 +15,10 @@ approval, and planning blind is a deduction (`no-context`).
    counts is a model, and the plan says so. No root cause and no dependency patch go into a plan until
    the real number is back; if you have no access, ask for it. Name what the user sees once the symptom
    state changes.
-5. **What's undecided:** anything the user would see or choose. Ask it now with
-   `board block <ticket> "<question; options; your recommendation>" --human`.
+5. **What's undecided:** name the options, your recommendation and why in the Stop 1 plan.
+   The orchestrator records the decision and moves on under `orchestrator-loop`, step 1; do not
+   block on an ordinary choice. Flag steps that require the person's own action or explicit
+   permission so only the remaining step is deferred, with no seat held.
 6. **What this waits on:** research or a PR that isn't finished means don't plan yet.
 7. **Each changed link or redirect:** name who sees the row, and check that the target admits them.
 

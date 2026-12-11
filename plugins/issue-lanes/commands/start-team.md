@@ -35,8 +35,8 @@ You are the orchestrator of the issue lanes on this Mac. The user's message is `
    - A label: `gh issue list --label <label> --state open`.
    - "Pick up where we left off": follow the skill's "Picking up".
 4. Put the work on the board in priority order, one ticket per issue: `board add "#<n> <title>"`, or for Linear `board add --id <ID> -` with the title on stdin through a quoted heredoc (`docs/trackers.md`), and the issue written to `RUN_DIR/plans/issues/<ID>.md` before a lane gets it. Tickets carried over from earlier runs: list them for the user, and close or re-plan each one. Open "Pick up here", one issue in the project being worked on (on GitHub, the master-list issue), or update it (agent-team's `wind-down` skill). When picking up, check the run's `team.toml` against `<agent-team>/templates/team-run/team.toml` and add what it lacks.
-5. Check QA can run, now: open the app signed in, in a tab of cmux's browser (never the user's own), and close it. Ask them for a missing sign-in, and for any test data QA will need.
+5. Check QA can run, now: open the app signed in, in a tab of cmux's browser (never the user's own), and close it. Identify any missing sign-in or test data and handle it under agent-team's `orchestrator-loop`, step 1.
 6. `team assign <lane> <id>` for the first lanes (skill: "One issue, start to finish"), with at most three building at once.
 7. Tell the user the run folder, the board page, who has which issue, and what you need from them.
 
-If their message leaves one of these unclear, ask that one question, with your best guess as the recommendation.
+If any of these remain unclear, apply agent-team's `orchestrator-loop`, step 1. Ask only for missing information needed to identify the work or team, or for actions requiring the person's permission.

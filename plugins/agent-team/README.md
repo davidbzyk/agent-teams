@@ -179,7 +179,7 @@ export AGENT_TEAM_HUMAN="Sam"
 ```
 
 - Your seat on the board is the name in lower case (`sam`). Like the orchestrator, that seat may act on any ticket and grade.
-- Seats ask you questions with `board.py block <id> "<question>" --human`. Those tickets sit in the board's **Waiting on Sam** column.
+- The orchestrator takes recommended in-scope decisions, records why on the ticket and tracker, and moves on. Steps needing your own action or explicit permission are recorded in "Pick up here"; `board.py block <id> "<step>" --human` puts the unfinished step in the waiting column without holding a seat.
 - Your comments reach seats as `[from sam] Sam commented on T12 ...`.
 - In an epic, a spec's questions for you go under any `## For ...` heading. The template writes `## For the user`; you may put your name there instead. `epic.py questions` gathers the open ones, and `epic.py` JSON lists them under `for_human`.
 

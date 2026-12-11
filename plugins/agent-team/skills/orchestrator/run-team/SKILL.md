@@ -78,7 +78,8 @@ Keep as many seats busy as the machine allows. Measure cores, load and memory at
 
 - Start every status reply with the board's address (the live board's URL, `http://127.0.0.1:8797/` on the Mac, or `board.html` in a run on files; also the `board` tab), then what changed. In the Mac run the user asked "where is the current board?" and "is anyone doing anything?".
 - The board shows each seat's ticket, its last note and its age, and flags a quiet seat. Free seats show as free, so an idle team is visible. Read it instead of asking seats for status.
-- Questions for the user are tickets put to waiting (`board block <id> "<question; options; my recommendation>" --human`).
+- Record and act on the recommended pick for in-scope choices; only steps needing the person's
+  own action or explicit permission go to waiting, following `orchestrator-loop`, step 1.
 - The user's comments on tickets arrive as `[from <seat>] <Name> commented on <id> ...` messages (`$AGENT_TEAM_HUMAN` sets the name and seat; unset, `[from user] The user commented on ...`), to you or to the seat holding the ticket. A comment is their instruction for that ticket; act on the ones sent to you, and read `board comments <id>` for the whole text.
 - Keep the run's "Pick up here" issue in the project current (the `wind-down` skill), so nothing is lost if the session is cut off.
 

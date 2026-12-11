@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- **Teams decide instead of waiting on routine choices.** The orchestrator records the recommended in-scope choice and its reason on the ticket and tracker, then moves on. Only a step needing the person's own action or explicit permission is deferred to "Pick up here", without tying up a seat. The shared skills, briefs and issue-lane instructions preserve consent requirements and leave unrun QA open.
+
 - **A Mac launch survives cmux dropping its socket.** `launch/mac` failed with `cmux workspace create failed: Socket closed before reply` on most launches one evening, and left its board server holding the port. It made the workspace and all of its tabs in one cmux call; it now makes the workspace with the orchestrator's tab and adds each other tab in its own call. If cmux still drops that first call, the launcher checks whether the workspace was made and asks again when it was not, up to three tries, and a launch that still fails stops its board server.
 
 ## agent-team 0.13.1
