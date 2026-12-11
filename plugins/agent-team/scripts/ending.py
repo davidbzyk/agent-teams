@@ -152,6 +152,28 @@ def roster_of(data: Any) -> team.Roster | None:
     return team.parse_roster(data)
 
 
+def close_marked(run: Path, socket: str) -> list[str]:
+    """Close the tmux sessions the server launcher marked as this run's (their @team-run), for a run
+    whose seats record names none: a later launch reconnects to the run its sessions name, so a
+    session marked with this run is this run's. What may still be open, one line each."""
+    tmux = team.Tmux(socket)
+    try:
+        r = tmux.run("list-sessions", "-F", "#{session_name}\t#{@team-run}")
+        if r.returncode != 0:
+            gone = any(m in r.stderr for m in ("no server running", "error connecting to"))
+            return [] if gone else [f"tmux sessions marked with this run: {r.stderr.strip()}"]
+        left = []
+        for line in r.stdout.splitlines():
+            name, _, owner = line.partition("\t")
+            if owner in (str(run), str(run.resolve())):
+                k = tmux.run("kill-session", "-t", f"={name}")
+                if k.returncode != 0 and tmux.run("has-session", "-t", f"={name}").returncode == 0:
+                    left.append(f"tmux session {name}: {k.stderr.strip()}")
+        return left
+    except team.TeamError as e:
+        return [f"tmux sessions marked with this run: {e}"]
+
+
 def close(run: Path, st: Any, data: Any) -> list[str]:
     """Stop the run's helpers and close what is still this run's; a seat or workspace that a later
     run took is that run's to close. What this run had that may still be open, one line each."""
@@ -167,9 +189,9 @@ def close(run: Path, st: Any, data: Any) -> list[str]:
         roster = roster_of(data)
     except team.TeamError as e:
         return [*left, f"the seats: their roster cannot be read ({e})"]
-    if roster is None:
-        return left
     meta = data if isinstance(data, dict) else {}
+    if roster is None:
+        return left + close_marked(run, str(meta.get("tmux_socket") or "default"))
     if roster.transport == "cmux" and not roster.ssh:
         ws = meta.get("workspace_id") or meta.get("workspace")
         try:
