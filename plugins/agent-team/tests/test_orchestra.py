@@ -49,13 +49,14 @@ if argv[:1] == ["tree"]:
     print(json.dumps({"caller": {}, "windows": [{"ref": "window:1", "workspaces": st["workspaces"]}]}))
 elif argv[:2] == ["workspace", "create"]:
     # FAKE_CMUX_DROPS=N: the first N creates lose their socket, before making the workspace, or
-    # after it with FAKE_CMUX_DROP_AFTER_MAKING set
+    # after it with FAKE_CMUX_DROP_AFTER_MAKING set, or from create FAKE_CMUX_MAKES_FROM (0-based) on
     count = path.parent / "dropped"
     n = int(count.read_text()) if count.exists() else 0
     drop = n < int(os.environ.get("FAKE_CMUX_DROPS", "0"))
     if drop:
         count.write_text(str(n + 1))
-        if not os.environ.get("FAKE_CMUX_DROP_AFTER_MAKING"):
+        makes = os.environ.get("FAKE_CMUX_DROP_AFTER_MAKING") or n >= int(os.environ.get("FAKE_CMUX_MAKES_FROM", "99"))
+        if not makes:
             sys.stderr.write("Error: Socket closed before reply\n")
             sys.exit(1)
     layout = json.loads(opt("--layout"))
@@ -183,6 +184,18 @@ def test_a_create_whose_socket_drops_is_asked_again_only_when_nothing_was_made(
     assert "cmux dropped the create's socket" in capsys.readouterr().err
     assert creates(env) == (1 if made else 2)
     assert len(json.loads(env["state"].read_text())["workspaces"]) == 1
+
+
+def test_a_last_create_that_makes_the_workspace_but_loses_its_reply_still_launches(
+    env, capsys, monkeypatch
+):
+    monkeypatch.setattr(orchestra, "CREATE_WAIT_S", 0)
+    monkeypatch.setenv("FAKE_CMUX_DROPS", str(orchestra.CREATE_TRIES))
+    monkeypatch.setenv("FAKE_CMUX_MAKES_FROM", str(orchestra.CREATE_TRIES - 1))
+    assert up(env) == 0
+    assert creates(env) == orchestra.CREATE_TRIES
+    assert len(json.loads(env["state"].read_text())["workspaces"]) == 1
+    assert len(surfaces(env)) == 12
 
 
 def test_a_new_workspace_is_made_with_one_tab_and_each_other_tab_in_its_own_call(env, capsys):

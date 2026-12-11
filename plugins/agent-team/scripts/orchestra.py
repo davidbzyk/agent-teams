@@ -394,8 +394,8 @@ DROPPED = "Socket closed before reply"
 def create_workspace(title: str, workdir: Path, surfaces: list[dict[str, Any]]) -> None:
     """Make the workspace with the given tabs; when cmux drops the socket before its reply,
     look for the workspace first (only the reply may be lost) and ask again only when it is not
-    there."""
-    for left in range(CREATE_TRIES - 1, -1, -1):
+    there, so the last try's lost reply is looked for too."""
+    for _ in range(CREATE_TRIES):
         try:
             cmux(
                 "workspace", "create", "--name", title, "--cwd", str(workdir),
@@ -403,12 +403,14 @@ def create_workspace(title: str, workdir: Path, surfaces: list[dict[str, Any]]) 
             )  # fmt: skip
             return
         except OrchestraError as e:
-            if DROPPED not in str(e) or not left:
+            if DROPPED not in str(e):
                 raise
+            dropped = e
         print(f"orchestra: cmux dropped the create's socket; checking for {title!r}", file=sys.stderr)
         time.sleep(CREATE_WAIT_S)
         if find_workspace(tree(), title):
             return
+    raise dropped
 
 
 def stop_board(url: str) -> None:
