@@ -3,6 +3,7 @@
   "host": "this Mac: tabs of the cmux app (launch/mac, orchestra.py up)",
   "roster": "mac-roster.json",
   "orchestrator": "neon",
+  "orchestrator_env": {"AGY_CLI_AUTO_COMPACT_OVERRIDE": "800K"},
   "seat": "agent",
   "workspace": "Mac C",
   "store": "postgresql:///agent_team_c",

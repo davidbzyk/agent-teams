@@ -144,7 +144,8 @@ def cmux(*args: str) -> str:
     return r.stdout
 
 
-ROSTER_KEYS = ("roster", "seat", "without", "extra", "orchestrator")
+ROSTER_KEYS = ("roster", "seat", "without", "extra", "orchestrator", "orchestrator_env")
+ENV_NAME = re.compile(r"^[A-Za-z_]\w*$")
 
 
 def templated(where: Path, name: str, seat: Any) -> None:
@@ -240,6 +241,8 @@ def from_roster(path: Path, data: dict[str, Any]) -> dict[str, Any]:
         if tab in agents:
             raise OrchestraError(f"{path}: extra tab {tab} is already a seat")
         agents[tab] = by_name[name]
+    if "orchestrator_env" in data:  # this lineup's orchestrator alone, as one roster row serves every seat
+        agents["orchestrator"] = agents["orchestrator"] | {"env": data["orchestrator_env"]}
     return {k: v for k, v in data.items() if k not in ROSTER_KEYS} | {"agents": agents}
 
 
@@ -305,6 +308,11 @@ def load_lineup(path: Path, *, written: bool = True) -> tuple[bytes, list[dict[s
         command = str(r["command"]).strip()
         if "\n" in command or "\r" in command:
             raise OrchestraError(f"{tab}: its command must be one line")
+        env = r.get("env") or {}
+        if not isinstance(env, dict) or not all(
+            ENV_NAME.match(str(k)) and isinstance(v, str) for k, v in env.items()
+        ):
+            raise OrchestraError(f"{tab}: its env must map variable names to strings")
         role = (
             "orchestrator"
             if tab == "orchestrator" or r.get("role") == "orchestrator"
@@ -319,6 +327,7 @@ def load_lineup(path: Path, *, written: bool = True) -> tuple[bytes, list[dict[s
                 "reasoning": r.get("reasoning"),
                 "model_window": r.get("model_window"),
                 "command": command,  # typed as written, so ~ and $VAR still expand
+                "env": env,
             }
         )
     leads = [s["tab"] for s in seats if s["role"] == "orchestrator"]
@@ -533,9 +542,17 @@ def guarded(command: str) -> str:
     return command
 
 
-def seat_command(command: str, run: str, tab: str) -> str:
+def with_env(command: str, env: dict[str, str] | None) -> str:
+    """`command` with the seat's own variables (its lineup `env`) set by `env` in front: a leading
+    assignment would hide the CLI from `guarded`, which reads it from the first word."""
+    if not env:
+        return command
+    return f"env {' '.join(shlex.quote(f'{k}={v}') for k, v in env.items())} {command}"
+
+
+def seat_command(command: str, run: str, tab: str, env: dict[str, str] | None = None) -> str:
     """A seat's command as a team run starts it."""
-    return guarded(named(command, run, tab))
+    return with_env(guarded(named(command, run, tab)), env)
 
 
 def seat_env(tab: str, run: Path) -> str:
@@ -546,7 +563,7 @@ def seat_env(tab: str, run: Path) -> str:
 
 
 def launch_line(seat: dict[str, Any], run: Path) -> str:
-    command = seat_command(seat["command"], run.name, seat["tab"])
+    command = seat_command(seat["command"], run.name, seat["tab"], seat.get("env"))
     return f"{seat_env(seat['tab'], run)}; {command}"
 
 

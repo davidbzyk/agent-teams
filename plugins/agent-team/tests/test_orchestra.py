@@ -493,6 +493,28 @@ def test_a_lineup_can_name_a_roster_seat_as_its_orchestrator(env, capsys):
     assert "orchestrator" not in json.loads((run / "lineup.json").read_text())  # filled into agents
 
 
+def test_a_lineups_orchestrator_env_reaches_only_the_orchestrator(env, capsys):
+    mac = json.loads(env["lineup"].read_text())
+    path = env["tmp"] / "mac-c.json"
+    path.write_text(json.dumps(mac | {"orchestrator": "neon", "orchestrator_env": {"AGY_CLI_AUTO_COMPACT_OVERRIDE": "800K"}}))
+    assert up(env, lineup=path) == 0
+    run = Path(capsys.readouterr().out.splitlines()[0])
+    by = {s["title"]: s["command"] for s in surfaces(env)}
+    lead = by.pop("orchestrator")
+    assert "env AGY_CLI_AUTO_COMPACT_OVERRIDE=800K agy " in lead and " --add-dir " in lead  # its hooks kept
+    assert not [t for t, c in by.items() if "AGY_CLI_AUTO_COMPACT_OVERRIDE" in (c or "")]  # no other seat
+    _, seats = orchestra.load_lineup(run / "lineup.json", written=False)  # a relaunch keeps it
+    assert seats[0]["env"] == {"AGY_CLI_AUTO_COMPACT_OVERRIDE": "800K"}
+
+
+@pytest.mark.parametrize("bad", [{"1X": "a"}, {"X": 1}, ["X=a"]])
+def test_an_orchestrator_env_that_is_not_names_to_strings_is_refused(env, capsys, bad):
+    mac = json.loads(env["lineup"].read_text())
+    path = env["tmp"] / "mac-c.json"
+    path.write_text(json.dumps(mac | {"orchestrator_env": bad}))
+    assert up(env, lineup=path) == 2
+
+
 def test_a_lineup_orchestrator_not_in_the_roster_is_refused(env, capsys):
     mac = json.loads(env["lineup"].read_text())
     path = env["tmp"] / "mac-c.json"
