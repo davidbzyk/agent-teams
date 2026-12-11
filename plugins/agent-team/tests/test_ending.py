@@ -1,0 +1,232 @@
+"""team done and team end: a local team ends as a cloud lane does, closed and saved for the refinement loop."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+
+import board
+import ending
+import store
+import team
+from test_board_rules import b, run  # noqa: F401  (run is a fixture)
+
+FAKE = '#!/bin/sh\necho "$@" >>"{log}"\n{tail}'
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch, run):
+    """A home with two seats' CLI logs and a stranger's, the run recorded on files, and fakes for
+    cmux and tmux that log each call."""
+    h = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(h))
+    monkeypatch.setenv("AGENT_TEAM_SAVED", str(tmp_path / "saved"))
+    monkeypatch.setenv("TEAM_END_WAIT", "0")
+    monkeypatch.setattr(ending, "tell", lambda text: None)
+    for name, tail in (("cmux", ""), ("tmux", "")):
+        fake = tmp_path / name
+        fake.write_text(FAKE.format(log=tmp_path / f"{name}.log", tail=tail))
+        fake.chmod(0o755)
+    monkeypatch.setenv("ORCHESTRA_CMUX", str(tmp_path / "cmux"))
+    monkeypatch.setenv("TEAM_TMUX", str(tmp_path / "tmux"))
+    proj = h / ".claude/projects/-repo"
+    (proj / "aaaaaaaa-lead/subagents").mkdir(parents=True)
+    (proj / "aaaaaaaa-lead.jsonl").write_text('{"lead": 1}\n')
+    (proj / "aaaaaaaa-lead/subagents/agent-x.jsonl").write_text('{"sub": 1}\n')
+    (proj / "stranger.jsonl").write_text('{"not": "the team\'s"}\n')
+    rollout = h / ".codex/sessions/2026/12/11/rollout-b.jsonl"
+    rollout.parent.mkdir(parents=True)
+    rollout.write_text('{"codex": 1}\n')
+    st = store.FileStore(run)
+    st.add_session("orchestrator", "aaaaaaaa-lead", str(proj / "aaaaaaaa-lead.jsonl"))
+    st.add_session("agent4", "bbbb", str(rollout))
+    st.add_session("agent1", "cccc", str(proj / "cccc.jsonl"))  # started, never wrote a line
+    lineup = json.loads((run / "lineup.json").read_text())
+    (run / "lineup.json").write_text(json.dumps({**lineup, "lineup": "mac"}))
+    return h
+
+
+def saved_runs(tmp_path):
+    return sorted((tmp_path / "saved").glob("*/*/run.json"))
+
+
+def test_done_is_the_orchestrators_and_takes_nothing(run, monkeypatch, capsys):
+    monkeypatch.setenv("TEAM_SEAT", "agent1")
+    assert team.main(["--run", str(run), "done"]) == 2
+    assert "only the orchestrator" in capsys.readouterr().err
+    monkeypatch.setenv("TEAM_SEAT", "orchestrator")
+    with pytest.raises(SystemExit):
+        team.main(["--run", str(run), "done", "--help-me"])
+    assert not board.ended_marker(run).exists()
+
+
+def test_done_refuses_while_work_is_left_and_ends_nothing(run, monkeypatch, capsys):
+    b(run, "add", "slow page", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    monkeypatch.setenv("TEAM_SEAT", "orchestrator")
+    started = []
+    monkeypatch.setattr(ending, "detach", started.append)
+    assert team.main(["--run", str(run), "done"]) == 1
+    assert "T1 is taken by agent1" in capsys.readouterr().err
+    assert not started and not board.ended_marker(run).exists()
+
+
+def test_done_closes_the_board_and_starts_the_end_on_its_own(run, monkeypatch, capsys):
+    monkeypatch.setenv("TEAM_SEAT", "orchestrator")
+    monkeypatch.setenv("TEAM_RUN", str(run))
+    ended, detach = [], ending.detach
+    monkeypatch.setattr(ending, "detach", ended.append)
+    assert team.main(["--run", str(run), "done"]) == 0
+    assert board.ended_marker(run).exists() and ended == [run]
+    started = []
+    monkeypatch.setattr(ending.subprocess, "Popen", lambda argv, **k: started.append((argv, k)))
+    detach(run)
+    (argv, kw), = started
+    assert argv[-3:] == ["--run", str(run), "end"] and kw["start_new_session"]
+    assert "TEAM_SEAT" not in kw["env"] and "TEAM_RUN" not in kw["env"]  # it is no seat
+
+
+def test_end_is_never_a_seats(run, monkeypatch, capsys):
+    monkeypatch.setenv("TEAM_SEAT", "orchestrator")
+    assert team.main(["--run", str(run), "end"]) == 2
+    assert "team done" in capsys.readouterr().err
+
+
+def test_end_saves_only_the_runs_sessions_as_a_lane_run_and_closes_the_workspace(home, run, tmp_path, capsys):
+    data = json.loads((run / "agents.json").read_text())
+    (run / "agents.json").write_text(json.dumps({**data, "workspace_id": "WS-1"}))
+    assert team.main(["--run", str(run), "end"]) == 0
+    assert (tmp_path / "cmux.log").read_text().split() == ["close-workspace", "--workspace", "WS-1"]
+    (meta,) = saved_runs(tmp_path)
+    saved = meta.parent
+    assert saved.parent.name == "mac" and re.fullmatch(r"\d{4}-\d\d-\d\d-\d{6}-aaaaaaaa", saved.name)
+    info = json.loads(meta.read_text())
+    assert info["lane"] == "mac" and info["session"] == "aaaaaaaa-lead" and info["run"] == "run"
+    got = {str(p.relative_to(saved)) for p in saved.rglob("*") if p.is_file()}
+    assert ".claude/projects/-repo/aaaaaaaa-lead.jsonl" in got
+    assert ".claude/projects/-repo/aaaaaaaa-lead/subagents/agent-x.jsonl" in got
+    assert ".codex/sessions/2026/12/11/rollout-b.jsonl" in got
+    assert ".claude/projects/-repo/stranger.jsonl" not in got  # not the team's
+    assert "cccc" in (saved / "missing-sessions").read_text()
+    listed = {ln.split("  ", 1)[1] for ln in (saved / "files.sha256").read_text().splitlines()}
+    assert listed == got - {"files.sha256", "DONE"}  # DONE is written once the rest is checked
+    seats = {s["seat"]: s for s in info["seats"]}
+    assert seats["orchestrator"]["cli"] == "claude" and seats["orchestrator"]["model"] == "opus"
+    (lead,) = seats["orchestrator"]["sessions"]
+    sums = dict(reversed(ln.split("  ", 1)) for ln in (saved / "files.sha256").read_text().splitlines())
+    assert lead == {"id": "aaaaaaaa-lead", "file": ".claude/projects/-repo/aaaaaaaa-lead.jsonl",
+                    "sha256": sums[".claude/projects/-repo/aaaaaaaa-lead.jsonl"]}  # fmt: skip
+    assert seats["agent1"]["sessions"] == [] and info["started_at"]
+    assert "run/sessions.jsonl" in got  # the run folder came too
+    assert not list((tmp_path / "saved").glob(".unchecked-*"))
+
+
+def test_end_closes_a_tmux_rosters_seats_pane_by_pane(home, run, tmp_path):
+    roster = {"transport": "tmux", "tmux_socket": "/sock/server.sock",
+              "agents": {"orchestrator": {"tab_title": "orchestrator", "role": "orchestrator",
+                                          "tmux_target": "orchestrator", "command": "claude"},
+                         "lane1": {"tab_title": "lane1", "tmux_target": "lane1", "command": "codex"}}}  # fmt: skip
+    (run / "agents.json").write_text(json.dumps(roster))
+    assert team.main(["--run", str(run), "end"]) == 0
+    calls = (tmp_path / "tmux.log").read_text().splitlines()
+    assert calls == ["-S /sock/server.sock kill-pane -t orchestrator", "-S /sock/server.sock kill-pane -t lane1"]
+    assert not (tmp_path / "cmux.log").exists()
+
+
+def test_a_copy_that_does_not_match_what_was_read_is_not_saved(home, run, tmp_path, monkeypatch, capsys):
+    real = ending.copy_file
+
+    def spoiled(src, dst, sums, rel):
+        real(src, dst, sums, rel)
+        if rel.endswith("rollout-b.jsonl"):
+            dst.write_text("changed in the copy\n")
+
+    monkeypatch.setattr(ending, "copy_file", spoiled)
+    assert team.main(["--run", str(run), "end"]) == 1
+    assert "was NOT saved" in capsys.readouterr().err
+    assert not saved_runs(tmp_path)
+
+
+def test_end_stops_this_runs_helpers_and_no_other_runs(home, run, tmp_path):
+    (tmp_path / "minder.py").write_text("import time\ntime.sleep(30)\n")
+    ours = subprocess.Popen([sys.executable, str(tmp_path / "minder.py"), "--run", str(run)])
+    other = subprocess.Popen([sys.executable, str(tmp_path / "minder.py"), "--run", str(tmp_path / "other")])
+    try:
+        assert team.main(["--run", str(run), "end"]) == 0
+        assert ours.wait(timeout=5) is not None
+        time.sleep(0.1)
+        assert other.poll() is None
+    finally:
+        for p in (ours, other):
+            p.kill()
+            p.wait()
+
+
+def test_after_save_runs_with_the_saved_folder(home, run, tmp_path, monkeypatch):
+    hook = tmp_path / "after"
+    hook.write_text(f'#!/bin/sh\necho "$@" >"{tmp_path / "after.out"}"\n')
+    hook.chmod(0o755)
+    monkeypatch.setenv("AGENT_TEAM_AFTER_SAVE", f"{hook} --all")
+    assert team.main(["--run", str(run), "end"]) == 0
+    (meta,) = saved_runs(tmp_path)
+    assert (tmp_path / "after.out").read_text().split() == ["--all", str(meta.parent)]
+
+
+def test_a_second_save_of_one_run_in_the_same_second_keeps_the_first(home, run, tmp_path, monkeypatch, capsys):
+    class Frozen(ending.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return ending.datetime(2026, 12, 11, 9, 0, 0).astimezone()
+
+    monkeypatch.setattr(ending, "datetime", Frozen)
+    assert team.main(["--run", str(run), "end"]) == 0
+    first = saved_runs(tmp_path)[0].read_text()
+    assert team.main(["--run", str(run), "end"]) == 1
+    assert "is already there" in capsys.readouterr().err
+    assert [p.read_text() for p in saved_runs(tmp_path)] == [first]
+    assert not (tmp_path / "saved" / ".saving").exists()
+
+
+def test_a_postgres_run_saves_its_board_rows_and_its_sessions(tmp_path, monkeypatch, pg_dsn):
+    h = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(h))
+    monkeypatch.setenv("AGENT_TEAM_SAVED", str(tmp_path / "saved"))
+    monkeypatch.setenv("TEAM_END_WAIT", "0")
+    monkeypatch.setattr(ending, "tell", lambda text: None)
+    for var in ("TEAM_SEAT", "TEAM_RUN"):
+        monkeypatch.delenv(var, raising=False)
+    (tmp_path / "tmux").write_text(FAKE.format(log=tmp_path / "tmux.log", tail=""))
+    (tmp_path / "tmux").chmod(0o755)
+    monkeypatch.setenv("TEAM_TMUX", str(tmp_path / "tmux"))
+    log = h / ".claude/projects/-repo/dddddddd-lead.jsonl"
+    log.parent.mkdir(parents=True)
+    log.write_text('{"lead": 1}\n')
+    other = store.new_run(tmp_path / "earlier", pg_dsn, "server", "earlier", tmp_path / "server.lock")
+    other.add_session("orchestrator", "earlier-session", str(log))
+    st = store.new_run(h / ".local/state/agent-team/server/runs/r2", pg_dsn, "server", "r2", tmp_path / "server.lock")
+    st.write_roster({"transport": "tmux", "agents": {"orchestrator": {
+        "tab_title": "orchestrator", "role": "orchestrator", "tmux_target": "orchestrator", "command": "claude"}}})
+    st.add_session("orchestrator", "dddddddd-lead", str(log))
+    st.append_events([{"op": "add", "id": "T1", "title": "slow page", "by": "user"}])
+    st.append_log("orchestrator", "started", "the run", None)
+    assert team.main(["--run", str(st.run), "end"]) == 0
+    (meta,) = saved_runs(tmp_path)
+    saved = meta.parent
+    assert saved.parent.name == "server" and saved.name.endswith("-dddddddd")
+    rows = lambda tbl: [json.loads(ln) for ln in (saved / "board" / f"{tbl}.jsonl").read_text().splitlines()]  # noqa: E731
+    assert [r["session_id"] for r in rows("sessions")] == ["dddddddd-lead"]  # this run's only
+    assert [r["body"]["id"] for r in rows("events")] == ["T1"]
+    assert [r["event"] for r in rows("logbook")] == ["started"]
+    assert (saved / ".local/state/agent-team/server/runs/r2/store.json").is_file()
+    info = json.loads(meta.read_text())
+    assert info["store"] == {"dsn": pg_dsn, "team": "server", "run": "r2"} and info["started_at"]
+    assert (saved / "DONE").is_file()

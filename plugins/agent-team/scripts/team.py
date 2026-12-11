@@ -10,6 +10,7 @@
   team.py [--run RUN_DIR] inbox [TAB] [-n N]
   team.py [--run RUN_DIR] log SEAT EVENT DETAIL [--pr N]
   team.py [--run RUN_DIR] tally [--round N] [--json]
+  team.py [--run RUN_DIR] done | end   (ending.py: how a team ends, and where its run is saved)
   team.py init RUN_DIR --roster PATH
   team.py team --roster PATH --runs-root DIR [--remote-host HOST]
   team.py discover --workspace REF|TITLE --name NAME [--orchestrator SURFACE] [--out PATH]
@@ -1613,6 +1614,8 @@ def build_parser() -> argparse.ArgumentParser:
     lb.add_argument("-n", type=int, default=20, help="rows (0: all)")
     le = command("ledger", "append one ledger row (JSON) to the run's ledger")
     le.add_argument("row", help='{"round": 1, "dataset": ..., "step": ..., "tab": ..., "started": ...}')
+    command("done", "the orchestrator's last command: nothing left, then the team is closed and saved")
+    command("end", "close the team and save its run (by hand; a seat runs done)")
     t = command("tally", "per tab and per step numbers from ledger.jsonl")
     t.add_argument("--round", type=int)
     t.add_argument("--json", action="store_true")
@@ -1671,6 +1674,10 @@ def main(
         if not args.run:
             raise TeamError("give --run RUN_DIR or set TEAM_RUN")
         run = Path(args.run)
+        if args.cmd in ("done", "end"):
+            import ending  # it uses this module
+
+            return ending.cmd_done(run) if args.cmd == "done" else ending.cmd_end(run)
         if args.cmd == "tally":
             return cmd_tally(run, args)
         if args.cmd == "log":

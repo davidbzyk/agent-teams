@@ -1,0 +1,324 @@
+"""ending: how a team run ends on the machine it ran on, as a cloud lane's `lane-done` ends a lane.
+
+  team.py done           the orchestrator's last command: `board left --end`, then `team end` on its own
+  team.py [--run RUN] end   close the team and save its run (a person runs it by hand; never a seat)
+
+`end` waits TEAM_END_WAIT seconds (default 30) for last words, stops the run's helpers (board watch,
+minder, PR queue, board server, second AI: every process of one of HELPERS whose argv names this run)
+and closes its seats: a cmux roster's workspace, or a tmux roster's sessions (and a lanes workspace).
+The team is closed first so its logs stop changing; they stay where the CLIs wrote them, so a save
+that fails loses nothing and `team end` can run again.
+
+Then it copies each CLI session the run recorded (store `sessions`, written by the SessionStart hook),
+at its path under $HOME, with a Claude session's own folder (its subagents), the run folder, and, for a
+run on Postgres, the team's board rows (board/<table>.jsonl). Every file is hashed as it is read and
+again in the copy, and files.sha256 lists them. The copy becomes
+
+    $AGENT_TEAM_SAVED (default ~/.local/share/agent-team-runs)/<team>/<YYYY-MM-DD-HHMMSS>-<id>/
+
+where <id> is the first 8 characters of the orchestrator's newest session id (the run's name, when
+none was recorded), with run.json: {lane, session, host, run, saved_at}. That is a Rex lane's layout,
+so a reader of saved lanes reads these too. Last, AGENT_TEAM_AFTER_SAVE, when set, runs with the
+saved folder as its last argument. A failure notifies, and the run's locks/end.log says why.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import platform
+import shlex
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+import orchestra
+import pg
+import store
+import team
+
+HERE = Path(__file__).resolve().parent
+HELPERS = ("board.py", "minder.py", "pr_queue.py", "board_server.py", "checker.py")
+# the team's record: events fold every run's tickets and notes are kept per team; the rest is this run's
+BOARD_TEAM = ("events", "notes")
+BOARD_RUN = ("messages", "logbook", "ledger", "comments", "sessions", "seats")
+
+
+class Kept(Exception):
+    """The run was not saved; the reason says why."""
+
+
+def saved_root() -> Path:
+    return Path(os.environ.get("AGENT_TEAM_SAVED") or Path.home() / ".local/share/agent-team-runs").expanduser()
+
+
+def tell(text: str) -> None:
+    """A notification on this machine's desktop, when it has one."""
+    argv = (["osascript", "-e", f"display notification {json.dumps(text)} with title \"Agent team\""]
+            if platform.system() == "Darwin" else ["notify-send", "Agent team", text])  # fmt: skip
+    try:
+        subprocess.run(argv, check=False, capture_output=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+# ------------------------------------------------------------------------------------------- done
+
+
+def detach(run: Path) -> None:
+    """Start `team end` in a session of its own, as no seat, so closing the orchestrator's tab does
+    not stop it; its output goes to the run's locks/end.log."""
+    env = {k: v for k, v in os.environ.items() if k not in ("TEAM_SEAT", "TEAM_RUN")}
+    (run / "locks").mkdir(exist_ok=True)
+    with (run / "locks" / "end.log").open("a") as log:
+        subprocess.Popen([sys.executable, str(HERE / "team.py"), "--run", str(run), "end"],
+                         stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=env,
+                         start_new_session=True)  # fmt: skip
+
+
+def cmd_done(run: Path) -> int:
+    """The orchestrator's last command: nothing may be left on the board, and then the run ends."""
+    if os.environ.get("TEAM_SEAT") != "orchestrator":
+        raise team.TeamError("only the orchestrator ends the team")
+    board = [sys.executable, str(HERE / "board.py"), "--run", str(run), "left"]
+    r = subprocess.run([*board, "--end"], check=False, capture_output=True, text=True)
+    if r.returncode != 0:
+        print(f"team done: not ending the team, this is left:\n{(r.stdout + r.stderr).strip()}\n"
+              "Do each, then run `team done` again.", file=sys.stderr)  # fmt: skip
+        return 1
+    try:
+        detach(run)
+    except OSError as e:
+        again = subprocess.run([*board, "--resume"], check=False, capture_output=True, text=True)
+        opened = "its board is open again" if again.returncode == 0 else "run `board left --resume`"
+        print(f"team done: the end could not start ({e}), so the team stays up; {opened}", file=sys.stderr)
+        return 1
+    print("Signalled. In about a minute this team is closed and its run saved. Stop here.")
+    return 0
+
+
+# -------------------------------------------------------------------------------------------- end
+
+
+def helpers(run: Path) -> list[int]:
+    """The pids of this run's helpers: a process of one of HELPERS with `--run <run>` in its argv."""
+    r = subprocess.run(["ps", "-axww", "-o", "pid=,command="], check=False, capture_output=True, text=True)
+    out = []
+    for ln in r.stdout.splitlines():
+        pid, _, cmd = ln.strip().partition(" ")
+        try:
+            argv = shlex.split(cmd)
+        except ValueError:
+            continue
+        named = any(Path(a).name in HELPERS for a in argv[:3])
+        ours = any(a == "--run" and b in (str(run), str(run.resolve())) for a, b in zip(argv, argv[1:]))
+        if named and ours and pid.isdigit() and int(pid) != os.getpid():
+            out.append(int(pid))
+    return out
+
+
+def close(run: Path, data: dict[str, Any]) -> list[str]:
+    """Stop the run's helpers and close its seats. What could not be closed, one line each."""
+    left = []
+    for pid in helpers(run):
+        try:
+            os.kill(pid, 15)
+        except ProcessLookupError:
+            pass
+        except OSError as e:
+            left.append(f"helper {pid}: {e}")
+    roster = team.parse_roster(data)
+    if roster.transport == "cmux" and not roster.ssh:
+        ws = data.get("workspace_id") or data.get("workspace")
+        try:
+            if ws:
+                orchestra.cmux("close-workspace", "--workspace", str(ws))
+        except orchestra.OrchestraError as e:
+            left.append(f"cmux workspace {ws}: {e}")
+    elif roster.transport == "tmux":
+        tmux = team.Tmux(roster.socket)
+        for a in roster.agents:  # the seat's pane; a seat's own session ends with its one pane
+            r = tmux.run("kill-pane", "-t", a.target)
+            if r.returncode != 0 and tmux.run("display-message", "-p", "-t", a.target, "#{pane_id}").returncode == 0:
+                left.append(f"tmux pane {a.target} ({a.tab}): {r.stderr.strip()}")
+        title = data.get("lanes_workspace")
+        try:
+            ws = orchestra.find_workspace(orchestra.tree(), str(title)) if title else None
+            if ws:
+                orchestra.cmux("close-workspace", "--workspace", str(ws.get("id") or ws.get("ref")))
+        except (orchestra.OrchestraError, team.TeamError) as e:
+            left.append(f"cmux workspace {title}: {e}")
+    else:  # cmux-tui, or seats on another Mac over cmux ssh
+        left.append(f"the seats' tabs ({roster.transport} on {roster.ssh or 'this machine'}): close them yourself")
+    return left
+
+
+def copy_file(src: Path, dst: Path, sums: dict[str, str], rel: str) -> None:
+    """Copy one file, hashing the bytes as they are read."""
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    data = src.read_bytes()
+    dst.write_bytes(data)
+    sums[rel] = hashlib.sha256(data).hexdigest()
+
+
+def copy_tree(src: Path, dst: Path, sums: dict[str, str], rel: str) -> None:
+    """Copy the regular files under src: a link could lead anywhere on this machine."""
+    for p in sorted(src.rglob("*")):  # rglob does not go into a linked folder
+        if p.is_file() and not p.is_symlink():
+            r = p.relative_to(src)
+            copy_file(p, dst / r, sums, f"{rel}/{r}")
+
+
+def under_home(path: Path) -> Path | None:
+    home = Path.home().resolve()
+    try:
+        return path.resolve().relative_to(home)
+    except ValueError:
+        return None
+
+
+def save(run: Path, part: Path, st: Any) -> tuple[dict[str, str], list[str], str | None, dict[str, list]]:
+    """Copy the run into `part`: (file sums, sessions with no file to copy, orchestrator's newest
+    session, each seat's copied sessions as {id, file, sha256})."""
+    sums: dict[str, str] = {}
+    missing, lead = [], None
+    logs: dict[str, list[dict[str, str]]] = {}
+    for s in st.sessions():
+        if s["seat"] == "orchestrator":
+            lead = s["session_id"]
+        p = Path(s["transcript"]) if s["transcript"] else None
+        rel = under_home(p) if p else None
+        if p is None or rel is None or not p.is_file():
+            missing.append(f"{s['seat']} {s['session_id']} {s['transcript'] or '(its CLI named no file)'}")
+            continue
+        copy_file(p, part / rel, sums, str(rel))
+        logs.setdefault(s["seat"], []).append({"id": s["session_id"], "file": str(rel), "sha256": sums[str(rel)]})
+        own = p.with_suffix("")  # Claude keeps a session's subagents in a folder of its name
+        if own.is_dir():
+            copy_tree(own, part / rel.with_suffix(""), sums, str(rel.with_suffix("")))
+    rel = under_home(run) or Path("run")
+    copy_tree(run, part / rel, sums, str(rel))
+    if getattr(st, "pg", False):
+        (part / "board").mkdir()
+        for tbl in (*BOARD_TEAM, *BOARD_RUN):
+            where = "team = :'team'" + ("" if tbl in BOARD_TEAM else " and run_id = :'run'")
+            rows = pg.rows(st.dsn, f"select to_jsonb(t) as row from {tbl} t where {where}",
+                           team=st.team, run=st.run_id)  # fmt: skip
+            text = "".join(json.dumps(r["row"], ensure_ascii=False) + "\n" for r in rows)
+            (part / "board" / f"{tbl}.jsonl").write_text(text)
+            sums[f"board/{tbl}.jsonl"] = hashlib.sha256(text.encode()).hexdigest()
+    return sums, missing, lead, logs
+
+
+def started_at(st: Any) -> str | None:
+    """When the run started: its `runs` row on Postgres, else its first recorded session."""
+    if getattr(st, "pg", False):
+        got = pg.rows(st.dsn, "select started from runs where id = :'run'", run=st.run_id)
+        return got[0]["started"] if got else None
+    return min((str(s["started"]) for s in st.sessions() if s.get("started")), default=None)
+
+
+def checked(part: Path, sums: dict[str, str]) -> None:
+    """Every file in the copy is one that was read, with the bytes that were read."""
+    found = {str(p.relative_to(part)) for p in part.rglob("*") if p.is_file()}
+    if found != set(sums):
+        raise Kept(f"the copy holds {len(found)} files and {len(sums)} were read")
+    for rel, sha in sums.items():
+        if hashlib.sha256((part / rel).read_bytes()).hexdigest() != sha:
+            raise Kept(f"{rel} in the copy does not match what was read")
+
+
+def cmd_end(run: Path) -> int:
+    if os.environ.get("TEAM_SEAT"):
+        raise team.TeamError("a seat ends the team with `team done`")
+    run = run.resolve()
+    if not run.is_dir():
+        raise team.TeamError(f"run folder {run} is missing")
+    time.sleep(float(os.environ.get("TEAM_END_WAIT") or 30))  # for the last words of whoever said so
+    try:
+        st = store.store_for(run)
+        data = st.roster_data() or {}
+    except (pg.PgError, OSError, ValueError) as e:
+        tell(f"{run.name} could NOT be ended: its record cannot be read")
+        raise team.TeamError(f"the run's record cannot be read: {e}")
+    left = close(run, data)
+    for x in left:
+        print(f"team end: not closed: {x}", file=sys.stderr)
+    try:
+        dest = keep(run, st, data)
+    except (Kept, OSError, pg.PgError) as e:
+        tell(f"{run.name} is closed but could NOT be saved. See {run}/locks/end.log")
+        print(f"team end: {run.name} was NOT saved: {e}. Its logs are where the CLIs wrote them; "
+              "run `team end` again.", file=sys.stderr)  # fmt: skip
+        return 1
+    after = os.environ.get("AGENT_TEAM_AFTER_SAVE")
+    if after:
+        r = subprocess.run([*shlex.split(after), str(dest)], check=False, cwd="/", stdin=subprocess.DEVNULL)
+        if r.returncode != 0:
+            print(f"team end: AGENT_TEAM_AFTER_SAVE exited {r.returncode}", file=sys.stderr)
+    tell(f"{run.name} is saved in {dest}" + (f"; {len(left)} things were not closed" if left else ""))
+    return 1 if left else 0
+
+
+def keep(run: Path, st: Any, data: dict[str, Any]) -> Path:
+    """Save the run, checked, in its lane's folder, with DONE written last; the folder it went to."""
+    root = saved_root()
+    old = os.umask(0o077)
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+        part = Path(tempfile.mkdtemp(prefix=f".unchecked-{run.name}.", dir=root))
+        sums, missing, lead, logs = save(run, part, st)
+        if missing:
+            (part / "missing-sessions").write_text("".join(f"{m}\n" for m in missing))
+            sums["missing-sessions"] = hashlib.sha256((part / "missing-sessions").read_bytes()).hexdigest()
+        try:
+            lineup = json.loads((run / "lineup.json").read_text())
+        except (OSError, ValueError):
+            lineup = {}
+        lineup = lineup if isinstance(lineup, dict) else {}
+        name = str(lineup.get("lineup") or getattr(st, "team", "") or run.parent.parent.name)
+        at = datetime.now().astimezone()
+        agents = data.get("agents") if isinstance(data.get("agents"), dict) else {}
+        seats = [{"seat": tab, "cli": a.get("cli") or (str(a.get("command") or "").split() or [""])[0],
+                  "model": a.get("model"), "sessions": logs.get(tab, [])}
+                 for tab, a in agents.items() if isinstance(a, dict)]  # fmt: skip
+        seats += [{"seat": tab, "cli": None, "model": None, "sessions": s} for tab, s in logs.items() if tab not in agents]
+        info = {
+            "workflow": name, "lane": name, "run": run.name, "session": lead,
+            "host": socket.gethostname().split(".")[0], "repo": data.get("dir"),
+            "store": {"dsn": st.dsn, "team": st.team, "run": st.run_id} if getattr(st, "pg", False) else None,
+            "started_at": started_at(st), "saved_at": at.isoformat(timespec="seconds"), "seats": seats,
+        }  # fmt: skip
+        (part / "run.json").write_text(json.dumps(info, indent=2) + "\n")
+        sums["run.json"] = hashlib.sha256((part / "run.json").read_bytes()).hexdigest()
+        (part / "files.sha256").write_text("".join(f"{s}  {r}\n" for r, s in sorted(sums.items())))
+        checked(part, {**sums, "files.sha256": hashlib.sha256((part / "files.sha256").read_bytes()).hexdigest()})
+        (part / "DONE").write_text(at.isoformat(timespec="seconds") + "\n")  # last: a reader takes only a run with it
+        dest = root / name / f"{at:%Y-%m-%d-%H%M%S}-{lead[:8] if lead else run.name[-8:]}"
+        lock = root / ".saving"
+        for _ in range(600):  # two ends at once: one moves its copy at a time
+            try:
+                lock.mkdir()
+                break
+            except FileExistsError:
+                time.sleep(0.1)
+        else:
+            raise Kept(f"{lock} has been held for a minute (remove it if no `team end` is running)")
+        try:
+            if dest.exists():
+                raise Kept(f"{dest} is already there")
+            dest.parent.mkdir(exist_ok=True)
+            part.rename(dest)
+        finally:
+            lock.rmdir()
+    finally:
+        os.umask(old)
+    print(f"Saved {name} in {dest}: {len(sums)} files, all checked"
+          + (f"; {len(missing)} sessions had no file to copy (missing-sessions)" if missing else ""))  # fmt: skip
+    return dest

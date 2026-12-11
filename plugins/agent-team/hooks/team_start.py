@@ -60,6 +60,11 @@ def main() -> int:
     run, seat = os.environ.get("TEAM_RUN"), os.environ.get("TEAM_SEAT")
     if call is None or not run or not seat:
         return 0
+    if call.session:  # which of the CLI's saved logs are this seat's: the save at the run's end copies only these
+        try:
+            store.store_for(Path(run)).add_session(seat, call.session, call.transcript)
+        except (pg.PgError, OSError, ValueError) as e:  # the seat is still told who it is
+            print(f"team_start: {seat}'s session {call.session} was not recorded: {e}", file=sys.stderr)
     events = recorded(Path(run))
     t, more = ticket(events, seat, run_id(Path(run))), ""
     if seat == "orchestrator":

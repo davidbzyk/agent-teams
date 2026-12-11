@@ -377,7 +377,32 @@ On a Mac, the launcher makes a new workspace with the orchestrator's tab only, t
 
 A restarted seat is a fresh CLI with an empty conversation. Tell the orchestrator `pick up where we left off`; it reads the board and reassigns. `board.py recover --repo <repo> --since <date>` lists worktrees a dead session left with unfinished work, so a seat can take one over. To resume a conversation instead, use the CLI's own picker (`claude --resume`, `codex resume`). Avoid `claude --continue`: every seat starts in the same directory, so the most recent conversation there is usually another seat's. The orchestrator's conversation is the one most worth resuming, since it holds the plan.
 
-To stop a team: close the `Mac Orchestra` workspace. For the lanes, closing a tab only hides a seat; end each with `cmux local-tmux close <session>` (`cmux local-tmux list` shows them), or use `launch/lanes --fresh` to end them all and start over in a new run folder. On the server, `tmux -L default kill-session -t =<seat>` per seat and `=board`. Ctrl-b then d detaches from a tmux seat without stopping it.
+## How a team ends, and what is saved
+
+**Usually you do nothing.** At the end of its wind-down the orchestrator runs `team done`, the local twin of a cloud lane's `lane-done`. It takes no arguments and only the orchestrator may run it. It runs `board left --end` first. That lists every PR not merged (or merged with no `board outcome`), every ticket still taken, and every started ticket with no handoff, and refuses while any is left. When nothing is, it closes the run's board to changes and starts `team end` on its own, which:
+
+1. Waits 30 seconds (`TEAM_END_WAIT`) for last words.
+2. Stops the run's helpers (board watcher, minder, PR queue, board server, second AI) and closes its seats. A cmux team's workspace is closed. A tmux team (Linux server, issue lanes, alert triage) has each seat's pane killed, and a lanes workspace is closed. Seats in `cmux ssh` tabs on another Mac are left for you to close. Worktrees and unpushed work stay on disk.
+3. Saves the run, checked file by file, as `~/.local/share/agent-team-runs/<team>/<date>-<time>-<id>/` (or `AGENT_TEAM_SAVED`). `<team>` is the lineup's name and `<id>` is the first 8 characters of the orchestrator's newest session id. This is a Rex lane's layout, so whatever reads saved lanes (trace-to-skill's refinement loop) reads these too.
+4. Runs `AGENT_TEAM_AFTER_SAVE <saved folder>` when that is set, for example to start a refinement.
+
+It runs on the machine the team runs on: a Mac team saves on that Mac, a Linux server team on the server. If the save fails you get a notification, and `<run folder>/locks/end.log` says why. The logs are still where the CLIs wrote them, so `team end` (with `TEAM_RUN` set or `--run <run folder>`, from a shell that is not a seat) tries again. The same command ends a team whose orchestrator is gone.
+
+A saved run holds:
+
+| Path | What |
+|---|---|
+| `.claude/projects/…`, `.codex/sessions/…`, `.gemini/…`, `.pi/…`, `.grok/…` | each seat's CLI sessions, at their paths under your home, with a Claude session's subagents. These are only the sessions the run recorded: the SessionStart hook writes each seat's session id and log file to the record (`sessions`) |
+| `missing-sessions` | sessions the run recorded whose CLI wrote no file (one started and never used) |
+| `.local/state/agent-team/…/runs/<run>/` | the run folder: brief, plans, handoffs, messages |
+| `board/<table>.jsonl` | a Postgres run's board: the team's events and notes, and this run's messages, logbook, ledger, comments, sessions and seats |
+| `files.sha256` | every file's checksum, taken as it was read |
+| `run.json` | `workflow` and `lane` (the team), `run`, `session` (the orchestrator's), `host`, `repo`, `store` (a Postgres run's DSN, team and run), `started_at`, `saved_at`, and `seats`: each seat's CLI, model and copied sessions with their file and sha256 |
+| `DONE` | written last, once the copy is checked: a reader takes only a run that has it |
+
+Only you can read the folder, since a log can hold anything an agent printed.
+
+To stop a team yourself: close the `Mac Orchestra` workspace. For the lanes, closing a tab only hides a seat; end each with `cmux local-tmux close <session>` (`cmux local-tmux list` shows them), or use `launch/lanes --fresh` to end them all and start over in a new run folder. On the server, `tmux -L default kill-session -t =<seat>` per seat and `=board`. Ctrl-b then d detaches from a tmux seat without stopping it.
 
 ## Files
 
@@ -387,7 +412,7 @@ To stop a team: close the `Mac Orchestra` workspace. For the lanes, closing a ta
 | `lineups/` | the lineups and rosters above |
 | `scripts/orchestra.py` | starts a lineup as cmux tabs (`up`); rereads tab ids (`roster`) |
 | `bin/board`, `bin/team`, `scripts/with-python` | `board.py` and `team.py` on Python 3.14 or newer |
-| `scripts/board.py` | the board: add, take, note, put, block, done, reopen, ran, norun, hold, release, wrong, handoff, round, outcome, regression, backfill, grade, finding, ruling, reassign, size, ready, comment, show, cards, recover |
+| `scripts/board.py` | the board: add, take, note, put, block, done, reopen, ran, norun, hold, release, wrong, handoff, left, round, outcome, regression, backfill, grade, finding, ruling, reassign, size, ready, comment, show, cards, recover |
 | `scripts/review.py` | the one local review of a ticket's diff before its first push (built-in Sonnet, or the run's `review_command` or `review_commands`) |
 | `scripts/issue_images.py` | a GitHub issue's attached images for Stop 0, saved to a private temp folder: it reads the issue with `gh` and fetches only GitHub's own attachments, so no link from an issue is typed into a shell |
 | `hooks/`, `scripts/shell_commands.py`, `scripts/secrets_hidden.py` | the team-run hooks, for every CLI |
@@ -395,7 +420,8 @@ To stop a team: close the `Mac Orchestra` workspace. For the lanes, closing a ta
 | `scripts/checker.py`, `scripts/transcript.py`, `skills/mistakes.toml` | the second AI, how it reads each CLI's sessions, and the mistakes it looks for |
 | `hooks/pr_queue.py` | watches the repo's PRs, writes each one GitHub is done with to the board, and tells the orchestrator |
 | `scripts/minder.py` | tells seats the mistakes the second AI called out, and the orchestrator about servers left running |
-| `scripts/team.py` | the seats: roster, status, assign, send, clear, peek, inbox, log, ledger |
+| `scripts/team.py` | the seats: roster, status, assign, send, clear, peek, inbox, log, ledger, done, end |
+| `scripts/ending.py` | how a team ends: `team done` and `team end`, and the saved run |
 | `scripts/epic.py` | an epic's specs: list, check, questions, status |
 | `scripts/board_server.py` | the live board and its comment box |
 | `scripts/store.py`, `scripts/pg.py`, `scripts/teamrun.py` | the record in files or Postgres, schema migrations, server runs |

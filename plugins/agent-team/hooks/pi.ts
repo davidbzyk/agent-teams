@@ -22,17 +22,18 @@ function hook(script: string, ctx: any, more: object = {}): any {
 
 export default function (pi: any) {
   if (!process.env.TEAM_RUN) return;
-  let told = false;
+  let told = ""; // the session that was told its seat: a new one has forgotten, and is recorded
   let again = false;
   const tool = (event: any) => ({ tool_name: event.toolName, tool_input: event.input });
 
-  pi.on("session_compact", () => { told = false; });
+  pi.on("session_compact", () => { told = ""; });
 
   pi.on("before_agent_start", (_event: any, ctx: any) => {
     again = false;
-    if (told) return;
+    const session = String(ctx.sessionManager.getSessionId());
+    if (told === session) return;
     const text = hook("team_start.py", ctx).hookSpecificOutput?.additionalContext;
-    told = true;
+    told = session;
     if (text) return { message: { customType: "agent-team", content: text, display: true } };
   });
 
