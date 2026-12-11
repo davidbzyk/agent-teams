@@ -386,7 +386,7 @@ A restarted seat is a fresh CLI with an empty conversation. Tell the orchestrato
 3. Saves the run, checked file by file, as `~/.local/share/agent-team-runs/<team>/<date>-<time>-<id>/` (or `AGENT_TEAM_SAVED`). `<team>` is the lineup's name and `<id>` is the first 8 characters of the orchestrator's newest session id. This is a Rex lane's layout, so whatever reads saved lanes (trace-to-skill's refinement loop) reads these too.
 4. Runs `AGENT_TEAM_AFTER_SAVE <saved folder>` when that is set, for example to start a refinement.
 
-It runs on the machine the team runs on: a Mac team saves on that Mac, a Linux server team on the server. If the save fails you get a notification, and `<run folder>/locks/end.log` says why. The logs are still where the CLIs wrote them, so `team end` (with `TEAM_RUN` set or `--run <run folder>`, from a shell that is not a seat) tries again. The same command ends a team whose orchestrator is gone.
+It runs on the machine the team runs on: a Mac team saves on that Mac, a Linux server team on the server. A Postgres team needs the `sessions` table (schema 005): run `launch/mac --setup-db` or `launch/server --setup-db` once after updating the plugin. If the save fails you get a notification, and `<run folder>/locks/end.log` says why. The logs are still where the CLIs wrote them, so `team end` (with `TEAM_RUN` set or `--run <run folder>`, from a shell that is not a seat) tries again. The same command ends a team whose orchestrator is gone.
 
 A saved run holds:
 

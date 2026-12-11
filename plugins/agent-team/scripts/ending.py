@@ -141,7 +141,7 @@ def close(run: Path, data: dict[str, Any]) -> list[str]:
         ws = data.get("workspace_id") or data.get("workspace")
         try:
             if ws:
-                orchestra.cmux("close-workspace", "--workspace", str(ws))
+                orchestra.cmux("close-workspace", "--workspace", str(ws), "--force")  # its seats still run
         except orchestra.OrchestraError as e:
             left.append(f"cmux workspace {ws}: {e}")
     elif roster.transport == "tmux":
@@ -154,7 +154,7 @@ def close(run: Path, data: dict[str, Any]) -> list[str]:
         try:
             ws = orchestra.find_workspace(orchestra.tree(), str(title)) if title else None
             if ws:
-                orchestra.cmux("close-workspace", "--workspace", str(ws.get("id") or ws.get("ref")))
+                orchestra.cmux("close-workspace", "--workspace", str(ws.get("id") or ws.get("ref")), "--force")
         except (orchestra.OrchestraError, team.TeamError) as e:
             left.append(f"cmux workspace {title}: {e}")
     else:  # cmux-tui, or seats on another Mac over cmux ssh

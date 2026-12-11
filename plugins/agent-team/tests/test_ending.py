@@ -32,7 +32,9 @@ def home(tmp_path, monkeypatch, run):
     monkeypatch.setenv("AGENT_TEAM_SAVED", str(tmp_path / "saved"))
     monkeypatch.setenv("TEAM_END_WAIT", "0")
     monkeypatch.setattr(ending, "tell", lambda text: None)
-    for name, tail in (("cmux", ""), ("tmux", "")):
+    # cmux will not close a workspace whose tabs still run something unless told to
+    held = 'case "$*" in close-workspace*) case "$*" in *--force*) ;; *) echo "Error: confirmation_required" >&2; exit 1;; esac;; esac\n'
+    for name, tail in (("cmux", held), ("tmux", "")):
         fake = tmp_path / name
         fake.write_text(FAKE.format(log=tmp_path / f"{name}.log", tail=tail))
         fake.chmod(0o755)
@@ -116,7 +118,7 @@ def test_end_saves_only_the_runs_sessions_as_a_lane_run_and_closes_the_workspace
     data = json.loads((run / "agents.json").read_text())
     (run / "agents.json").write_text(json.dumps({**data, "workspace_id": "WS-1"}))
     assert team.main(["--run", str(run), "end"]) == 0
-    assert (tmp_path / "cmux.log").read_text().split() == ["close-workspace", "--workspace", "WS-1"]
+    assert (tmp_path / "cmux.log").read_text().split() == ["close-workspace", "--workspace", "WS-1", "--force"]
     (meta,) = saved_runs(tmp_path)
     saved = meta.parent
     assert saved.parent.name == "mac" and re.fullmatch(r"\d{4}-\d\d-\d\d-\d{6}-aaaaaaaa", saved.name)
@@ -144,15 +146,19 @@ def test_end_saves_only_the_runs_sessions_as_a_lane_run_and_closes_the_workspace
 
 
 def test_end_closes_a_tmux_rosters_seats_pane_by_pane(home, run, tmp_path):
+    tree = {"windows": [{"workspaces": [{"title": "Issue Lanes", "id": "LANES-1", "ref": "workspace:9"}]}]}
+    (tmp_path / "cmux").write_text(FAKE.format(log=tmp_path / "cmux.log", tail=f"""case "$1" in tree) echo '{json.dumps(tree)}';; close-workspace) case "$*" in *--force*) ;; *) exit 1;; esac;; esac\n"""))
     roster = {"transport": "tmux", "tmux_socket": "/sock/server.sock",
               "agents": {"orchestrator": {"tab_title": "orchestrator", "role": "orchestrator",
                                           "tmux_target": "orchestrator", "command": "claude"},
-                         "lane1": {"tab_title": "lane1", "tmux_target": "lane1", "command": "codex"}}}  # fmt: skip
+                         "lane1": {"tab_title": "lane1", "tmux_target": "lane1", "command": "codex"}},
+              "lanes_workspace": "Issue Lanes"}  # fmt: skip
     (run / "agents.json").write_text(json.dumps(roster))
     assert team.main(["--run", str(run), "end"]) == 0
     calls = (tmp_path / "tmux.log").read_text().splitlines()
     assert calls == ["-S /sock/server.sock kill-pane -t orchestrator", "-S /sock/server.sock kill-pane -t lane1"]
-    assert not (tmp_path / "cmux.log").exists()
+    closes = [c for c in (tmp_path / "cmux.log").read_text().splitlines() if c.startswith("close")]
+    assert closes == ["close-workspace --workspace LANES-1 --force"]  # the lanes' cmux tabs too
 
 
 def test_a_copy_that_does_not_match_what_was_read_is_not_saved(home, run, tmp_path, monkeypatch, capsys):
