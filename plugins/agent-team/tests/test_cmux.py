@@ -500,7 +500,14 @@ def test_a_line_goes_to_agys_empty_prompt_that_cmux_takes_for_a_dialog(env, caps
     ]
 
 
-@pytest.mark.parametrize("shown", [AGY_MENU, f"out\n{RULE}\n> a draft\n{RULE}\n{AGY_STATUS}\n"])
+@pytest.mark.parametrize(
+    "shown",
+    [
+        AGY_MENU,
+        f"out\n{RULE}\n> a draft\n{RULE}\n{AGY_STATUS}\n",
+        f"⣾  Reading file...\n{RULE}\n> a draft\n{RULE}\n{AGY_STATUS}\n",  # busy, with a draft
+    ],
+)
 def test_a_line_is_never_forced_over_agys_draft_or_menu(env, capsys, shown):
     agy_seat(env)
     screen(env, "surface:4", shown)

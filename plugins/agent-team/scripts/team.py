@@ -81,10 +81,11 @@ text such as "Working tree clean" is not busy. A message holding a control chara
 and newline, DEL, C1, U+2028/9) is refused with exit 2, sender included. clear refuses a busy pane
 unless --force (cmux can take Antigravity's empty prompt for an open dialog, so a line goes there
 with cmux's own --force). send never refuses a busy pane, since every harness queues what comes in
-during a turn: a claude pane, and a codex pane over cmux, get a cmux message that waits for its next
-step; any other pane gets the line typed, which its CLI queues for after its current step, and the
-output says "queued" (cmux takes a busy Antigravity prompt for an open dialog, so the line goes there
-with cmux's own --force). Both always refuse a missing pane, and hold RUN_DIR/locks/<tab>.lock across text, pause and Enter so two senders never interleave;
+during a turn: in a cmux workspace on this Mac, a claude pane, and a busy codex pane, get a cmux
+message that waits for its next step; any other pane (and every pane over tmux, cmux-tui or a cmux
+ssh tab) gets the line typed, which its CLI queues for after its current step, and the output says
+"queued" (cmux takes Antigravity's empty prompt, idle or busy, for an open dialog, so the line goes
+there with cmux's own --force; never over a draft). Both always refuse a missing pane, and hold RUN_DIR/locks/<tab>.lock across text, pause and Enter so two senders never interleave;
 they wait up to 60 s ($TEAM_LOCK_WAIT), then exit 1.
 
 tally reads RUN_DIR/ledger.jsonl, one row per assignment: round, dataset, step, tab, model, started,
@@ -592,8 +593,8 @@ class Cmux:
                 )
             typed = f"cmux message {short} still queued when its turn ended, so "
         empty_input(self, agent)
-        busy_agy = agent.harness == "agy" and state == "busy"  # cmux reads its turn as a dialog
-        r = self.type_line(agent.target, line, sleep, force=busy_agy or self.empty_agy(agent))
+        # cmux takes agy's empty prompt, idle or mid-turn, for a dialog; a draft is never forced
+        r = self.type_line(agent.target, line, sleep, force=self.empty_agy(agent))
         if r.returncode != 0:  # cmux refuses to type over a draft or into a dialog
             tail = (r.stderr or r.stdout or "").strip()[-200:]
             raise Refused(f"{agent.tab}: cmux would not type into its prompt: {tail}")
