@@ -801,9 +801,10 @@ def tmux_seats(
         or "/opt/homebrew/bin/tmux"  # the same lookup as lanes_up.py
     )
     flag = "-S" if "/" in sock else "-L"
-    # a seat's tmux_target is a session name (issue lanes) or a pane id (the server's %N); a
-    # seat is live when its target or its own session is. Its session is the one the roster
-    # records (`tmux_session`, prefixed when two teams share the server), else its tab name.
+    # a seat's tmux_target is a session name (issue lanes, prefixed when two teams share the
+    # server: triage-orchestrator) or a pane id (the server's %N, with its `tmux_session`). The
+    # session the roster records is looked up first, so a tab named like another team's session
+    # never finds that one; the tab name only for a pane whose session was never recorded.
     fmt = "#{session_name}\t#{pane_id}\t#{session_created}\t#{@team-run}"
     out = ask([*exe, flag, sock, "list-panes", "-a", "-F", fmt])
     if out is None:
@@ -816,7 +817,11 @@ def tmux_seats(
     others: list[str] = []
     sessions: dict[str, str] = {}
     for tab, a in roster(run).items():
-        found = at.get(str(a.get("tmux_session") or tab)) or at.get(str(a.get("tmux_target") or ""))
+        target = str(a.get("tmux_target") or "")
+        named = [str(a.get("tmux_session") or ""), target]
+        if not a.get("tmux_session") and (not target or target.startswith("%")):
+            named.append(tab)  # its session took the tab's name
+        found = next((at[n] for n in named if n and n in at), None)
         if found is None:
             continue
         born, owner, session = found

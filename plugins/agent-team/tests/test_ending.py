@@ -186,6 +186,22 @@ def test_a_server_seat_is_closed_with_every_window_it_opened(home, run, tmp_path
     assert kills == ["kill-session -t =orchestrator", "kill-session -t =lane1"]  # the sessions found, whole
 
 
+def test_a_prefixed_seat_is_found_by_its_own_session_beside_another_teams(home, run, tmp_path, monkeypatch):
+    # alert triage beside issue lanes on one tmux server: triage's tabs keep their plain names, and
+    # its sessions carry its prefix; issue lanes' own orchestrator session is plain "orchestrator"
+    sock = tmp_path / "server.sock"
+    sock.touch()
+    panes = f"orchestrator\t%%1\t100\t{tmp_path / 'lanes'}\ntriage-orchestrator\t%%2\t200\t{run}\n"
+    (tmp_path / "tmux").write_text(FAKE.format(log=tmp_path / "tmux.log", tail=f"case \"$*\" in *list-panes*) printf '{panes}';; esac\n"))
+    roster = {"transport": "tmux", "tmux_socket": str(sock),
+              "agents": {"orchestrator": {"tab_title": "orchestrator", "role": "orchestrator", "command": "claude",
+                                          "tmux_target": "triage-orchestrator", "tmux_session_created": "200"}}}  # fmt: skip
+    (run / "agents.json").write_text(json.dumps(roster))
+    assert team.main(["--run", str(run), "end"]) == 0
+    kills = [c.split(" ", 2)[2] for c in (tmp_path / "tmux.log").read_text().splitlines() if " kill" in c]
+    assert kills == ["kill-session -t =triage-orchestrator"]  # never issue lanes' orchestrator
+
+
 def test_end_leaves_a_seat_whose_session_a_later_run_has_taken(home, run, tmp_path, monkeypatch):
     code, kills, closes = tmux_team(run, tmp_path, monkeypatch, lane1_run=tmp_path / "later")
     assert kills == ["kill-session -t =orchestrator"]
