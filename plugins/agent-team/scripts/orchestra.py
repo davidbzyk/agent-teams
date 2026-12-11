@@ -404,6 +404,7 @@ def create_workspace(title: str, workdir: Path, surfaces: list[dict[str, Any]]) 
         except OrchestraError as e:
             if DROPPED not in str(e) or not left:
                 raise
+        print(f"orchestra: cmux dropped the create's socket; checking for {title!r}", file=sys.stderr)
         time.sleep(CREATE_WAIT_S)
         if find_workspace(tree(), title):
             return

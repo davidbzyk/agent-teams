@@ -180,6 +180,7 @@ def test_a_create_whose_socket_drops_is_asked_again_only_when_nothing_was_made(
     if made:
         monkeypatch.setenv("FAKE_CMUX_DROP_AFTER_MAKING", "1")
     assert up(env) == 0
+    assert "cmux dropped the create's socket" in capsys.readouterr().err
     assert creates(env) == (1 if made else 2)
     assert len(json.loads(env["state"].read_text())["workspaces"]) == 1
 
