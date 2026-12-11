@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import stat
 import subprocess
 import sys
@@ -48,6 +49,17 @@ def ws_by_ref(r):
 if argv[:1] == ["tree"]:
     print(json.dumps({"caller": {}, "windows": [{"ref": "window:1", "workspaces": st["workspaces"]}]}))
 elif argv[:2] == ["workspace", "create"]:
+    # FAKE_CMUX_DROPS=N: the first N creates lose their socket, before making the workspace, or
+    # after it with FAKE_CMUX_DROP_AFTER_MAKING set, or from create FAKE_CMUX_MAKES_FROM (0-based) on
+    count = path.parent / "dropped"
+    n = int(count.read_text()) if count.exists() else 0
+    drop = n < int(os.environ.get("FAKE_CMUX_DROPS", "0"))
+    if drop:
+        count.write_text(str(n + 1))
+        makes = os.environ.get("FAKE_CMUX_DROP_AFTER_MAKING") or n >= int(os.environ.get("FAKE_CMUX_MAKES_FROM", "99"))
+        if not makes:
+            sys.stderr.write("Error: Socket closed before reply\n")
+            sys.exit(1)
     layout = json.loads(opt("--layout"))
     surfaces = [{"ref": ref("surface"), "title": s["name"], "type": s["type"],
                  "command": s.get("command"), "url": s.get("url")} for s in layout["pane"]["surfaces"]]
@@ -55,6 +67,10 @@ elif argv[:2] == ["workspace", "create"]:
          "panes": [{"ref": ref("pane"), "surfaces": surfaces}]}
     w["id"] = "ID-" + w["ref"]  # cmux's own id for the workspace; a test's restart changes the ref only
     st["workspaces"].append(w)
+    if drop:
+        path.write_text(json.dumps(st))
+        sys.stderr.write("Error: Socket closed before reply\n")
+        sys.exit(1)
     print("OK " + w["ref"])
 elif argv[:1] == ["ssh"]:
     # cmux ssh HOST --name T --no-focus --command LINE: a remote workspace with one remote shell
@@ -90,12 +106,20 @@ elif argv[:1] in (["send"], ["send-key"]):
                         s["entered"] = argv[-1] == "enter"
     print("OK")
 elif argv[:1] == ["rename-tab"]:
+    if argv[-1] == os.environ.get("FAKE_CMUX_RENAME_FAILS"):  # that tab's name is refused
+        sys.stderr.write("Error: Socket closed before reply\n")
+        sys.exit(1)
     w = ws_by_ref(opt("--workspace"))
     for p in w["panes"]:
         for s in p["surfaces"]:
             if s["ref"] == opt("--surface"):
                 s["title"] = argv[-1]
     print("OK action=rename")
+elif argv[:1] == ["close-surface"]:
+    w = ws_by_ref(opt("--workspace"))
+    for p in w["panes"]:
+        p["surfaces"] = [s for s in p["surfaces"] if s["ref"] != opt("--surface")]
+    print("OK")
 else:
     sys.exit(3)
 path.write_text(json.dumps(st))
@@ -150,6 +174,69 @@ def workspace(env) -> dict:
 
 def surfaces(env) -> list[dict]:
     return [s for p in workspace(env)["panes"] for s in p["surfaces"]]
+
+
+def creates(env) -> int:
+    calls = (env["state"].parent / "calls.jsonl").read_text().splitlines()
+    return sum(json.loads(c)[:2] == ["workspace", "create"] for c in calls)
+
+
+@pytest.mark.parametrize("made", [False, True])
+def test_a_create_whose_socket_drops_is_asked_again_only_when_nothing_was_made(
+    env, capsys, monkeypatch, made
+):
+    monkeypatch.setattr(orchestra, "CREATE_WAIT_S", 0)
+    monkeypatch.setenv("FAKE_CMUX_DROPS", "1")
+    if made:
+        monkeypatch.setenv("FAKE_CMUX_DROP_AFTER_MAKING", "1")
+    assert up(env) == 0
+    assert "cmux dropped the create's socket" in capsys.readouterr().err
+    assert creates(env) == (1 if made else 2)
+    assert len(json.loads(env["state"].read_text())["workspaces"]) == 1
+
+
+def test_a_last_create_that_makes_the_workspace_but_loses_its_reply_still_launches(
+    env, capsys, monkeypatch
+):
+    monkeypatch.setattr(orchestra, "CREATE_WAIT_S", 0)
+    monkeypatch.setenv("FAKE_CMUX_DROPS", str(orchestra.CREATE_TRIES))
+    monkeypatch.setenv("FAKE_CMUX_MAKES_FROM", str(orchestra.CREATE_TRIES - 1))
+    assert up(env) == 0
+    assert creates(env) == orchestra.CREATE_TRIES
+    assert len(json.loads(env["state"].read_text())["workspaces"]) == 1
+    assert len(surfaces(env)) == 12
+
+
+def test_a_tab_that_cannot_be_named_is_closed_so_a_rerun_starts_its_seat_once(
+    env, capsys, monkeypatch
+):
+    monkeypatch.setenv("FAKE_CMUX_RENAME_FAILS", "agent3")
+    assert up(env) == 2
+    assert len(surfaces(env)) == 3  # orchestrator, agent1, agent2: agent3's unnamed tab is gone
+    monkeypatch.delenv("FAKE_CMUX_RENAME_FAILS")
+    assert up(env) == 0
+    titles = [s["title"] for s in surfaces(env)]
+    assert titles == ["orchestrator", *(f"agent{i}" for i in range(1, 11)), "board"]
+    assert sum("TEAM_SEAT=agent3 " in (s["command"] or "") for s in surfaces(env)) == 1
+
+
+def test_a_new_workspace_is_made_with_one_tab_and_each_other_tab_in_its_own_call(env, capsys):
+    assert up(env) == 0
+    calls = [json.loads(c) for c in (env["state"].parent / "calls.jsonl").read_text().splitlines()]
+    create = next(c for c in calls if c[:2] == ["workspace", "create"])
+    layout = json.loads(create[create.index("--layout") + 1])
+    assert [s["name"] for s in layout["pane"]["surfaces"]] == ["orchestrator"]
+    assert sum(c[0] == "new-surface" for c in calls) == 11  # ten agents and the board
+    titles = [s["title"] for s in surfaces(env)]
+    assert titles == ["orchestrator", *(f"agent{i}" for i in range(1, 11)), "board"]
+
+
+def test_a_create_that_keeps_dropping_fails_after_its_tries(env, capsys, monkeypatch):
+    monkeypatch.setattr(orchestra, "CREATE_WAIT_S", 0)
+    monkeypatch.setenv("FAKE_CMUX_DROPS", "9")
+    assert up(env) == 2
+    assert "Socket closed before reply" in capsys.readouterr().err
+    assert creates(env) == orchestra.CREATE_TRIES
 
 
 def test_up_starts_every_seat_and_the_board_and_writes_the_roster(env, capsys):
@@ -771,6 +858,65 @@ def test_a_held_board_port_stops_up_before_the_new_run(pg_env, capsys, monkeypat
     assert up(env, lineup=env["pg"]) == 0  # the port freed: the run starts
     run = Path(capsys.readouterr().out.splitlines()[0])
     assert store.run_ids(env["dsn"]) == {run.name}
+
+
+def test_a_failed_create_stops_the_board_server_it_started(pg_env, capsys, monkeypatch):
+    import socket
+
+    env = pg_env
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    lineup = env["tmp"] / "mac-pg-port.json"
+    lineup.write_text(json.dumps(json.loads(env["pg"].read_text()) | {"board_port": port}))
+    monkeypatch.setenv("ORCHESTRA_BOARD_SERVER", "1")
+    monkeypatch.setattr(orchestra, "CREATE_WAIT_S", 0)
+    monkeypatch.setenv("FAKE_CMUX_DROPS", "9")
+    url = f"http://127.0.0.1:{port}/"
+    try:
+        assert up(env, lineup=lineup) == 2
+        for _ in range(50):  # the server exits on its SIGTERM
+            if orchestra.board_server.probe(url) is None:
+                break
+            import time
+
+            time.sleep(0.05)
+        assert orchestra.board_server.probe(url) is None
+    finally:
+        kill_board(url)
+
+
+def kill_board(url: str) -> None:
+    """Stop a board server a test left behind, whatever the code under test did."""
+    import signal
+
+    found = orchestra.board_server.probe(url)
+    if found:
+        os.kill(found["pid"], signal.SIGTERM)
+
+
+def test_a_failed_create_leaves_a_board_server_it_reused_running(pg_env, capsys, monkeypatch):
+    import socket
+
+    env = pg_env
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    lineup = env["tmp"] / "mac-pg-port.json"
+    lineup.write_text(json.dumps(json.loads(env["pg"].read_text()) | {"board_port": port}))
+    monkeypatch.setenv("ORCHESTRA_BOARD_SERVER", "1")
+    assert up(env, lineup=lineup) == 0
+    run = Path(capsys.readouterr().out.splitlines()[0])
+    url = f"http://127.0.0.1:{port}/"
+    before = orchestra.board_server.probe(url)
+    env["state"].write_text(json.dumps({"workspaces": []}))  # its workspace closed
+    monkeypatch.setattr(orchestra, "CREATE_WAIT_S", 0)
+    monkeypatch.setenv("FAKE_CMUX_DROPS", "9")
+    try:
+        assert up(env, "--run", run.name, lineup=lineup) == 2
+        assert orchestra.board_server.probe(url)["pid"] == before["pid"]
+    finally:
+        kill_board(url)
 
 
 def test_a_running_postgres_tab_keeps_its_model(pg_env, capsys):

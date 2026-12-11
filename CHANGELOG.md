@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- **A Mac launch survives cmux dropping its socket.** `launch/mac` failed with `cmux workspace create failed: Socket closed before reply` on most launches one evening, and left its board server holding the port. It made the workspace and all of its tabs in one cmux call; it now makes the workspace with the orchestrator's tab and adds each other tab in its own call. If cmux still drops that first call, the launcher checks whether the workspace was made and asks again when it was not, up to three tries, and a launch that still fails stops its board server.
+
 ## agent-team 0.13.1
 
 - **A fresh team launch starts on nothing; teams that share a board trade tickets.** The PR queue, the Stop hook and a seat's start text read every ticket in the shared store, so a fresh run was sent an earlier run's open PRs and its seats were kept working them, even after a `/clear`. A ticket now belongs to the run whose newest `add`, `take`, `reassign` or `reopen` was recorded in it (`board.run_tickets`), or whose seat took it back with `board take` (a `resume` line), so it moves to whichever team picks it up last. A run with no ticket yet is not sent the red-main alert either.
