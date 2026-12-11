@@ -176,8 +176,10 @@ CLEAR_MENU = {
     ),
 }
 # Antigravity's prompt, empty, ending the screen (captured live). cmux can take it for an open dialog.
+# A fresh seat's empty prompt shows its mode's hint, which ends "(shift+tab to cycle)".
 EMPTY_AGY = re.compile(
-    r"─{3,}\n\s*>\n\s*─{3,}(?:\n\s*(?:● |─{3,}|esc to cancel|\? for shortcuts)[^\n]*)*\Z"
+    r"─{3,}\n\s*>(?: [^\n]*\(shift\+tab to cycle\))?\n\s*─{3,}"
+    r"(?:\n\s*(?:● |─{3,}|esc to cancel|\? for shortcuts)[^\n]*)*\Z"
 )
 # A character that must never reach a pane: C0 controls except tab and newline, DEL, C1, LS and PS.
 CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f\x80-\x9f\u2028\u2029]")

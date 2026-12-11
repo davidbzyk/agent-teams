@@ -487,7 +487,13 @@ AGY_EMPTY = f"└ Tip: You can switch conversations with /resume.\n{RULE}\n>\n{R
 
 
 @pytest.mark.parametrize(
-    "shown", [AGY_EMPTY, f"out\n{RULE}\n>\n{RULE}\n  ● [20:03:52] a task running\n{RULE}\n{AGY_STATUS}\n"]
+    "shown",
+    [
+        AGY_EMPTY,
+        f"out\n{RULE}\n>\n{RULE}\n  ● [20:03:52] a task running\n{RULE}\n{AGY_STATUS}\n",
+        # a fresh seat: the empty prompt shows its mode's hint (captured live)
+        f"out\n{RULE}\n> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)\n{RULE}\n{AGY_STATUS}\n",
+    ],
 )
 def test_a_line_goes_to_agys_empty_prompt_that_cmux_takes_for_a_dialog(env, capsys, shown):
     agy_seat(env)
