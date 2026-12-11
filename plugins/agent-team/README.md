@@ -369,7 +369,7 @@ The board follows the open tabs: a watcher (`board.py watch`, started by each la
 
 The fix is the same everywhere: run the launcher again with the same arguments. It finds the run, starts what is missing, and restarts the board server.
 
-On a Mac, when cmux closes its socket before answering the call that makes the workspace (`Socket closed before reply`), the launcher looks for the workspace and asks again when it is not there, up to three tries. A launch that still fails stops the board server it started, so the port is free for the next try.
+On a Mac, the launcher makes a new workspace with the orchestrator's tab only, then adds each other tab and the board in its own cmux call: one call that carried every tab often lost its reply (`Socket closed before reply`). When cmux still drops the socket on the call that makes the workspace, the launcher looks for the workspace and asks again when it is not there, up to three tries. A launch that still fails stops the board server it started, so the port is free for the next try; one that fails after the workspace is made is finished by running the same command again, which adds only the missing tabs.
 
 - **Mac:** if cmux restored the tabs as plain shells, the launcher sees them as present. Press up-arrow and Enter in each to rerun its start line. If only messaging broke (cmux gave the tabs new ids), run `python3 scripts/orchestra.py roster --run <run folder>`.
 - **Issue lanes:** seats you restarted by hand get back into the roster with `launch/lanes --roster`.

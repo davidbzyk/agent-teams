@@ -4,7 +4,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
-- **A Mac launch survives cmux dropping its socket.** `launch/mac` failed with `cmux workspace create failed: Socket closed before reply` on two of three launches one evening, and left its board server holding the port. It now checks whether the workspace was made and asks again when it was not, up to three tries, and a launch that still fails stops its board server.
+- **A Mac launch survives cmux dropping its socket.** `launch/mac` failed with `cmux workspace create failed: Socket closed before reply` on most launches one evening, and left its board server holding the port. It made the workspace and all of its tabs in one cmux call; it now makes the workspace with the orchestrator's tab and adds each other tab in its own call. If cmux still drops that first call, the launcher checks whether the workspace was made and asks again when it was not, up to three tries, and a launch that still fails stops its board server.
 
 ## agent-team 0.13.1
 

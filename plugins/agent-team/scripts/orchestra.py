@@ -25,8 +25,9 @@ up:
   - writes lineup.json (the lineup as launched; a different one is kept as lineup.<utc>.json), the
     team-run templates that are missing (an existing file is kept) and the board, so the board
     tab has a page to open. Each command is typed as the lineup writes it, so ~ and $VAR expand;
-  - finds the workspace by title (default `Mac Orchestra`). When it is missing, up creates it in one
-    call: one tab per lineup entry, then a `board` browser tab on RUN_DIR/board.html. When it is
+  - finds the workspace by title (default `Mac Orchestra`). When it is missing, up creates it with the
+    orchestrator's tab, then adds one tab per other lineup entry and a `board` browser tab on
+    RUN_DIR/board.html, one cmux call each. When it is
     there, up adds only the tabs it lacks, matched by title (as the server matches tmux sessions
     by name), and never touches a tab that exists;
   - starts each new tab in --dir (default: the current directory) with
@@ -391,7 +392,7 @@ DROPPED = "Socket closed before reply"
 
 
 def create_workspace(title: str, workdir: Path, surfaces: list[dict[str, Any]]) -> None:
-    """Make the workspace with every tab in one call; when cmux drops the socket before its reply,
+    """Make the workspace with the given tabs; when cmux drops the socket before its reply,
     look for the workspace first (only the reply may be lost) and ask again only when it is not
     there."""
     for left in range(CREATE_TRIES - 1, -1, -1):
@@ -682,10 +683,10 @@ def build_roster(
     }
 
 
-def write_roster(run: Path, roster: dict[str, Any]) -> str | None:
-    """Write agents.json; a different one already there is kept as agents.<utc>.json first. A
-    Postgres run's roster goes to its runs and seats rows (they keep each seat's history), and
-    nothing is kept aside: returns None."""
+def write_roster(run: Path, roster: dict[str, Any], keep: bool = True) -> str | None:
+    """Write agents.json; a different one already there is kept as agents.<utc>.json first, unless
+    keep is false (it is this up's own early record). A Postgres run's roster goes to its runs and
+    seats rows (they keep each seat's history), and nothing is kept aside: returns None."""
     st = store.store_for(run)
     if st.pg:
         st.write_roster(roster)
@@ -693,7 +694,7 @@ def write_roster(run: Path, roster: dict[str, Any]) -> str | None:
     dst = run / "agents.json"
     text = json.dumps(roster, indent=2) + "\n"
     kept = None
-    if dst.exists() and dst.read_text() != text:
+    if keep and dst.exists() and dst.read_text() != text:
         backup = run / f"agents.{team.utc_stamp()}.json"
         n = 1
         while backup.exists():
@@ -1085,62 +1086,55 @@ def cmd_up(args: argparse.Namespace) -> int:
     if serve:
         url = board_server.ensure(run, bind, port)  # up before the board tab first loads
     if ws is None:
-        surfaces: list[dict[str, Any]] = [
-            {
-                "type": "terminal",
-                "name": s["tab"],
-                "command": launch_line(s, run),
-                "focus": s["role"] == "orchestrator",
-            }
-            for s in new
-        ]
-        if want_board:
-            surfaces.append({"type": "browser", "name": BOARD_TAB, "url": url})
+        # the workspace is made with one tab and every other tab is added in its own call: a create
+        # carrying every tab lost its reply on most launches (2026-12-10)
+        first = next((s for s in new if s["role"] == "orchestrator"), new[0])
+        new = [s for s in new if s is not first]
+        tab = {"type": "terminal", "name": first["tab"], "command": launch_line(first, run)}
         try:
-            create_workspace(title, workdir, surfaces)
+            create_workspace(title, workdir, [tab | {"focus": True}])
         except OrchestraError:
             if serve:  # a failed launch leaves no board server holding the port
                 stop_board(url)
             raise
+        ws = find_workspace(tree(), title) or read_back(title, [first["tab"]])
+        # on record before the tabs settle, so no other run's watcher takes it by title
+        write_roster(run, build_roster(run, ws, seats, workdir))
+        have = tabs_of(ws)
         note = "created"
-        made = find_workspace(tree(), title)
-        if made:  # on record before the tabs settle, so no other run's watcher takes it by title
-            write_roster(run, build_roster(run, made, seats, workdir))
     else:
-        pane = (have.get("orchestrator") or next(iter(have.values()), {})).get("pane")
-        where = ["--workspace", ws["ref"], *(["--pane", pane] if pane else [])]
-        added = [
-            (
-                s["tab"],
-                [
-                    "--type",
-                    "terminal",
-                    "--working-directory",
-                    str(workdir),
-                    "--command",
-                    launch_line(s, run),
-                ],
-            )
-            for s in new
-        ]
-        if want_board:
-            added.append((BOARD_TAB, ["--type", "browser", "--url", url]))
-        for name, extra in added:
-            out = cmux("new-surface", *where, *extra)
-            ref = SURFACE_REF.search(out)
-            if not ref:
-                raise OrchestraError(
-                    f"cmux new-surface did not say which surface it made: {out.strip()[-200:]}"
-                )
-            cmux("rename-tab", "--workspace", ws["ref"], "--surface", ref.group(), name)
-        note = (
-            f"existing {ws['ref']}, added {len(added)} tabs"
-            if added
-            else f"existing {ws['ref']}, nothing to add"
+        note = f"existing {ws['ref']}"
+    pane = (have.get("orchestrator") or next(iter(have.values()), {})).get("pane")
+    where = ["--workspace", ws["ref"], *(["--pane", pane] if pane else [])]
+    added = [
+        (
+            s["tab"],
+            [
+                "--type",
+                "terminal",
+                "--working-directory",
+                str(workdir),
+                "--command",
+                launch_line(s, run),
+            ],
         )
+        for s in new
+    ]
+    if want_board:
+        added.append((BOARD_TAB, ["--type", "browser", "--url", url]))
+    for name, extra in added:
+        out = cmux("new-surface", *where, *extra)
+        ref = SURFACE_REF.search(out)
+        if not ref:
+            raise OrchestraError(
+                f"cmux new-surface did not say which surface it made: {out.strip()[-200:]}"
+            )
+        cmux("rename-tab", "--workspace", ws["ref"], "--surface", ref.group(), name)
+    if note != "created":
+        note += f", added {len(added)} tabs" if added else ", nothing to add"
     ws = read_back(title, [s["tab"] for s in seats])
     roster = build_roster(run, ws, seats, workdir)
-    kept = write_roster(run, roster)
+    kept = write_roster(run, roster, keep=note != "created")
     if not on_pg:
         refresh_board(run)
     start_watch(run)

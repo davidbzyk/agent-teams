@@ -185,6 +185,17 @@ def test_a_create_whose_socket_drops_is_asked_again_only_when_nothing_was_made(
     assert len(json.loads(env["state"].read_text())["workspaces"]) == 1
 
 
+def test_a_new_workspace_is_made_with_one_tab_and_each_other_tab_in_its_own_call(env, capsys):
+    assert up(env) == 0
+    calls = [json.loads(c) for c in (env["state"].parent / "calls.jsonl").read_text().splitlines()]
+    create = next(c for c in calls if c[:2] == ["workspace", "create"])
+    layout = json.loads(create[create.index("--layout") + 1])
+    assert [s["name"] for s in layout["pane"]["surfaces"]] == ["orchestrator"]
+    assert sum(c[0] == "new-surface" for c in calls) == 11  # ten agents and the board
+    titles = [s["title"] for s in surfaces(env)]
+    assert titles == ["orchestrator", *(f"agent{i}" for i in range(1, 11)), "board"]
+
+
 def test_a_create_that_keeps_dropping_fails_after_its_tries(env, capsys, monkeypatch):
     monkeypatch.setattr(orchestra, "CREATE_WAIT_S", 0)
     monkeypatch.setenv("FAKE_CMUX_DROPS", "9")
