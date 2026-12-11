@@ -579,3 +579,33 @@ def test_a_seat_held_for_its_skills_is_told_one_literal_path_a_read(run):
     assert board.main(["--run", str(run), "add", "work", "--seat", "orchestrator"]) == 0
     assert board.main(["--run", str(run), "take", "T1", "--seat", "agent2"]) == 0
     assert "one literal path per read" in team_guard.held(run, "agent2", "s1")
+
+
+@pytest.mark.parametrize("command", ["gh pr diff 7 --repo o/r", "git diff origin/main", "git -C wt show abc123"])
+def test_the_orchestrator_seat_never_reads_a_whole_diff(run, command):
+    got = guard_as(bash(command), run, "orchestrator")
+    assert got and "For-approval block" in got["permissionDecisionReason"], command
+
+
+@pytest.mark.parametrize("command", [
+    "gh pr diff 7 --name-only", "git diff --stat origin/main", "git diff origin/main -- a.py", "git show abc123:a.py",
+])  # fmt: skip
+def test_the_orchestrator_seat_reads_a_diff_stat_or_one_file(run, command):
+    assert guard_as(bash(command), run, "orchestrator") is None, command
+
+
+def test_a_lane_seat_reads_its_whole_diff(run):
+    assert guard_as(bash("git diff origin/main"), run, "agent1") is None
+
+
+@pytest.mark.parametrize("seat", ["orchestrator", "agent1"])
+def test_gh_run_watch_is_refused_in_every_seat(run, seat):
+    got = guard_as(bash("gh run watch 1"), run, seat)
+    assert got and "PR queue" in got["permissionDecisionReason"]
+
+
+def test_setting_team_run_again_is_refused_only_in_a_team_run(run):
+    got = guard_as(bash("export TEAM_RUN=/x; board show"), run, "orchestrator")
+    assert got and "TEAM_RUN is already set" in got["permissionDecisionReason"]
+    assert guard(bash("export TEAM_RUN=/x; board show"), None) is None
+    assert guard_as(bash("grep TEAM_RUN= notes.md"), run, "agent1") is None

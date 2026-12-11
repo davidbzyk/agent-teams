@@ -20,6 +20,11 @@ There it refuses:
     `find`, a checkout that has worktrees in it: every copy of every file is read, and the machine crawls;
   - `board` or `team` run through a shell variable, which this check cannot read, and a shell write to
     logbook.md, whose lines `team log` writes;
+  - in the orchestrator's seat, a whole diff: `gh pr diff`, `git diff` or `git show` of a commit,
+    unless it carries --stat, --shortstat, --name-only or --name-status, or names one path after `--`.
+    The orchestrator approves on the For-approval block, the diff stat and review.py's count;
+  - `gh run watch` in any seat: the PR queue says when CI is done; and assigning TEAM_RUN while it
+    is set, as `board` and `team` already read it;
   - everything a held seat could ship (scripts/holds.py): an edit, a commit, a push, a PR opened or
     merged, a ticket assigned. A seat is held until it has opened the skills for its ticket in this
     session, which this hook sees it do, and while the orchestrator or the person has it stopped.
@@ -348,6 +353,37 @@ def bypassed(text: str) -> str | None:
     return None
 
 
+STAT_FLAGS = ("--stat", "--shortstat", "--name-only", "--name-status")
+# TEAM_RUN= where a command starts, or after export, env or declare and any other assignments
+SETS_RUN = re.compile(r"(?:^|[;&|(\n]|\bexport|\benv|\bdeclare(?:\s+-x)?)\s*(?:\w+=\S*\s+)*TEAM_RUN=")
+
+
+def orchestrator_reads(text: str) -> str | None:
+    """Why `text` is refused for reading too much or repeating the run's setup; None when it is not."""
+    if os.environ.get("TEAM_RUN") and SETS_RUN.search(text):
+        return f"TEAM_RUN is already set to {os.environ['TEAM_RUN']}; type `board` and `team` by name"
+    for w, _ in simple_commands(text):
+        name = Path(w[0]).name
+        verb = no_repo(w[1:]) if name == "gh" else git(w)[0] if name == "git" else []
+        if verb[:2] == ["run", "watch"] and name == "gh":
+            return "`gh run watch` is refused in a team run: the PR queue tells you when CI is done"
+        if os.environ.get("TEAM_SEAT") != "orchestrator":
+            continue
+        whole = (name == "gh" and verb[:2] == ["pr", "diff"]) or (name == "git" and verb[:1] in (["diff"], ["show"]))
+        if not whole or any(a.startswith(STAT_FLAGS) for a in verb):
+            continue
+        if "--" in verb and len(verb) - verb.index("--") == 2:  # one named path
+            continue
+        if verb[:1] == ["show"] and any(":" in a for a in verb[1:] if not a.startswith("-")):  # a file at a rev
+            continue
+        return (
+            f"`{name} {' '.join(verb[:2])}` is refused in the orchestrator's seat: the orchestrator approves on the "
+            "For-approval block, the diff stat and review.py's count; read one flagged file with "
+            "`-- <path>`, or add a review ticket for another seat"
+        )
+    return None
+
+
 def no_repo(words: list[str]) -> list[str]:
     """A gh command's words without the repo it names, which may stand before its verb."""
     out, rest = [], list(words)
@@ -509,7 +545,7 @@ def main() -> int:
         why = f"opening {path} is refused in a team run" if secret(path) else why
     if why:
         return calls.deny(call, f"{why}. If the work needs it, ask {board.human.name()}.")
-    why = bypassed(text)
+    why = bypassed(text) or orchestrator_reads(text)
     if why:
         return calls.deny(call, why)
     seat = os.environ.get("TEAM_SEAT")
