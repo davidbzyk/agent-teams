@@ -173,8 +173,9 @@ def close(run: Path, st: Any, data: Any) -> list[str]:
     if roster.transport == "cmux" and not roster.ssh:
         ws = meta.get("workspace_id") or meta.get("workspace")
         try:
-            # a run that started in this workspace after this one ended holds it now
-            later = [p for p in st.other_workspaces().get(str(ws), []) if not orchestra.ended(p)] if ws else []
+            # the run that took this workspace last holds it; an older run's roster may still name it
+            took = st.took_workspace() if ws else 0.0
+            later = [p for p, t in st.other_workspaces().get(str(ws), []) if t > took and not orchestra.ended(p)]
             if later:
                 left.append(f"cmux workspace {ws}: run {later[0].name} has it now, so it was left open")
             elif ws:
@@ -183,7 +184,7 @@ def close(run: Path, st: Any, data: Any) -> list[str]:
             left.append(f"cmux workspace {ws}: {e}")
     elif roster.transport == "tmux":
         tmux = team.Tmux(roster.socket)
-        ours, others = board.tmux_seats(run, {"tmux_socket": roster.socket})
+        ours, others, live = board.tmux_seats(run, {"tmux_socket": roster.socket})
         try:
             gone = "/" in roster.socket and not Path(roster.socket).exists()
             if ours is None and not gone:  # no tmux server there means nothing of this run runs there
@@ -191,13 +192,13 @@ def close(run: Path, st: Any, data: Any) -> list[str]:
                 gone = any(m in err for m in ("no server running", "error connecting to"))
                 if not gone:
                     left += [f"tmux seat {a.tab}: tmux did not answer, so it may still be open" for a in roster.agents]
-            for tab, target in (ours or {}).items():
-                # the seat's whole session, as a seat may open more windows in it; a pane id finds its
-                # session, and = keeps a name from matching a longer one (lane1, lane10)
-                exact = target if target.startswith("%") else f"={target}"
+            for tab in ours or {}:
+                # the session the seat was found in, whole, as a seat may open more windows in it and
+                # its recorded pane may be gone; = keeps a name from matching a longer one (lane10)
+                exact = f"={live[tab]}"
                 r = tmux.run("kill-session", "-t", exact)
                 if r.returncode != 0 and tmux.run("has-session", "-t", exact).returncode == 0:
-                    left.append(f"tmux session of {tab} ({target}): {r.stderr.strip()}")
+                    left.append(f"tmux session {live[tab]} of {tab}: {r.stderr.strip()}")
         except team.TeamError as e:
             left.append(f"tmux seats: {e}")
             gone = False

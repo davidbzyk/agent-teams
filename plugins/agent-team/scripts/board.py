@@ -784,14 +784,17 @@ def replaced(run: Path, data: dict[str, Any]) -> bool:
     return False
 
 
-def tmux_seats(run: Path, data: dict[str, Any]) -> tuple[dict[str, str] | None, list[str]]:
-    """A tmux roster's seats that are live and this run's, {tab: target}, and the tabs whose
-    session is now another run's (its @team-run, or made again since this run recorded it).
-    None when tmux cannot be read (its socket is gone, or it does not answer)."""
+def tmux_seats(
+    run: Path, data: dict[str, Any]
+) -> tuple[dict[str, str] | None, list[str], dict[str, str]]:
+    """A tmux roster's seats that are live and this run's, {tab: target}, the tabs whose session is
+    now another run's (its @team-run, or made again since this run recorded it), and the live session
+    each of this run's seats was found in, {tab: session}: its recorded pane may be gone while its
+    session lives on. None when tmux cannot be read (its socket is gone, or it does not answer)."""
     sock = str(data.get("tmux_socket") or "")
     # a path (cmux local-tmux's server.sock) is -S and must exist; a bare name is -L
     if not sock or ("/" in sock and not Path(sock).exists()):
-        return None, []
+        return None, [], {}
     exe = shlex.split(
         os.environ.get("LANES_TMUX")
         or shutil.which("tmux")
@@ -804,24 +807,26 @@ def tmux_seats(run: Path, data: dict[str, Any]) -> tuple[dict[str, str] | None, 
     fmt = "#{session_name}\t#{pane_id}\t#{session_created}\t#{@team-run}"
     out = ask([*exe, flag, sock, "list-panes", "-a", "-F", fmt])
     if out is None:
-        return None, []
-    at: dict[str, tuple[str, str]] = {}  # session or pane -> when it was made, and for which run
+        return None, [], {}
+    at: dict[str, tuple[str, str, str]] = {}  # session or pane -> when it was made, for which run, its session
     for line in out.splitlines():
         name, pane, born, owner = (line.split("\t") + [""] * 4)[:4]
-        at[name] = at[pane] = born, owner
+        at[name] = at[pane] = born, owner, name
     tabs: dict[str, str] = {}
     others: list[str] = []
+    sessions: dict[str, str] = {}
     for tab, a in roster(run).items():
         found = at.get(str(a.get("tmux_session") or tab)) or at.get(str(a.get("tmux_target") or ""))
         if found is None:
             continue
-        born, owner = found
+        born, owner, session = found
         made = a.get("tmux_session_created")
         if (owner and Path(owner).resolve() != run.resolve()) or (made and born and made != born):
             others.append(tab)
         else:
             tabs[tab] = str(a.get("tmux_target") or tab)
-    return tabs, others
+            sessions[tab] = session
+    return tabs, others, sessions
 
 
 def live_reading(run: Path) -> tuple[dict[str, str] | None, bool]:
@@ -832,7 +837,7 @@ def live_reading(run: Path) -> tuple[dict[str, str] | None, bool]:
     if not data or os.environ.get("BOARD_LIVE") == "0":
         return None, False
     if data.get("transport") == "tmux":
-        tabs, others = tmux_seats(run, data)
+        tabs, others, _ = tmux_seats(run, data)
         return tabs, bool(others) and not tabs
     if data.get("ssh"):  # the other Mac's cmux: only the rosters here tell
         return None, replaced(run, data)

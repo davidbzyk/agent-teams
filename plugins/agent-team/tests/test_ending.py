@@ -179,10 +179,11 @@ def test_end_closes_a_tmux_rosters_seats_session_by_session(home, run, tmp_path,
 
 
 def test_a_server_seat_is_closed_with_every_window_it_opened(home, run, tmp_path, monkeypatch):
-    # the server records a seat's pane; the seat may have opened more windows in its session
-    code, kills, _ = tmux_team(run, tmp_path, monkeypatch, lane1_run=run, targets=("%1", "%2"))
+    # the server records a seat's pane; the seat may have opened more windows in its session, and the
+    # recorded pane (%9) may have exited while they run on
+    code, kills, _ = tmux_team(run, tmp_path, monkeypatch, lane1_run=run, targets=("%9", "%2"))
     assert code == 0
-    assert kills == ["kill-session -t %1", "kill-session -t %2"]  # each pane's whole session
+    assert kills == ["kill-session -t =orchestrator", "kill-session -t =lane1"]  # the sessions found, whole
 
 
 def test_end_leaves_a_seat_whose_session_a_later_run_has_taken(home, run, tmp_path, monkeypatch):
@@ -360,25 +361,28 @@ def test_seats_left_open_are_named_in_the_saved_run(home, run, tmp_path):
     assert "other-mac" in why
 
 
-@pytest.mark.parametrize("later_ended", [False, True])
-def test_a_workspace_a_later_run_started_in_is_closed_only_once_that_run_ended(home, run, tmp_path, later_ended):
+@pytest.mark.parametrize("other", ["later", "later-ended", "older"])
+def test_a_workspace_is_left_only_to_a_later_run_that_has_not_ended(home, run, tmp_path, other):
     data = json.loads((run / "agents.json").read_text())
     (run / "agents.json").write_text(json.dumps({**data, "workspace_id": "WS-1"}))
-    later = tmp_path / "later"
-    later.mkdir()
-    (later / "agents.json").write_text(json.dumps({**data, "run": "later", "workspace_id": "WS-1"}))
-    if later_ended:
-        (later / "ended").touch()
+    os.utime(run / "agents.json", (1000, 1000))  # this run took the workspace at 1000
+    beside = tmp_path / "beside"
+    beside.mkdir()
+    (beside / "agents.json").write_text(json.dumps({**data, "run": "beside", "workspace_id": "WS-1"}))
+    took = 500 if other == "older" else 2000  # an older run's roster still names it, never ended
+    os.utime(beside / "agents.json", (took, took))
+    if other == "later-ended":
+        (beside / "ended").touch()
     code = team.main(["--run", str(run), "end"])
     cmux = tmp_path / "cmux.log"
     closes = [c for c in (cmux.read_text() if cmux.exists() else "").splitlines() if c.startswith("close")]
     (meta,) = saved_runs(tmp_path)
     left = json.loads(meta.read_text())["not_closed"]
-    if later_ended:
-        assert code == 0 and closes == ["close-workspace --workspace WS-1 --force"] and left == []
-    else:
+    if other == "later":
         assert code == 1 and closes == []  # its seats are the later run's now
-        assert "later" in left[0]
+        assert "beside" in left[0]
+    else:
+        assert code == 0 and closes == ["close-workspace --workspace WS-1 --force"] and left == []
 
 
 def test_a_run_whose_roster_is_a_list_of_seats_is_saved_with_them(home, run, tmp_path):

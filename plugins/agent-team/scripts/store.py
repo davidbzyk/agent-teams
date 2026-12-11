@@ -94,20 +94,29 @@ class FileStore:
         except (OSError, ValueError):
             return None
 
-    def other_workspaces(self) -> dict[str, list[Path]]:
+    def other_workspaces(self) -> dict[str, list[tuple[Path, float]]]:
         """The cmux workspace ids that the rosters of the runs beside this one recorded, each with
-        the folders of the runs that recorded it."""
-        out: dict[str, list[Path]] = {}
+        the folders of the runs that recorded it and when each took it (see `took_workspace`)."""
+        out: dict[str, list[tuple[Path, float]]] = {}
         for path in self.run.parent.glob("*/agents.json"):
             if path.parent.name == self.run.name:
                 continue
             try:
                 wid = json.loads(path.read_text()).get("workspace_id")
+                took = path.stat().st_mtime
             except (OSError, ValueError, AttributeError):  # unreadable, or not an object
                 continue
             if wid:
-                out.setdefault(wid, []).append(path.parent)
+                out.setdefault(wid, []).append((path.parent, took))
         return out
+
+    def took_workspace(self) -> float:
+        """When this run last took its workspace: the launch that wrote its roster, in epoch
+        seconds; 0 when it has none."""
+        try:
+            return (self.run / "agents.json").stat().st_mtime
+        except OSError:
+            return 0.0
 
     def append_message(self, entry: dict[str, Any]) -> None:
         with (self.run / "messages.jsonl").open("a") as f:
@@ -229,17 +238,29 @@ class PgStore:
             seats=json.dumps(seats, ensure_ascii=False),
         )
 
-    def other_workspaces(self) -> dict[str, list[Path]]:
+    # when a run took its workspace: its start, or a later launch that brought a seat into it
+    TOOK = (
+        "extract(epoch from greatest(r.started, "
+        "(select max(s.started) from seats s where s.run_id = r.id)))"
+    )
+
+    def other_workspaces(self) -> dict[str, list[tuple[Path, float]]]:
         """The cmux workspace ids that the other runs of this team recorded, each with the scratch
-        folders of the runs that recorded it."""
+        folders of the runs that recorded it and when each took it (see `took_workspace`)."""
         got = self._rows(
-            "select roster->>'workspace_id' as wid, scratch from runs "
-            "where team = :'team' and id <> :'run' and roster->>'workspace_id' is not null"
+            f"select r.roster->>'workspace_id' as wid, r.scratch, {self.TOOK} as took from runs r "
+            "where r.team = :'team' and r.id <> :'run' and r.roster->>'workspace_id' is not null"
         )
-        out: dict[str, list[Path]] = {}
+        out: dict[str, list[tuple[Path, float]]] = {}
         for r in got:
-            out.setdefault(r["wid"], []).append(Path(r["scratch"]))
+            out.setdefault(r["wid"], []).append((Path(r["scratch"]), float(r["took"])))
         return out
+
+    def took_workspace(self) -> float:
+        """When this run last took its workspace: its start, or the latest launch that brought one
+        of its seats in, in epoch seconds."""
+        got = self._rows(f"select {self.TOOK} as took from runs r where r.id = :'run'")
+        return float(got[0]["took"]) if got else 0.0
 
     def append_message(self, entry: dict[str, Any]) -> None:
         self._run(

@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import pg
 import store
 
 
@@ -95,6 +96,19 @@ def test_run_for_workspace_needs_the_title_with_the_ref(tmp_path, pg_dsn):
     r1.write_roster({"workspace": "workspace:1", "workspace_title": "Mac Orchestra", "agents": {}})
     # after a cmux restart workspace:1 can be another workspace: the ref alone is not this run's
     assert store.run_for_workspace(pg_dsn, "mac", "workspace:1", "Another") is None
+
+
+def test_the_run_that_took_a_workspace_last_is_known_by_when(tmp_path, pg_dsn):
+    r1 = make(tmp_path, pg_dsn, "r1")
+    r1.write_roster({"workspace_id": "WS-1", "agents": {}})
+    r2 = make(tmp_path, pg_dsn, "r2")
+    r2.write_roster({"workspace_id": "WS-1", "agents": {"lead": {"tab_title": "lead", "surface": "s:1"}}})
+    pg.run(pg_dsn, "update runs set started = now() - interval '1 hour' where id = 'r2'")
+    (earlier,) = r2.other_workspaces()["WS-1"]
+    assert earlier[0] == tmp_path / "r1"
+    assert earlier[1] < r2.took_workspace()  # r2 began before r1 but its seat came in after
+    (later,) = r1.other_workspaces()["WS-1"]
+    assert later == (tmp_path / "r2", r2.took_workspace()) and later[1] > r1.took_workspace()
 
 
 def test_run_ids_and_team_has_runs(tmp_path, pg_dsn):
