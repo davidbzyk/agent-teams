@@ -228,13 +228,17 @@ class Lanes:
 
 
 def pick_run(root: Path, name: str | None, title: str, tag: str, opts: dict[str, Any]) -> Path:
-    """The named run, else the newest run of this workspace's lanes, else a new one. One on files is
-    found too when the lineup has a `store`, for the launcher to refuse."""
+    """The named run, else the newest run of this workspace's lanes unless its team ended, else a new
+    one. One on files is found too when the lineup has a `store`, for the launcher to refuse."""
     if name:
         return root / team.safe_name(name)
+
+    def going(run: Path | None) -> Path | None:
+        return run if run and not orchestra.ended(run) else None
+
     if dsn := opts["store"]:
-        return store.run_for_lanes(dsn, opts["team"], title, root) or on_files(root, title) or new_name(root, tag, opts)
-    return on_files(root, title) or new_name(root, tag, opts)
+        return going(store.run_for_lanes(dsn, opts["team"], title, root)) or going(on_files(root, title)) or new_name(root, tag, opts)
+    return going(on_files(root, title)) or new_name(root, tag, opts)
 
 
 def recorded_on(opts: dict[str, Any], born: dict[str, Any]) -> set[Path]:

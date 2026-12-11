@@ -154,6 +154,8 @@ def close(run: Path, data: dict[str, Any]) -> list[str]:
             pass
         except OSError as e:
             left.append(f"helper {pid}: {e}")
+    if not data.get("agents"):  # its seats are a later run's now (a seat is on one run at a time)
+        return left
     roster = team.parse_roster(data)
     if roster.transport == "cmux" and not roster.ssh:
         ws = data.get("workspace_id") or data.get("workspace")
@@ -237,19 +239,7 @@ def save(run: Path, part: Path, st: Any) -> tuple[dict[str, str], list[str], str
         logs.setdefault(s["seat"], []).append({"id": s["session_id"], "file": str(rel), "sha256": sums[str(rel)]})
     rel = under_home(run) or Path("run")
     copy_tree(run, part / rel, sums, str(rel))
-    # The store's address can hold a password: store.json is left out, lineup.json kept without it
-    if (part / rel / "store.json").is_file():
-        (part / rel / "store.json").unlink()
-        del sums[str(rel / "store.json")]
-    lineup = part / rel / "lineup.json"
-    try:
-        held = json.loads(lineup.read_text())
-    except (OSError, ValueError):
-        held = None
-    if isinstance(held, dict) and "store" in held:
-        del held["store"]
-        lineup.write_text(json.dumps(held, indent=2) + "\n")
-        sums[str(rel / "lineup.json")] = hashlib.sha256(lineup.read_bytes()).hexdigest()
+    scrub(part, rel, sums, getattr(st, "dsn", None))
     if getattr(st, "pg", False):
         (part / "board").mkdir()
         for tbl in (*BOARD_TEAM, *BOARD_RUN):
@@ -260,6 +250,34 @@ def save(run: Path, part: Path, st: Any) -> tuple[dict[str, str], list[str], str
             (part / "board" / f"{tbl}.jsonl").write_text(text)
             sums[f"board/{tbl}.jsonl"] = hashlib.sha256(text.encode()).hexdigest()
     return sums, missing, lead, logs
+
+
+def scrub(part: Path, rel: Path, sums: dict[str, str], dsn: str | None) -> None:
+    """Keep the store's address, which can hold a password, out of the copied run folder: store.json
+    is left out, every JSON object there (lineup.json, and each lineup.<utc>.json a relaunch kept)
+    loses its "store", and the run's own address is blanked in any other file that holds it."""
+    for p in sorted((part / rel).rglob("*")):
+        key = str(p.relative_to(part))
+        if not p.is_file():
+            continue
+        if p.name == store.STORE_FILE:
+            p.unlink()
+            del sums[key]
+            continue
+        data = p.read_bytes()
+        if p.suffix == ".json":
+            try:
+                held = json.loads(data)
+            except ValueError:
+                held = None
+            if isinstance(held, dict) and "store" in held:
+                del held["store"]
+                data = (json.dumps(held, indent=2) + "\n").encode()
+        if dsn and dsn.encode() in data:
+            data = data.replace(dsn.encode(), b"<store address>")
+        if data != p.read_bytes():
+            p.write_bytes(data)
+            sums[key] = hashlib.sha256(data).hexdigest()
 
 
 def started_at(st: Any) -> str | None:

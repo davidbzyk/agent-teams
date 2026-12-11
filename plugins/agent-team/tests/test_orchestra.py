@@ -18,6 +18,7 @@ SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 LINEUP = Path(__file__).resolve().parents[1] / "lineups" / "mac.json"
 STORE_KEYS = ("store", "board_port", "board_bind")
 sys.path.insert(0, str(SCRIPTS))
+import board
 import orchestra
 import store
 import team
@@ -1068,3 +1069,13 @@ def test_the_brief_puts_no_link_from_an_issue_into_a_command(tmp_path):
     brief = dict(team.template_plan(tmp_path / "run"))[tmp_path / "run" / "brief.md"].decode()
     assert "gh auth token" not in brief and "<url>" not in brief
     assert "/scripts/issue_images.py <n>`" in brief and "-images" not in brief  # no copy in the run folder
+
+
+def test_a_run_whose_team_ended_is_never_picked_for_its_workspace_again(tmp_path):
+    ws = {"title": "Team", "ref": "workspace:3", "id": "WS-1"}
+    run = tmp_path / "12-11-26-mac"
+    run.mkdir()
+    (run / "agents.json").write_text(json.dumps({"workspace_title": "Team", "workspace_id": "WS-1", "agents": {}}))
+    assert orchestra.pick_run(tmp_path, None, ws) == run
+    board.ended_marker(run).touch()  # `team done` closed it
+    assert orchestra.pick_run(tmp_path, None, ws) not in (run, None)

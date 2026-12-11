@@ -285,6 +285,9 @@ def test_a_postgres_run_saves_its_board_rows_and_its_sessions(tmp_path, monkeypa
         "tab_title": "orchestrator", "role": "orchestrator", "tmux_target": "orchestrator", "command": "claude"}}})
     st.add_session("orchestrator", "dddddddd-lead", str(log))
     (st.run / "lineup.json").write_text(json.dumps({"lineup": "server", "store": pg_dsn}))  # as teamrun writes it
+    (st.run / "lineup.20261210T090000Z.json").write_text(json.dumps({"lineup": "server", "store": pg_dsn}))  # a relaunch kept it
+    (st.run / "locks").mkdir(exist_ok=True)
+    (st.run / "locks" / "board.log").write_text(f"connecting to {pg_dsn}\n")
     st.append_events([{"op": "add", "id": "T1", "title": "slow page", "by": "user"}])
     st.append_log("orchestrator", "started", "the run", None)
     assert team.main(["--run", str(st.run), "end"]) == 0
@@ -329,3 +332,11 @@ def test_seats_left_open_are_named_in_the_saved_run(home, run, tmp_path):
     (meta,) = saved_runs(tmp_path)
     (why,) = json.loads(meta.read_text())["not_closed"]
     assert "other-mac" in why
+
+
+def test_a_run_whose_seats_moved_to_a_later_run_is_still_saved(home, run, tmp_path):
+    data = json.loads((run / "agents.json").read_text())
+    (run / "agents.json").write_text(json.dumps({**data, "workspace_id": "WS-1", "agents": {}}))
+    assert team.main(["--run", str(run), "end"]) == 0
+    assert len(saved_runs(tmp_path)) == 1
+    assert not (tmp_path / "cmux.log").exists()  # the workspace is the later run's now

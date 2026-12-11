@@ -386,7 +386,7 @@ A restarted seat is a fresh CLI with an empty conversation. Tell the orchestrato
 3. Saves the run, checked file by file, as `~/.local/share/agent-team-runs/<team>/<date>-<time>-<id>/` (or `AGENT_TEAM_SAVED`). `<team>` is the lineup's name and `<id>` is the first 8 characters of the orchestrator's newest session id. This is a Rex lane's layout, so whatever reads saved lanes (trace-to-skill's refinement loop) reads these too.
 4. Runs `AGENT_TEAM_AFTER_SAVE <saved folder>` when that is set, for example to start a refinement.
 
-It runs on the machine the team runs on: a Mac team saves on that Mac, a Linux server team on the server. A Postgres team needs the `sessions` table (schema 005): run `launch/mac --setup-db` or `launch/server --setup-db` once after updating the plugin. If the save fails you get a notification, and `<run folder>/locks/end.log` says why. The logs are still where the CLIs wrote them, so `team end` (with `TEAM_RUN` set or `--run <run folder>`, from a shell that is not a seat) tries again. The same command ends a team whose orchestrator is gone.
+It runs on the machine the team runs on: a Mac team saves on that Mac, a Linux server team on the server. A Postgres team needs the `sessions` table (schema 005): run `launch/mac --setup-db` or `launch/server --setup-db` once after updating the plugin. If the save fails you get a notification, and `<run folder>/locks/end.log` says why. The logs are still where the CLIs wrote them, so `team end` (with `TEAM_RUN` set or `--run <run folder>`, from a shell that is not a seat) tries again. The same command ends a team whose orchestrator is gone, and saves an old run whose seats a later run has taken over (it closes nothing of theirs). A launch after `team done` never picks the ended run up again: it starts a new run.
 
 A saved run holds:
 
@@ -394,7 +394,7 @@ A saved run holds:
 |---|---|
 | `.claude/projects/…`, `.codex/sessions/…`, `.gemini/…`, `.pi/…`, `.grok/…` | each seat's CLI sessions, at their paths under your home: a Claude session with its subagents, and an Antigravity or Grok session's whole folder. These are only the sessions the run recorded: the SessionStart hook writes each seat's session id and log file to the record (`sessions`), and a log outside the CLIs' session folders is not copied |
 | `missing-sessions` | sessions the run recorded whose CLI wrote no file (one started and never used) |
-| `.local/state/agent-team/…/runs/<run>/` | the run folder: brief, plans, handoffs, messages (without the database address, which can hold a password: `store.json` is left out and `lineup.json` is kept without its `store`) |
+| `.local/state/agent-team/…/runs/<run>/` | the run folder: brief, plans, handoffs, messages (without the database address, which can hold a password: `store.json` is left out, every JSON file there, such as `lineup.json` and the older `lineup.<utc>.json`, is kept without its `store`, and the run's address is blanked in any other file that holds it) |
 | `board/<table>.jsonl` | a Postgres run's board: the team's events and notes, and this run's messages, logbook, ledger, comments, sessions and seats |
 | `files.sha256` | every file's checksum, taken as it was read |
 | `run.json` | `workflow` and `lane` (the team), `run`, `session` (the orchestrator's), `host`, `repo`, `store` (a Postgres run's team and run), `started_at`, `saved_at`, `seats`: each seat's CLI, model and copied sessions with their file and sha256, and `not_closed`: what was still open when the run was copied, whose logs may have gone on |
