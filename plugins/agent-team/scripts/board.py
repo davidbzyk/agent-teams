@@ -2931,6 +2931,21 @@ def ours(e: dict[str, Any], run_id: str | None) -> bool:
     return run_id is None or e.get("run_id") == run_id
 
 
+GIVEN = ("add", "take", "reassign", "reopen")  # how a ticket comes to a run
+
+
+def run_tickets(events: list[dict[str, Any]], run_id: str | None) -> dict[str, dict[str, Any]]:
+    """The tickets that are this run's: each one's newest add, take, reassign or reopen was recorded
+    in it. Teams share a board and trade tickets, so whoever picked a ticket up last has it; one an
+    earlier run left is history until a run picks it up, and a note or finding a seat writes on it
+    does not pick it up. A file run (None) holds only its own."""
+    last: dict[str, str | None] = {}
+    for e in events:
+        if e["op"] in GIVEN:
+            last[str(e["id"])] = e.get("run_id")
+    return {k: t for k, t in fold(events).items() if k in last and (run_id is None or last[k] == run_id)}
+
+
 def pr_lines(
     events: list[dict[str, Any]], tickets: dict[str, dict[str, Any]], run_id: str | None
 ) -> list[dict[str, Any]]:

@@ -18,6 +18,7 @@ import calls
 import board
 import holds
 import pg
+import team_start
 from team_after import check
 from team_guard import git
 
@@ -58,7 +59,7 @@ def unfinished(run: Path, seat: str) -> str | None:
         for m in board.mistakes(run, events)
         if m["for_seat"] == seat and m["told"] and not m["answer"]
     ]
-    for t in board.fold(events).values():
+    for t in board.run_tickets(events, team_start.run_id(run)).values():  # not one another run picked up
         if (t["seat"] or t["owner"]) != seat or t["state"] not in ("taken", "review"):
             continue
         mid_push = board.workdir(t) and pushing(t["worktree"], seat, run)  # its pre-push hook is on it

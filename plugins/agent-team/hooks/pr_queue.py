@@ -78,12 +78,10 @@ def watched(run: Path, given: str | None) -> list[str]:
         first: list[str] = [repo_of(run, given)]
     except board.BoardError as e:
         first, none = [], e
-    every, mine = ours(run)
-    now = {str(e["id"]) for e in mine}
     out, seen = list(first), {r.lower() for r in first}
-    for t in board.fold(every).values():
+    for t in run_tickets(run, ours(run)[0]):
         repo = t.get("repo") or (slug(board.workdir(t)) if board.workdir(t) else "") or ""
-        if t["pr"] is not None and t["id"] in now and board.REPO.match(repo) and repo.lower() not in seen:
+        if t["pr"] is not None and board.REPO.match(repo) and repo.lower() not in seen:
             out.append(repo)
             seen.add(repo.lower())
     if none and not out:
@@ -135,17 +133,26 @@ def clear(pr: dict[str, Any]) -> tuple[str, str] | None:
 
 def ours(run: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Every event of the run's store (tickets carried from an earlier run are in it), and this run's."""
-    run_id = board.store.store_for(run).run_id
     every = board.read_events(run)[0]
-    return every, [e for e in every if board.ours(e, run_id)]
+    return every, [e for e in every if board.ours(e, run_id(run))]
+
+
+def run_id(run: Path) -> str | None:
+    return board.store.store_for(run).run_id
+
+
+def run_tickets(run: Path, every: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The tickets this run picked up last (board.run_tickets): a fresh run starts on nothing."""
+    return list(board.run_tickets(every, run_id(run)).values())
 
 
 def record(run: Path, ref: dict[str, Any], prs: list[dict[str, Any]]) -> None:
     """Step 1: write a row for each PR of the run's tickets GitHub is done with, unless its last row
     says the same."""
     every, mine = ours(run)
-    minder.trunk(run, os.environ["GH_REPO"], ref, mine)
-    tickets = board.fold(every).values()
+    tickets = run_tickets(run, every)
+    if tickets:  # a run given no work yet is not told to start any
+        minder.trunk(run, os.environ["GH_REPO"], ref, mine)
     here = os.environ["GH_REPO"].lower()  # PR numbers repeat across repos, and a run's repo can move
     last = {e["pr"]: e for e in mine if e["op"] == "clear" and e.get("repo") == here}  # each PR's newest row
     for pr in prs:  # a stranger's PR is not watched, nor one on no ticket of this run: teams share a repo
@@ -191,7 +198,7 @@ def ping(run: Path, prs: list[dict[str, Any]]) -> None:
     """Step 2: tell the orchestrator each clear row it has not been told, of a PR on one of the run's tickets."""
     every, mine = ours(run)
     told = {e.get("key") for e in mine if e["op"] == "pinged"}
-    tickets = board.fold(every).values()
+    tickets = run_tickets(run, every)
     here = os.environ["GH_REPO"].lower()  # a row of another repo waits until that repo is watched again
     for e in [e for e in mine if e["op"] == "clear" and e.get("repo") == here and e.get("key") not in told]:
         now = next((p for p in prs if p["number"] == e["pr"]), None)

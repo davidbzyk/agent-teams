@@ -67,6 +67,30 @@ def test_after_a_compaction_a_seat_is_given_the_counted_rules_not_every_skill(ru
         assert "A claim that something is absent" in again and "Your ticket is T1" in again
 
 
+def earlier_run(run: Path, monkeypatch) -> list[dict]:
+    """T1 taken by agent2 with PR 7 open and T2 still taken by agent3, all in run r1; the hooks now
+    run in r2."""
+    b(run, "add", "work", "--class", "build", *ORCH)
+    b(run, "add", "more", "--class", "build", *ORCH)
+    b(run, "take", "T1", "--seat", "agent2")
+    b(run, "put", "T1", "--pr", "7", "--seat", "agent2")
+    b(run, "take", "T2", "--seat", "agent3")
+    log = [e | {"run_id": "r1"} for e in board.read_events(run)[0]]
+    monkeypatch.setattr(board, "read_events", lambda r: (log, 0))
+    monkeypatch.setattr(team_start, "run_id", lambda r: "r2")
+    return log
+
+
+def test_a_ticket_an_earlier_run_left_neither_keeps_a_seat_going_nor_is_named_to_it(run, start, monkeypatch):
+    log = earlier_run(run, monkeypatch)
+    monkeypatch.setattr(board, "pr_checked", lambda r, t: "2 open review threads")
+    monkeypatch.setattr(holds, "left_running", lambda worktree, seat, r: [])
+    assert team_stop.unfinished(run, "agent2") is None
+    assert "Your ticket is" not in start("agent2") and "Your ticket is" not in start("agent3")
+    log.append(board.event("orchestrator", "reassign", "T1", to="agent2") | {"run_id": "r2"})  # this run picks it up
+    assert team_stop.unfinished(run, "agent2") == "PR 7 (T1) has 2 open review threads"
+
+
 def ps(seat: str, worktree: Path, run: Path):
     """holds.output for `git push` running as process 41 in `worktree`, started by `seat` of `run`."""
 
