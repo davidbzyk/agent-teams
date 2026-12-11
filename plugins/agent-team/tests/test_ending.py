@@ -50,6 +50,17 @@ def home(tmp_path, monkeypatch, run):
     st.add_session("orchestrator", "aaaaaaaa-lead", str(proj / "aaaaaaaa-lead.jsonl"))
     st.add_session("agent4", "bbbb", str(rollout))
     st.add_session("agent1", "cccc", str(proj / "cccc.jsonl"))  # started, never wrote a line
+    brain = h / ".gemini/antigravity-cli/brain/dddd"  # Antigravity: the log is deep in the session's folder
+    (brain / ".system_generated/logs").mkdir(parents=True)
+    (brain / ".system_generated/logs/transcript.jsonl").write_text('{"step_index": 1}\n')
+    (brain / ".system_generated/messages").mkdir()
+    (brain / ".system_generated/messages/m1.json").write_text("{}")
+    st.add_session("agent7", "dddd", str(brain / ".system_generated/logs/transcript.jsonl"))
+    grok = h / ".grok/sessions/%2Frepo/eeee"  # Grok: the conversation and its events side by side
+    grok.mkdir(parents=True)
+    (grok / "chat_history.jsonl").write_text('{"kind": "user"}\n')
+    (grok / "events.jsonl").write_text("{}\n")
+    st.add_session("agent8", "eeee", str(grok / "chat_history.jsonl"))
     lineup = json.loads((run / "lineup.json").read_text())
     (run / "lineup.json").write_text(json.dumps({**lineup, "lineup": "mac"}))
     return h
@@ -116,6 +127,8 @@ def test_end_saves_only_the_runs_sessions_as_a_lane_run_and_closes_the_workspace
     assert ".claude/projects/-repo/aaaaaaaa-lead/subagents/agent-x.jsonl" in got
     assert ".codex/sessions/2026/12/11/rollout-b.jsonl" in got
     assert ".claude/projects/-repo/stranger.jsonl" not in got  # not the team's
+    assert ".gemini/antigravity-cli/brain/dddd/.system_generated/messages/m1.json" in got  # the whole session
+    assert ".grok/sessions/%2Frepo/eeee/events.jsonl" in got
     assert "cccc" in (saved / "missing-sessions").read_text()
     listed = {ln.split("  ", 1)[1] for ln in (saved / "files.sha256").read_text().splitlines()}
     assert listed == got - {"files.sha256", "DONE"}  # DONE is written once the rest is checked
@@ -154,6 +167,23 @@ def test_a_copy_that_does_not_match_what_was_read_is_not_saved(home, run, tmp_pa
     assert team.main(["--run", str(run), "end"]) == 1
     assert "was NOT saved" in capsys.readouterr().err
     assert not saved_runs(tmp_path)
+
+
+def test_a_recorded_log_outside_the_clis_session_folders_is_not_copied(home, run, tmp_path):
+    (home / ".ssh").mkdir()
+    (home / ".ssh/id_ed25519").write_text("private key\n")
+    store.FileStore(run).add_session("agent2", "ffff", str(home / ".ssh/id_ed25519"))
+    assert team.main(["--run", str(run), "end"]) == 0
+    (meta,) = saved_runs(tmp_path)
+    assert not (meta.parent / ".ssh").exists()
+    assert "ffff" in (meta.parent / "missing-sessions").read_text()
+
+
+def test_a_team_name_that_leads_out_of_the_saved_root_is_refused(home, run, tmp_path, capsys):
+    (run / "lineup.json").write_text(json.dumps({"lineup": "../escaped"}))
+    assert team.main(["--run", str(run), "end"]) == 1
+    assert "cannot name a folder" in capsys.readouterr().err
+    assert not (tmp_path / "escaped").exists() and not saved_runs(tmp_path)
 
 
 def test_end_stops_this_runs_helpers_and_no_other_runs(home, run, tmp_path):
@@ -226,7 +256,7 @@ def test_a_postgres_run_saves_its_board_rows_and_its_sessions(tmp_path, monkeypa
     assert [r["session_id"] for r in rows("sessions")] == ["dddddddd-lead"]  # this run's only
     assert [r["body"]["id"] for r in rows("events")] == ["T1"]
     assert [r["event"] for r in rows("logbook")] == ["started"]
-    assert (saved / ".local/state/agent-team/server/runs/r2/store.json").is_file()
+    assert not (saved / ".local/state/agent-team/server/runs/r2/store.json").exists()  # it holds the DSN
     info = json.loads(meta.read_text())
-    assert info["store"] == {"dsn": pg_dsn, "team": "server", "run": "r2"} and info["started_at"]
+    assert info["store"] == {"team": "server", "run": "r2"} and pg_dsn not in meta.read_text()
     assert (saved / "DONE").is_file()

@@ -48,6 +48,9 @@ HELPERS = ("board.py", "minder.py", "pr_queue.py", "board_server.py", "checker.p
 # the team's record: events fold every run's tickets and notes are kept per team; the rest is this run's
 BOARD_TEAM = ("events", "notes")
 BOARD_RUN = ("messages", "logbook", "ledger", "comments", "sessions", "seats")
+# Where each CLI saves its sessions, under home: a recorded log anywhere else is not copied
+LOGS = tuple(map(Path, (".claude/projects", ".codex/sessions", ".gemini/antigravity-cli/brain",
+                        ".grok/sessions", ".pi/agent/sessions")))  # fmt: skip
 
 
 class Kept(Exception):
@@ -194,16 +197,26 @@ def save(run: Path, part: Path, st: Any) -> tuple[dict[str, str], list[str], str
             lead = s["session_id"]
         p = Path(s["transcript"]) if s["transcript"] else None
         rel = under_home(p) if p else None
-        if p is None or rel is None or not p.is_file():
-            missing.append(f"{s['seat']} {s['session_id']} {s['transcript'] or '(its CLI named no file)'}")
+        logs_root = next((r for r in LOGS if rel and r in rel.parents), None)
+        if p is None or logs_root is None or not p.is_file():
+            missing.append(f"{s['seat']} {s['session_id']} {s['transcript'] or '(its CLI named no file)'}"
+                           + ("" if p is None or logs_root else " (not in a CLI's session folder)"))  # fmt: skip
             continue
-        copy_file(p, part / rel, sums, str(rel))
+        # Antigravity (brain/<id>/) and Grok (<cwd>/<id>/) keep the whole session in a folder of its
+        # name, the log inside it; Claude keeps the log beside one, holding its subagents
+        own = next((a for a in rel.parents if a.name == s["session_id"] and logs_root in a.parents), None)
+        if own is not None:
+            copy_tree(Path.home() / own, part / own, sums, str(own))
+        else:
+            copy_file(p, part / rel, sums, str(rel))
+            if p.with_suffix("").is_dir():
+                copy_tree(p.with_suffix(""), part / rel.with_suffix(""), sums, str(rel.with_suffix("")))
         logs.setdefault(s["seat"], []).append({"id": s["session_id"], "file": str(rel), "sha256": sums[str(rel)]})
-        own = p.with_suffix("")  # Claude keeps a session's subagents in a folder of its name
-        if own.is_dir():
-            copy_tree(own, part / rel.with_suffix(""), sums, str(rel.with_suffix("")))
     rel = under_home(run) or Path("run")
     copy_tree(run, part / rel, sums, str(rel))
+    if (part / rel / "store.json").is_file():  # its DSN can hold a password; run.json names the run
+        (part / rel / "store.json").unlink()
+        del sums[str(rel / "store.json")]
     if getattr(st, "pg", False):
         (part / "board").mkdir()
         for tbl in (*BOARD_TEAM, *BOARD_RUN):
@@ -292,7 +305,7 @@ def keep(run: Path, st: Any, data: dict[str, Any]) -> Path:
         info = {
             "workflow": name, "lane": name, "run": run.name, "session": lead,
             "host": socket.gethostname().split(".")[0], "repo": data.get("dir"),
-            "store": {"dsn": st.dsn, "team": st.team, "run": st.run_id} if getattr(st, "pg", False) else None,
+            "store": {"team": st.team, "run": st.run_id} if getattr(st, "pg", False) else None,
             "started_at": started_at(st), "saved_at": at.isoformat(timespec="seconds"), "seats": seats,
         }  # fmt: skip
         (part / "run.json").write_text(json.dumps(info, indent=2) + "\n")
@@ -300,7 +313,11 @@ def keep(run: Path, st: Any, data: dict[str, Any]) -> Path:
         (part / "files.sha256").write_text("".join(f"{s}  {r}\n" for r, s in sorted(sums.items())))
         checked(part, {**sums, "files.sha256": hashlib.sha256((part / "files.sha256").read_bytes()).hexdigest()})
         (part / "DONE").write_text(at.isoformat(timespec="seconds") + "\n")  # last: a reader takes only a run with it
-        dest = root / name / f"{at:%Y-%m-%d-%H%M%S}-{lead[:8] if lead else run.name[-8:]}"
+        leaf = f"{at:%Y-%m-%d-%H%M%S}-{lead[:8] if lead else run.name[-8:]}"
+        for piece in (name, leaf):  # each one folder under the root, never a way out of it
+            if not piece or Path(piece).name != piece or piece in (".", ".."):
+                raise Kept(f"{piece!r} cannot name a folder of saved runs")
+        dest = root / name / leaf
         lock = root / ".saving"
         for _ in range(600):  # two ends at once: one moves its copy at a time
             try:
