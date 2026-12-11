@@ -18,7 +18,7 @@ Handoffs, the context check and QA are the shared skills' too (`wind-down`, `con
 
 | Role | Who | Does |
 | --- | --- | --- |
-| Orchestrator | the ruling seat | specs, plan and diff approvals, rulings, merges, grades. Never the runner. |
+| Orchestrator | the ruling seat | specs, decisions, approvals on the For-approval blocks and review results, merges, grades. Never the runner, the reviewer or the clerk. |
 | XHIGH | Opus, Neon, Sol at xhigh | open approaches: security, egress, migrations, concurrency, bounced specs, second looks |
 | HIGH | Opus, Neon, Sol at high | build to a settled spec, fix findings |
 | MEDIUM | Sonnet, Terra, DeepSeek, Grok, Hydrogen | smaller settled specs and fixes, independent QA |
@@ -38,11 +38,13 @@ money, needs the user's yes before it is briefed.
 1. Read the lineup's `rungs` and work out the combined grades (`grading.md`, "Allocation").
 2. Assign each ticket by rung (`../../docs/tiering.md`), then by grade within the rung, and `team log` why.
    `explore_per_round` in `team.toml` tries that many seats on a class they have no grade on.
-3. Stop 1: the seat's plan; approve or correct it on its "What I read" (`context-check`). Check the
+3. Stop 1: the seat's plan; approve or correct it on the plan's `## For approval` block and its "What
+   I read" (`context-check`). Check the
    seat's rung against the work first: RCA, design and paid-run planning are XHIGH or HIGH work.
-4. Stop 2: the seat's diff; approve, then it opens the PR.
+4. Stop 2: the seat's diff; approve on the diff file's `## For approval` block and `review.py`'s count
+   line, then it opens the PR. XHIGH classes get a `P6` review ticket.
 5. Review: a board ticket for another seat (`P6` below). Never a subagent.
-6. Approve it yourself (validate against the spec, check CI and threads, test it for real), then
+6. Approve it yourself (validate the For-approval block against the spec, check CI and threads, test it for real), then
    merge it without asking the user when `merge_by` is `orchestrator` (`merge-and-wrapup.md`).
 7. QA after release (`live-qa`); pre-merge testing is not released QA.
 8. Grade per `grading.md`: the counted outcome (`board outcome`) and the judged conduct.
@@ -61,6 +63,8 @@ the file, the query result). If you cannot, say "lane-reported, unchecked" besid
 - Every "checked", "read" or "passed" names what you opened in the same turn: the file and line,
   the `git diff --stat`, or the command and its exit code. A Stop 2 approval quotes the diff stat,
   tests included.
+- The For-approval block, the diff stat and the review output are the artifacts. Quote them as
+  "seat-reported, review-checked" rather than reading the code again.
 - A status word ("READY", "done", "coded") is not proof of the steps before it.
 - A `team send` that prints "queued, not delivered" is not delivered until the seat answers.
 

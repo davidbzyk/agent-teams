@@ -1,13 +1,13 @@
 ---
 name: seat-basics
-description: "Use in every seat of a team run, at its start and after a compaction: the eight mistakes every run repeats, macOS shell differences, worktree setup, verifying after every edit before claiming, the actions that need a yes, and what to do when a tool or credential is missing."
+description: "Use in every seat of a team run, at its start and after a compaction: the nine mistakes every run repeats, macOS shell differences, worktree setup, verifying after every edit before claiming, the actions that need a yes, and what to do when a tool or credential is missing."
 ---
 
 # Seat basics
 
 Each item here cost a seat a turn or more in an earlier run.
 
-## Eight mistakes every run repeats
+## Nine mistakes every run repeats
 
 1. Run `board` and `team` by name: they are on PATH in a tab the launcher started, and the brief has
    their full paths otherwise. Never put them in a variable: the guard reads the command word, and
@@ -25,10 +25,14 @@ Each item here cost a seat a turn or more in an earlier run.
 6. Say "ready" only after `board ready` passes, in notes too.
 7. Stop what you started before you put the ticket back. The board refuses only while a server you started listens in the ticket's worktree (one that listens on a port, works in that folder, and was started with your seat and run), so stop the rest yourself.
 8. macOS has no `timeout`. Use your tool's own time limit.
+9. Never write "ask the user" or "ask <name>". Name the options and your pick with its reason, and the
+   orchestrator decides. Only a step that needs money, access, publishing, new keys or a delete
+   outside your worktree goes to the person, and you name which one.
 
 Limits: answer, note and handoff take one line of at most 300 characters. `--log` takes a word or short
 phrase that starts with a letter, at most 41 characters. `board round` and `board norun` belong to the
-orchestrator. `--no-verify` is the orchestrator's call: send it the gate output and wait.
+orchestrator. `--no-verify` is the orchestrator's call: send it the gate output and wait. Message the orchestrator at a
+moment (plan ready, blocked, PR open, done), never with progress.
 
 ## The shell on a Mac
 

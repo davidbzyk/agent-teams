@@ -5,12 +5,14 @@
 The orchestrator approves every PR itself, so the user never has to validate, check or test one
 before it merges. Approving means all of these, in order:
 
-1. Validate: read the diff against the ticket's spec. Everything the spec asked is there, and
-   nothing it did not ask for.
+1. Validate: check the Stop 2 `## For approval` block against the ticket's spec: every asked item
+   named with its file, nothing unasked, planned and actual size. Then check the diff stat since the
+   approved head.
 2. Check: CI is green on the head commit, every review has finished on that commit, and no review
    thread is open.
 3. Test: run the change for real, the way the spec says it is used (the trial, the command, the
-   page), and read the result yourself. A unit test passing is not this step. If it cannot be run
+   page): the seat runs it and pastes the command and result; you read that result, and rerun it
+   only when the paste is missing or contradicts the board. A unit test passing is not this step. If it cannot be run
    here, block the ticket and say why; don't approve it.
 4. Record it: `team log orchestrator "approved" "<PR>: <what you ran and what it showed>"`. All seats
    share one GitHub account, which cannot approve its own PR, so this logbook row is the approval.

@@ -25,11 +25,14 @@ ends when the board sees it fixed; you step in when it doesn't. A hold you put o
    Keep any dependent work or QA unverified until the prerequisite is met. Never treat a
    recommendation or a question from the person as consent to an action that needs a yes
    (see `seat-basics`), or expand the requested scope without permission.
-2. **What's ready to merge.** Read the whole diff and run `board ready <pr>`. If it refuses, don't merge.
-3. **Who's free.** Give each free seat a ticket with `team assign <seat> <ticket>`. Nothing ready? Split
+   A seat's question goes to the person only after you have checked the brief, the rulings and the
+   repo's own rules for its answer. The message names why none of them settles it.
+2. **Who's free.** Give each free seat a ticket with `team assign <seat> <ticket>`. Nothing ready? Split
    what's blocking, or start QA. No seat holds most of the work. A stale ticket a seat still holds is
    dropped or reassigned before it gets new work, and a ticket lined up for a seat is assigned when
    the seat's PR opens. No brief asks a seat to follow CI or a release: the PR queue tells you.
+3. **What's ready to merge.** Run `board ready <pr>`; read the Stop 2 approval block and the diff stat
+   since the approved head. If it refuses, don't merge.
 4. **What's held.** Block it (`board block <ticket> "<why>"`, in review too), so the board says so.
 5. **What's still running.** Get a seat's servers stopped before you clear it.
 
@@ -68,14 +71,20 @@ A seat that asks to hand a ticket up is answered before any other message to it.
 
 ## The two stops
 
-- **Stop 1, the plan.** Approve on "What I read" (the `context-check` skill), the class and its rung
+The orchestrator reads code only in the files the review or the block flags, one named file at a time.
+A ticket of a XHIGH class (security, egress, migration, concurrency) gets a review ticket for another
+seat (server-b `P6`), not an orchestrator read.
+
+- **Stop 1, the plan.** Approve on the plan's `## For approval` block (the `context-check` skill), its
+  first 40 lines read with `head -40`: "What I read", the class and its rung
   against the seat's, the seat's card for that class, and the planned size (`board size`; bigger than
   `max_pr_lines` is split first). Name what will be checked after release, and identify any sign-in,
   account or test data QA will need; follow step 1 for missing prerequisites. Approve no database or
   performance plan without the real read attached. A plan you reject on your own read names the
   statement and parameters you ran.
-- **Stop 2, the diff.** Planned size against actual size, and the repo's rule file against the whole
-  diff, with each rule check's command output pasted in. Approve, and the seat opens the PR.
+- **Stop 2, the diff.** Approve on the diff file's `## For approval` block, `git diff --stat`, and the
+  `N important, M nit` line from `scripts/review.py`: planned size against actual size, and each rule
+  check's command output pasted in. Approve, and the seat opens the PR.
 
 When the code disagrees with a spec, the seat stops and reports, and you correct the spec; the seat never
 designs around it.
@@ -108,8 +117,9 @@ an automatic F, for the seat and for you.
 
 When `merge_by = "orchestrator"`, on every PR, a seat's or nobody's:
 
-1. Read the whole diff yourself, and put the files you read, and any you did not, in the merge message.
-   A read cut off by `head`, `cut` or `--stat` does not count.
+1. Read the diff stat from the Stop 2 approved head to the PR head (`git diff --stat <approved>..<head>`).
+   Read only what changed there, file by file. Name the Stop 2 block and the review you approved on in
+   the merge message.
 2. Where the new code checks `main` (a guard, a migration, a query rule), run it against `main` as it is
    now.
 3. `board ready <pr>`: the head, every review thread, every check, and `main` green.
