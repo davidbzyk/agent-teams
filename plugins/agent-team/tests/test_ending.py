@@ -179,6 +179,17 @@ def test_a_recorded_log_outside_the_clis_session_folders_is_not_copied(home, run
     assert "ffff" in (meta.parent / "missing-sessions").read_text()
 
 
+def test_a_recorded_link_into_a_session_folder_takes_nothing_from_beside_the_link(home, run, tmp_path):
+    elsewhere = tmp_path / "elsewhere"
+    (elsewhere / "x").mkdir(parents=True)
+    (elsewhere / "x/secret.txt").write_text("not a session\n")
+    (elsewhere / "x.jsonl").symlink_to(home / ".claude/projects/-repo/aaaaaaaa-lead.jsonl")
+    store.FileStore(run).add_session("agent2", "gggg", str(elsewhere / "x.jsonl"))
+    assert team.main(["--run", str(run), "end"]) == 0
+    (meta,) = saved_runs(tmp_path)
+    assert not list(meta.parent.rglob("secret.txt"))
+
+
 def test_a_team_name_that_leads_out_of_the_saved_root_is_refused(home, run, tmp_path, capsys):
     (run / "lineup.json").write_text(json.dumps({"lineup": "../escaped"}))
     assert team.main(["--run", str(run), "end"]) == 1
@@ -246,6 +257,7 @@ def test_a_postgres_run_saves_its_board_rows_and_its_sessions(tmp_path, monkeypa
     st.write_roster({"transport": "tmux", "agents": {"orchestrator": {
         "tab_title": "orchestrator", "role": "orchestrator", "tmux_target": "orchestrator", "command": "claude"}}})
     st.add_session("orchestrator", "dddddddd-lead", str(log))
+    (st.run / "lineup.json").write_text(json.dumps({"lineup": "server", "store": pg_dsn}))  # as teamrun writes it
     st.append_events([{"op": "add", "id": "T1", "title": "slow page", "by": "user"}])
     st.append_log("orchestrator", "started", "the run", None)
     assert team.main(["--run", str(st.run), "end"]) == 0
@@ -258,5 +270,7 @@ def test_a_postgres_run_saves_its_board_rows_and_its_sessions(tmp_path, monkeypa
     assert [r["event"] for r in rows("logbook")] == ["started"]
     assert not (saved / ".local/state/agent-team/server/runs/r2/store.json").exists()  # it holds the DSN
     info = json.loads(meta.read_text())
-    assert info["store"] == {"team": "server", "run": "r2"} and pg_dsn not in meta.read_text()
+    assert info["store"] == {"team": "server", "run": "r2"}
+    assert not [p for p in saved.rglob("*") if p.is_file() and pg_dsn.encode() in p.read_bytes()]  # nowhere
+    assert json.loads((saved / ".local/state/agent-team/server/runs/r2/lineup.json").read_text()) == {"lineup": "server"}
     assert (saved / "DONE").is_file()

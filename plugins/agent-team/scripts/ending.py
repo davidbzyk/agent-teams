@@ -172,6 +172,8 @@ def copy_file(src: Path, dst: Path, sums: dict[str, str], rel: str) -> None:
 
 def copy_tree(src: Path, dst: Path, sums: dict[str, str], rel: str) -> None:
     """Copy the regular files under src: a link could lead anywhere on this machine."""
+    if src.is_symlink() or not src.is_dir():
+        return
     for p in sorted(src.rglob("*")):  # rglob does not go into a linked folder
         if p.is_file() and not p.is_symlink():
             r = p.relative_to(src)
@@ -192,31 +194,42 @@ def save(run: Path, part: Path, st: Any) -> tuple[dict[str, str], list[str], str
     sums: dict[str, str] = {}
     missing, lead = [], None
     logs: dict[str, list[dict[str, str]]] = {}
+    home = Path.home().resolve()
     for s in st.sessions():
         if s["seat"] == "orchestrator":
             lead = s["session_id"]
-        p = Path(s["transcript"]) if s["transcript"] else None
-        rel = under_home(p) if p else None
+        # Every path below comes from where the recorded one really leads, so no link can take the
+        # copy out of the CLI's session folder
+        rel = under_home(Path(s["transcript"])) if s["transcript"] else None
         logs_root = next((r for r in LOGS if rel and r in rel.parents), None)
-        if p is None or logs_root is None or not p.is_file():
+        if rel is None or logs_root is None or not (home / rel).is_file():
             missing.append(f"{s['seat']} {s['session_id']} {s['transcript'] or '(its CLI named no file)'}"
-                           + ("" if p is None or logs_root else " (not in a CLI's session folder)"))  # fmt: skip
+                           + ("" if not s["transcript"] or logs_root else " (not in a CLI's session folder)"))  # fmt: skip
             continue
         # Antigravity (brain/<id>/) and Grok (<cwd>/<id>/) keep the whole session in a folder of its
         # name, the log inside it; Claude keeps the log beside one, holding its subagents
         own = next((a for a in rel.parents if a.name == s["session_id"] and logs_root in a.parents), None)
         if own is not None:
-            copy_tree(Path.home() / own, part / own, sums, str(own))
+            copy_tree(home / own, part / own, sums, str(own))
         else:
-            copy_file(p, part / rel, sums, str(rel))
-            if p.with_suffix("").is_dir():
-                copy_tree(p.with_suffix(""), part / rel.with_suffix(""), sums, str(rel.with_suffix("")))
+            copy_file(home / rel, part / rel, sums, str(rel))
+            copy_tree(home / rel.with_suffix(""), part / rel.with_suffix(""), sums, str(rel.with_suffix("")))
         logs.setdefault(s["seat"], []).append({"id": s["session_id"], "file": str(rel), "sha256": sums[str(rel)]})
     rel = under_home(run) or Path("run")
     copy_tree(run, part / rel, sums, str(rel))
-    if (part / rel / "store.json").is_file():  # its DSN can hold a password; run.json names the run
+    # The store's address can hold a password: store.json is left out, lineup.json kept without it
+    if (part / rel / "store.json").is_file():
         (part / rel / "store.json").unlink()
         del sums[str(rel / "store.json")]
+    lineup = part / rel / "lineup.json"
+    try:
+        held = json.loads(lineup.read_text())
+    except (OSError, ValueError):
+        held = None
+    if isinstance(held, dict) and "store" in held:
+        del held["store"]
+        lineup.write_text(json.dumps(held, indent=2) + "\n")
+        sums[str(rel / "lineup.json")] = hashlib.sha256(lineup.read_bytes()).hexdigest()
     if getattr(st, "pg", False):
         (part / "board").mkdir()
         for tbl in (*BOARD_TEAM, *BOARD_RUN):

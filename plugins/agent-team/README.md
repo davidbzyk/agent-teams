@@ -394,7 +394,7 @@ A saved run holds:
 |---|---|
 | `.claude/projects/…`, `.codex/sessions/…`, `.gemini/…`, `.pi/…`, `.grok/…` | each seat's CLI sessions, at their paths under your home: a Claude session with its subagents, and an Antigravity or Grok session's whole folder. These are only the sessions the run recorded: the SessionStart hook writes each seat's session id and log file to the record (`sessions`), and a log outside the CLIs' session folders is not copied |
 | `missing-sessions` | sessions the run recorded whose CLI wrote no file (one started and never used) |
-| `.local/state/agent-team/…/runs/<run>/` | the run folder: brief, plans, handoffs, messages (without `store.json`, whose database address can hold a password) |
+| `.local/state/agent-team/…/runs/<run>/` | the run folder: brief, plans, handoffs, messages (without the database address, which can hold a password: `store.json` is left out and `lineup.json` is kept without its `store`) |
 | `board/<table>.jsonl` | a Postgres run's board: the team's events and notes, and this run's messages, logbook, ledger, comments, sessions and seats |
 | `files.sha256` | every file's checksum, taken as it was read |
 | `run.json` | `workflow` and `lane` (the team), `run`, `session` (the orchestrator's), `host`, `repo`, `store` (a Postgres run's team and run), `started_at`, `saved_at`, and `seats`: each seat's CLI, model and copied sessions with their file and sha256 |
