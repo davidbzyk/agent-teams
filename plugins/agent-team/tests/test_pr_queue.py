@@ -58,6 +58,46 @@ def test_a_read_that_changes_nothing_writes_no_row(monkeypatch, tmp_path):
     ]
 
 
+def test_a_ticket_is_the_run_s_that_picked_it_up_last():
+    """Teams share a board and trade tickets: an earlier run's ticket with an open PR is history to a
+    fresh run, a note a seat writes on it does not pick it up, a take does, and once another run
+    takes it the first one lets it go."""
+    ev = pr_queue.board.event
+    log = [
+        ev("orchestrator", "add", "STA-1", title="old work", prio=0) | {"run_id": "r1"},
+        ev("agent10", "take", "STA-1") | {"run_id": "r1"},
+        ev("agent10", "pr", "STA-1", pr=3815) | {"run_id": "r1"},
+        ev("agent10", "note", "STA-1", text="looking at the thread") | {"run_id": "r2"},
+    ]
+
+    def has(run: str) -> list[str]:
+        return list(pr_queue.board.run_tickets(log, run))
+
+    assert has("r2") == [] and has("r1") == ["STA-1"]
+    log.append(ev("agent4", "take", "STA-1") | {"run_id": "r2"})
+    assert has("r2") == ["STA-1"] and has("r1") == []
+    log.append(ev("agent3", "take", "STA-1") | {"run_id": "r3"})
+    assert has("r2") == [] and has("r3") == ["STA-1"]
+
+
+def test_a_run_given_no_ticket_is_not_told_its_trunk_is_red(monkeypatch, tmp_path):
+    """A fresh launch does nothing until it is given work: no red-trunk alert either."""
+    told: list[str] = []
+    monkeypatch.setenv("GH_REPO", "o/r")
+    monkeypatch.setattr(pr_queue, "run_id", lambda run: "r2")
+    monkeypatch.setattr(pr_queue.minder, "trunk", lambda run, repo, ref, mine: told.append(repo))
+    ev = pr_queue.board.event
+    log = [ev("orchestrator", "add", "STA-1", title="old", prio=0) | {"run_id": "r1"},
+           ev("agent10", "take", "STA-1") | {"run_id": "r1"}]  # fmt: skip
+    monkeypatch.setattr(pr_queue, "ours", lambda run: (log, []))
+    pr_queue.record(tmp_path, {}, [])
+    assert told == []
+    take = ev("agent4", "take", "STA-1") | {"run_id": "r2"}
+    monkeypatch.setattr(pr_queue, "ours", lambda run: (log + [take], [take]))
+    pr_queue.record(tmp_path, {}, [])
+    assert told == ["o/r"]
+
+
 def test_a_pr_on_none_of_the_runs_tickets_writes_no_row(monkeypatch, tmp_path):
     """Teams that share a repo each read every PR in it: a run watches only its own tickets' PRs."""
     reads = [("a", "clean", [], 8), ("b", "threads", ["t1"])]

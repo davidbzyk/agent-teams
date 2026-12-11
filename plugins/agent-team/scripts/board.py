@@ -258,6 +258,7 @@ OP_TEXT = {
     "clear": "clear on GitHub",
     "pinged": "orchestrator told a PR is clear",
     "scope": "named this run's tickets",
+    "resume": "picked up in this run",
 }
 NO_TICKET = "-"  # the id of an event about a seat
 
@@ -1462,6 +1463,11 @@ def cmd_take(run: Path, args: argparse.Namespace) -> int:
     now_ = tickets_now(run)
     # the ticket take would start, so a PR it carries on with passes the gate in both forms
     want = now_.get(args.id) if args.id else first_free(run, seat, now_)
+    held = want and (want["seat"] if want["state"] == "taken" else want["owner"] if want["state"] == "review" else None)
+    if held == seat and want["id"] not in run_tickets(read_events(run)[0], store.store_for(run).run_id):
+        # its own ticket from an earlier run: this run picks it up, its state as it was
+        change(run, lambda _: [event(seat, "resume", want["id"])])
+        return print_taken(run, seat, want["id"])
     if want and want["state"] == "taken" and want["seat"] == seat:  # it has it already: what take prints
         return print_taken(run, seat, want["id"])
     before_take(run, seat, want)
@@ -2929,6 +2935,21 @@ def tickets_now(run: Path) -> dict[str, dict[str, Any]]:
 def ours(e: dict[str, Any], run_id: str | None) -> bool:
     """Whether event `e` was recorded in run `run_id`. A file run (None) holds only its own."""
     return run_id is None or e.get("run_id") == run_id
+
+
+GIVEN = ("add", "take", "reassign", "reopen", "resume")  # how a ticket comes to a run
+
+
+def run_tickets(events: list[dict[str, Any]], run_id: str | None) -> dict[str, dict[str, Any]]:
+    """The tickets that are this run's: each one's newest add, take, reassign or reopen was recorded
+    in it. Teams share a board and trade tickets, so whoever picked a ticket up last has it; one an
+    earlier run left is history until a run picks it up, and a note or finding a seat writes on it
+    does not pick it up. A file run (None) holds only its own."""
+    last: dict[str, str | None] = {}
+    for e in events:
+        if e["op"] in GIVEN:
+            last[str(e["id"])] = e.get("run_id")
+    return {k: t for k, t in fold(events).items() if k in last and (run_id is None or last[k] == run_id)}
 
 
 def pr_lines(

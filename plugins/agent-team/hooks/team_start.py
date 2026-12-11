@@ -28,8 +28,9 @@ def recorded(run: Path) -> list[dict[str, Any]]:
 
 
 def ticket(events: list[dict[str, Any]], seat: str, run_id: str | None = None) -> dict[str, Any] | None:
-    """The seat's taken ticket, else the one it has in review, if it got that one in this run."""
-    tickets = board.fold(events)
+    """The seat's taken ticket, else the one it has in review, if it got that one in this run; one
+    an earlier run left is not the seat's until this run picks it up."""
+    tickets = board.run_tickets(events, run_id)
     taken = [t for t in tickets.values() if t["state"] == "taken" and t["seat"] == seat]
     if taken:
         return taken[0]
