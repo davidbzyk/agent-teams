@@ -9,7 +9,7 @@
   board.py [--run RUN_DIR] note ID TEXT [--branch B] [--worktree PATH] [--pr N]
   board.py [--run RUN_DIR] put ID [NOTE] [--pr N] [--done]
   board.py [--run RUN_DIR] drop ID WHY
-  board.py [--run RUN_DIR] block ID WHY [--human]
+  board.py [--run RUN_DIR] block ID WHY [--human --needs {money,access,publish,keys,delete,outside}]
   board.py [--run RUN_DIR] done ID [NOTE]
   board.py [--run RUN_DIR] reopen ID WHY [--defect]
   board.py [--run RUN_DIR] ran ID COMMAND... | "not runnable before merge: WHY"
@@ -61,8 +61,11 @@ A ticket is open, taken, review, blocked, waiting (a question for the person) or
           To review it goes with its PR: --pr, the one recorded, or the open PR from its branch on
           GitHub; a qa or research ticket, which builds nothing, may go without one.
   drop    puts it back unfinished and open, keeping its branch and worktree for the next seat.
-  block   puts it back blocked, or waiting on the person with --human; WHY is required. A ticket in
-          review can be blocked too, by the seat that put it there or a chief.
+  block   puts it back blocked, or waiting on the person with --human; WHY is required. --human
+          needs --needs, the reason only the person can settle it (money, access, publish, keys,
+          delete, outside); a choice the rules or the evidence settle is the orchestrator's, noted
+          with `board note`. A ticket in review can be blocked too, by the seat that put it there or
+          a chief.
   done    closes a ticket (merged, or nothing left to do). reopen sends it back to open, with why;
           only --defect costs the seat that put it back its grade.
   round   the orchestrator records a review round as it ends, with its cause: fix (the seat's own
@@ -493,7 +496,7 @@ def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
         elif op == "block":
             # Runs recorded before 0.8.0 marked a question with the person's seat as the key.
             asks = e.get("human") or e.get(human.seat())
-            t.update(state="waiting" if asks else "blocked", seat=None)
+            t.update(state="waiting" if asks else "blocked", seat=None, asks_for=e.get("needs"))
         elif op == "done":
             t.update(state="done", seat=None)
         elif op == "outcome":
@@ -1907,9 +1910,17 @@ def cmd_drop(run: Path, args: argparse.Namespace) -> int:
     return 0
 
 
+NEEDS = ("money", "access", "publish", "keys", "delete", "outside")
+
+
 def cmd_block(run: Path, args: argparse.Namespace) -> int:
     seat = seat_of(args, run)
     why = one_line(args.why, "why")
+    if args.human and not args.needs:
+        raise Refused(
+            "a choice the rules or the evidence settle is the orchestrator's: record it with "
+            "`board note`; --human needs --needs"
+        )
     held = ticket(tickets_now(run), args.id)
     if held["state"] == "taken":
         holder_or_chief(seat, held, "block it")  # before must_be_down, which holds its seat
@@ -1930,7 +1941,7 @@ def cmd_block(run: Path, args: argparse.Namespace) -> int:
             raise Refused(
                 f"{t['id']} is {t['state']}; only a taken, in-review or open ticket is blocked"
             )
-        return [event(seat, "block", t["id"], text=why, human=args.human)]
+        return [event(seat, "block", t["id"], text=why, human=args.human, needs=args.needs if args.human else None)]
 
     change(run, build)
     print(f"{args.id}: {'waiting on ' + human.name() if args.human else 'blocked'} ({why})")
@@ -2436,7 +2447,11 @@ def pick_up_here(run: Path) -> str:
     out += [] if started else ["(none)"]
     later = [t for t in open_ if t not in started]
     out += ["", "## Not started"] + ([f"- **{t['id']}** {t['title']}" for t in later] or ["(none)"])
-    asks = [f"- **{t['id']}** {t['last']['text']}" for t in open_ if t["state"] == "waiting"]
+    asks = [
+        f"- **{t['id']}** {t['last']['text']}" + (f" (needs: {t['asks_for']})" if t.get("asks_for") else "")
+        for t in open_
+        if t["state"] == "waiting"
+    ]
     out += ["", f"## Needs {human.name()}"] + (asks or ["(none)"])
     wrong = [
         f"- {e['id']}: {e.get('text')}"
@@ -3661,7 +3676,8 @@ def alerts(v: dict[str, Any]) -> list[tuple[str, str, str | None]]:
             text = f"mistake {m['n']}, {m['for_seat']}{on} ({m['kind']}{again}): {m['what']} The line: {m['quote']!r}. {said}"
             out.append(("answered" if m["answer"] else "mistake", " ".join(text.split()), m["ts"]))
     for t in v["cols"]["waiting"]:
-        out.append(("ask", f"{t['id']} waits on {human.name()}: {t['last']['text']}", t["last"]["ts"]))
+        needs = f" (needs: {t['asks_for']})" if t.get("asks_for") else ""
+        out.append(("ask", f"{t['id']} waits on {human.name()}: {t['last']['text']}{needs}", t["last"]["ts"]))
     open_prs = [t for t in v["tickets"].values() if unmerged(t)]
     left = {t["id"] for t in v["left_prs"]}
     for t in open_prs:
@@ -4595,6 +4611,7 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("id")
     c.add_argument("why")
     c.add_argument("--human", action="store_true")
+    c.add_argument("--needs", choices=NEEDS, help="what only the person can give; required with --human")
     c = command("done", "close a ticket")
     c.add_argument("id")
     c.add_argument("note", nargs="?")

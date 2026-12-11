@@ -118,11 +118,36 @@ def test_a_tickets_worktree_records_its_repo_which_outlives_the_folder(run, tmp_
     assert tickets(run)["T1"]["repo"] == "o/r"
 
 
+def test_block_human_without_needs_is_refused(run, capsys):
+    b(run, "add", "a", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    assert b(run, "block", "T1", "which subset?", "--human", "--seat", "agent1") == 1
+    assert "--human needs --needs" in capsys.readouterr().err
+    assert tickets(run)["T1"]["state"] == "taken"
+
+
+def test_block_human_with_needs_records_it_and_shows_under_needs(run):
+    b(run, "add", "a", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    assert b(run, "block", "T1", "a paid trial", "--human", "--needs", "money", "--seat", "agent1") == 0
+    assert board.read_events(run)[0][-1]["needs"] == "money"
+    needs = board.pick_up_here(run).split("## Needs", 1)[1]
+    assert "**T1** a paid trial (needs: money)" in needs
+
+
+def test_plain_block_needs_no_reason(run):
+    b(run, "add", "a", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    assert b(run, "block", "T1", "stuck", "--seat", "agent1") == 0
+    assert tickets(run)["T1"]["state"] == "blocked"
+    assert "needs" not in board.read_events(run)[0][-1]
+
+
 def test_block_and_waiting_on_the_user_free_the_seat(run):
     b(run, "add", "a", "--seat", "user")
     b(run, "add", "b", "--seat", "user")
     b(run, "take", "T1", "--seat", "agent1")
-    assert b(run, "block", "T1", "needs a ruling", "--human", "--seat", "agent1") == 0
+    assert b(run, "block", "T1", "needs a ruling", "--human", "--needs", "access", "--seat", "agent1") == 0
     assert tickets(run)["T1"]["state"] == "waiting"
     assert (
         b(run, "block", "T2", "later", "--seat", "agent1") == 1
@@ -1433,7 +1458,7 @@ def test_needs_attention_is_last_and_counts_its_rows(run):
     for n in range(7):
         b(run, "add", f"t{n}", "--seat", "user")
         b(run, "take", f"T{n + 1}", "--seat", "agent1")
-        b(run, "block", f"T{n + 1}", "needs a ruling", "--human", "--seat", "agent1")
+        b(run, "block", f"T{n + 1}", "needs a ruling", "--human", "--needs", "access", "--seat", "agent1")
     html = page(run)
     assert "<h2>Needs attention <span>7</span></h2>" in html
     assert html.index("<h2>Report cards") < html.index("<h2>Activity") < html.index("<h2>Needs attention")
@@ -1628,7 +1653,7 @@ def test_agent_team_human_names_the_person_who_answers_and_grades(run, monkeypat
     b(run, "add", "a", "--seat", "sam")
     b(run, "add", "b", "--seat", "sam")
     b(run, "take", "T1", "--seat", "agent1")
-    assert b(run, "block", "T1", "which sort?", "--human", "--seat", "agent1") == 0
+    assert b(run, "block", "T1", "which sort?", "--human", "--needs", "access", "--seat", "agent1") == 0
     assert "T1: waiting on Sam (which sort?)" in capsys.readouterr().out
     assert tickets(run)["T1"]["state"] == "waiting"
     assert "## Waiting on Sam" in (run / "board.md").read_text()

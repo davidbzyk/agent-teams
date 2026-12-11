@@ -971,7 +971,7 @@ def test_a_redesign_hands_a_ticket_in_review_to_another_seat_with_its_pr(run, mo
     assert b(run, "reassign", "T1", "agent2", "regressed", "--seat", "orchestrator") == 0
 
 
-@pytest.mark.parametrize("end", [("block", "stuck"), ("block", "which?", "--human"), ("put", "--done")])
+@pytest.mark.parametrize("end", [("block", "stuck"), ("block", "which?", "--human", "--needs", "access"), ("put", "--done")])
 def test_a_blocked_waiting_or_done_ticket_is_reopened_before_a_reassign(run, end):
     b(run, "add", "guard", "--class", "build", "--seat", "orchestrator")
     b(run, "take", "T1", "--seat", "agent2")
