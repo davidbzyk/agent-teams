@@ -7,7 +7,7 @@
   "plugins": [
     {
       "name": "agent-team",
-      "version": "0.13.0",
+      "version": "0.13.1",
       "description": "Plan a large change as an epic of one-PR specs, then build it with a mixed team of coding agents as tabs of one cmux workspace on a Mac, or in tmux sessions on a Linux server viewed from the Mac, with a live board, comments that reach the seat holding a ticket, and report cards.",
       "author": {
         "name": "agent-teams contributors"

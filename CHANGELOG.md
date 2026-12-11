@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+## agent-team 0.13.1
+
 - **A fresh team launch starts on nothing; teams that share a board trade tickets.** The PR queue, the Stop hook and a seat's start text read every ticket in the shared store, so a fresh run was sent an earlier run's open PRs and its seats were kept working them, even after a `/clear`. A ticket now belongs to the run whose newest `add`, `take`, `reassign` or `reopen` was recorded in it (`board.run_tickets`), so it moves to whichever team picks it up last. A run with no ticket yet is not sent the red-main alert either.
 
 ## agent-team 0.13.0 and issue-lanes 0.5.3
