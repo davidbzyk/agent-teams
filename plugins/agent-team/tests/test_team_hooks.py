@@ -116,3 +116,17 @@ def test_an_open_thread_waits_while_the_seats_own_push_runs(run, monkeypatch, tm
     assert team_stop.unfinished(run, "agent2") is None  # its pre-push hook is still on the fix
     monkeypatch.setattr(holds, "output", ps("agent3", wt, run))  # someone else's push
     assert team_stop.unfinished(run, "agent2") == "PR 7 (T1) has 2 open review threads"
+
+
+def test_only_the_pr_of_the_ticket_a_seat_holds_now_keeps_it_going(run, monkeypatch):
+    b(run, "add", "a", "--class", "build", *ORCH)
+    b(run, "add", "b", "--class", "build", *ORCH)
+    b(run, "take", "T1", "--seat", "agent2")
+    b(run, "put", "T1", "--pr", "7", "--seat", "agent2")
+    monkeypatch.setattr(board, "pr_checked", lambda r, t: "2 open review threads")
+    monkeypatch.setattr(holds, "left_running", lambda worktree, seat, r: [])
+    assert team_stop.unfinished(run, "agent2") == "PR 7 (T1) has 2 open review threads"  # A in review
+    monkeypatch.setattr(board, "pr_checked", lambda r, t: None)  # A was clear when it took B
+    assert b(run, "take", "T2", "--seat", "agent2") == 0
+    monkeypatch.setattr(board, "pr_checked", lambda r, t: "2 open review threads")  # threads came later
+    assert team_stop.unfinished(run, "agent2") is None  # B has no PR; A's no longer keeps it going

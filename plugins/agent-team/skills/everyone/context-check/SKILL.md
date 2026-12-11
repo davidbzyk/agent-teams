@@ -27,3 +27,24 @@ After a compaction, read the plan and the rulings before any code.
 
 **At Stop 2:** planned size and actual size, and each repo rule's check run over the whole diff, with
 the command and its output pasted in.
+
+## The For-approval block
+
+Every Stop 1 plan file and Stop 2 diff file starts with `## For approval`, at most 40 lines (measured
+2026-12-11: in one server-b run the orchestrator read 154 whole diffs and 111 plan files, 2.4M
+characters, while seats sat idle), in this order:
+
+1. ticket, class and rung
+2. the decision asked for, with options and the seat's recommendation
+3. size: planned, and at Stop 2 actual, from `board size`
+4. the files to change, or that changed, one line each; past 15 files, a count per folder here and
+   the full list below the block
+5. "What I read": a count, with the three that decided the plan
+6. at Stop 2, the commit the diff is at (`git rev-parse --short HEAD`), with nothing left
+   uncommitted, each repo rule check's command and exit code, and `review.py`'s last line (`N
+   important, M nit`; when `team.toml` sets the repo's own review command, its exit code and last
+   line)
+7. risks and any paid run with its cost
+
+The block ends where the next `## ` heading starts, by line 41. The rest of the file is detail the
+orchestrator does not read. A block over 40 lines, or missing, is sent back unread.

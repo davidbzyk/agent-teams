@@ -50,7 +50,7 @@ Your work comes from the board, one ticket at a time.
 
 Send one line saying the plan is ready, then wait for "approved". Write no code before it.
 
-**Stop 2, before the PR.** Write the output of `git diff --stat origin/main` and three lines on what changed to `{{run_dir}}/plans/<seat>-<spec>-diff.md`, send one line, and open the PR after "approved".
+**Stop 2, before the PR.** Commit first, so the approval names one commit. Write that commit (`git rev-parse --short HEAD`), the output of `git diff --stat origin/main` and three lines on what changed to `{{run_dir}}/plans/<seat>-<spec>-diff.md`, send one line, and open the PR after "approved".
 
 ## While you build
 

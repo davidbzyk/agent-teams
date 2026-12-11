@@ -2,8 +2,9 @@
 """team_stop: the agent-team plugin's hook for a seat about to end its turn.
 
 It starts the second AI on what the seat just did (scripts/checker.py), which the seat does not wait
-for. And it keeps the seat going, once a turn, while its open PR needs work (unless a push of its
-own runs there, whose pre-push hook is still on it), a server it started for
+for. And it keeps the seat going, once a turn, while the open PR of the ticket it holds now needs work
+(the one it has taken, else one it put in review; unless a push of its own runs there, whose pre-push
+hook is still on it), a server it started for
 a ticket in review still runs, or it has not answered a mistake. A held seat may always stop.
 """
 
@@ -59,11 +60,16 @@ def unfinished(run: Path, seat: str) -> str | None:
         for m in board.mistakes(run, events)
         if m["for_seat"] == seat and m["told"] and not m["answer"]
     ]
-    for t in board.run_tickets(events, team_start.run_id(run)).values():  # not one another run picked up
-        if (t["seat"] or t["owner"]) != seat or t["state"] not in ("taken", "review"):
-            continue
+    mine = [
+        t
+        for t in board.run_tickets(events, team_start.run_id(run)).values()  # not one another run picked up
+        if (t["seat"] or t["owner"]) == seat and t["state"] in ("taken", "review")
+    ]
+    taken = any(t["state"] == "taken" for t in mine)  # once it holds a new ticket, an earlier PR is not its
+    for t in mine:
+        held = t["state"] == "taken" or not taken
         mid_push = board.workdir(t) and pushing(t["worktree"], seat, run)  # its pre-push hook is on it
-        if t["pr"] and board.unmerged(t) and not mid_push and (needs := board.pr_checked(run, t)):
+        if held and t["pr"] and board.unmerged(t) and not mid_push and (needs := board.pr_checked(run, t)):
             todo.append(f"PR {t['pr']} ({t['id']}) has {needs}")
         up = holds.left_running(t["worktree"], seat, run) if t["state"] == "review" and board.workdir(t) else []
         if up:

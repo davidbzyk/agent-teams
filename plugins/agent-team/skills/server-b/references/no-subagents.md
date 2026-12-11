@@ -2,6 +2,9 @@
 
 No seat in this group, the orchestrator included, starts another agent. That covers subagents,
 agent teams, workflows and background agents, in every CLI. There are no exceptions.
+`python3 <plugin>/scripts/review.py <ticket>` is not a subagent. It is the plugin's one local
+review of a ticket, run by the seat itself in every CLI, and the hook lets it through. Refusing it
+is a missed step.
 
 Why: one lane started four subagents for a review, against the user's standing preference, and the
 cost and the unchecked results landed on the orchestrator. Work that needs another mind is a board

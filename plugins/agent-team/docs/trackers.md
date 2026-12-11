@@ -89,7 +89,7 @@ the issue, but configure its workflow to keep the issue open after merge until Q
 
 - In-scope choices: the orchestrator takes the recommended pick and records its choice and reason
   on the ticket and issue. A step needing your own action or explicit permission
-  (`board block --human`) is recorded in "Pick up here" and on the issue, with no seat held.
+  (`board block --human --needs <reason>`) is recorded in "Pick up here" and on the issue, with no seat held.
 - New work a seat finds: the seat tells you (`team send orchestrator "new work: <what and why>"`)
   instead of running `board add`, because a ticket's id cannot change once it is on the board. You
   create the issue in the same project first, then add the ticket under the id Linear gave it.

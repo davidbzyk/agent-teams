@@ -160,7 +160,7 @@ def test_handoff_alone_writes_the_issue_and_names_the_tickets_with_none(run, cap
     started(run)
     started(run, seat="agent1", n=2)
     b(run, "add", "later", *ORCH)
-    b(run, "block", "T2", "which colour?", "--human", "--seat", "agent1")
+    b(run, "block", "T2", "which colour?", "--human", "--needs", "access", "--seat", "agent1")
     b(run, "handoff", "T1", "half done", "--seat", "agent2")
     capsys.readouterr()
     assert b(run, "handoff") == 0
