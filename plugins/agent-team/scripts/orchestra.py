@@ -413,12 +413,13 @@ def create_workspace(title: str, workdir: Path, surfaces: list[dict[str, Any]]) 
     raise dropped
 
 
-def stop_board(url: str) -> None:
+def stop_board(url: str, keep: int | None = None) -> None:
+    """Stop the board server on url, unless it is process keep (one up found running and reused)."""
     try:
         found = board_server.probe(url)
     except board_server.ServerError:
         return
-    if found:
+    if found and found["pid"] != keep:
         try:
             os.kill(found["pid"], signal.SIGTERM)
         except ProcessLookupError:
@@ -1077,8 +1078,9 @@ def cmd_up(args: argparse.Namespace) -> int:
 
     notes: list[str] = []
     serve = on_pg and os.environ.get("ORCHESTRA_BOARD_SERVER") != "0"
+    held = None
     if serve:  # a held port stops up here, before the new run
-        board_server.check_port(bind, port)
+        held = board_server.check_port(bind, port)
     if fresh:
         store.new_run(
             run, dsn, team_name, run.name, teamrun.STATE / team_name / "board.lock",
@@ -1096,8 +1098,8 @@ def cmd_up(args: argparse.Namespace) -> int:
         try:
             create_workspace(title, workdir, [tab | {"focus": True}])
         except OrchestraError:
-            if serve:  # a failed launch leaves no board server holding the port
-                stop_board(url)
+            if serve:  # a failed launch leaves no board server it started holding the port
+                stop_board(url, keep=held and held["pid"])
             raise
         ws = find_workspace(tree(), title) or read_back(title, [first["tab"]])
         # on record before the tabs settle, so no other run's watcher takes it by title
@@ -1131,7 +1133,15 @@ def cmd_up(args: argparse.Namespace) -> int:
             raise OrchestraError(
                 f"cmux new-surface did not say which surface it made: {out.strip()[-200:]}"
             )
-        cmux("rename-tab", "--workspace", ws["ref"], "--surface", ref.group(), name)
+        try:
+            cmux("rename-tab", "--workspace", ws["ref"], "--surface", ref.group(), name)
+        except OrchestraError:
+            # unnamed, it would not match its seat on a rerun, which would start the seat again
+            try:
+                cmux("close-surface", "--workspace", ws["ref"], "--surface", ref.group(), "--force")
+            except OrchestraError as e:
+                print(f"orchestra: close the unnamed tab {ref.group()} by hand: {e}", file=sys.stderr)
+            raise
     if note != "created":
         note += f", added {len(added)} tabs" if added else ", nothing to add"
     ws = read_back(title, [s["tab"] for s in seats])

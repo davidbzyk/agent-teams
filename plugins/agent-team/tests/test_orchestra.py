@@ -105,12 +105,20 @@ elif argv[:1] in (["send"], ["send-key"]):
                         s["entered"] = argv[-1] == "enter"
     print("OK")
 elif argv[:1] == ["rename-tab"]:
+    if argv[-1] == os.environ.get("FAKE_CMUX_RENAME_FAILS"):  # that tab's name is refused
+        sys.stderr.write("Error: Socket closed before reply\n")
+        sys.exit(1)
     w = ws_by_ref(opt("--workspace"))
     for p in w["panes"]:
         for s in p["surfaces"]:
             if s["ref"] == opt("--surface"):
                 s["title"] = argv[-1]
     print("OK action=rename")
+elif argv[:1] == ["close-surface"]:
+    w = ws_by_ref(opt("--workspace"))
+    for p in w["panes"]:
+        p["surfaces"] = [s for s in p["surfaces"] if s["ref"] != opt("--surface")]
+    print("OK")
 else:
     sys.exit(3)
 path.write_text(json.dumps(st))
@@ -196,6 +204,19 @@ def test_a_last_create_that_makes_the_workspace_but_loses_its_reply_still_launch
     assert creates(env) == orchestra.CREATE_TRIES
     assert len(json.loads(env["state"].read_text())["workspaces"]) == 1
     assert len(surfaces(env)) == 12
+
+
+def test_a_tab_that_cannot_be_named_is_closed_so_a_rerun_starts_its_seat_once(
+    env, capsys, monkeypatch
+):
+    monkeypatch.setenv("FAKE_CMUX_RENAME_FAILS", "agent3")
+    assert up(env) == 2
+    assert len(surfaces(env)) == 3  # orchestrator, agent1, agent2: agent3's unnamed tab is gone
+    monkeypatch.delenv("FAKE_CMUX_RENAME_FAILS")
+    assert up(env) == 0
+    titles = [s["title"] for s in surfaces(env)]
+    assert titles == ["orchestrator", *(f"agent{i}" for i in range(1, 11)), "board"]
+    assert sum("TEAM_SEAT=agent3 " in (s["command"] or "") for s in surfaces(env)) == 1
 
 
 def test_a_new_workspace_is_made_with_one_tab_and_each_other_tab_in_its_own_call(env, capsys):
@@ -859,6 +880,30 @@ def test_a_failed_create_stops_the_board_server_it_started(pg_env, capsys, monke
 
         time.sleep(0.05)
     assert orchestra.board_server.probe(url) is None
+
+
+def test_a_failed_create_leaves_a_board_server_it_reused_running(pg_env, capsys, monkeypatch):
+    import socket
+
+    env = pg_env
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    lineup = env["tmp"] / "mac-pg-port.json"
+    lineup.write_text(json.dumps(json.loads(env["pg"].read_text()) | {"board_port": port}))
+    monkeypatch.setenv("ORCHESTRA_BOARD_SERVER", "1")
+    assert up(env, lineup=lineup) == 0
+    run = Path(capsys.readouterr().out.splitlines()[0])
+    url = f"http://127.0.0.1:{port}/"
+    before = orchestra.board_server.probe(url)
+    env["state"].write_text(json.dumps({"workspaces": []}))  # its workspace closed
+    monkeypatch.setattr(orchestra, "CREATE_WAIT_S", 0)
+    monkeypatch.setenv("FAKE_CMUX_DROPS", "9")
+    try:
+        assert up(env, "--run", run.name, lineup=lineup) == 2
+        assert orchestra.board_server.probe(url)["pid"] == before["pid"]
+    finally:
+        orchestra.stop_board(url)
 
 
 def test_a_running_postgres_tab_keeps_its_model(pg_env, capsys):
