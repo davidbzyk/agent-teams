@@ -11,8 +11,9 @@ before it merges. Approving means all of these, in order:
 2. Check: CI is green on the head commit, every review has finished on that commit, and no review
    thread is open.
 3. Test: run the change for real, the way the spec says it is used (the trial, the command, the
-   page): the seat runs it and pastes the command and result; you read that result, and rerun it
-   only when the paste is missing or contradicts the board. A unit test passing is not this step. If it cannot be run
+   page): the seat runs it and pastes the command, the result and the commit it ran at; you read
+   that result, and it is run again when that commit is not the head you approve, or the paste is
+   missing or contradicts the board. A unit test passing is not this step. If it cannot be run
    here, block the ticket and say why; don't approve it.
 4. Record it: `team log orchestrator "approved" "<PR>: <what you ran and what it showed>"`. All seats
    share one GitHub account, which cannot approve its own PR, so this logbook row is the approval.

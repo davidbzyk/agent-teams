@@ -41,8 +41,9 @@ money, needs the user's yes before it is briefed.
 3. Stop 1: the seat's plan; approve or correct it on the plan's `## For approval` block and its "What
    I read" (`context-check`). Check the
    seat's rung against the work first: RCA, design and paid-run planning are XHIGH or HIGH work.
-4. Stop 2: the seat's diff; approve on the diff file's `## For approval` block and `review.py`'s count
-   line, then it opens the PR. XHIGH classes get a `P6` review ticket.
+4. Stop 2: the seat's diff; approve on the diff file's `## For approval` block, with the commit it
+   names, and `review.py`'s count line (or the repo's own review command's, when `team.toml` sets
+   one), then it opens the PR. XHIGH classes get a `P6` review ticket.
 5. Review: a board ticket for another seat (`P6` below). Never a subagent.
 6. Approve it yourself (validate the For-approval block against the spec, check CI and threads, test it for real), then
    merge it without asking the user when `merge_by` is `orchestrator` (`merge-and-wrapup.md`).

@@ -19,10 +19,11 @@ scratch_database = "allowed"
 # for a repo whose pre-push hook wants the receipt its own review command writes. Only the
 # orchestrator sets it; unset, the built-in review runs. `review_commands` is the same per CLI, for a
 # repo where each CLI writes its own receipt, and wins for a seat whose CLI it lists.
-# Before the first assignment, the orchestrator has one seat of each CLI in the lineup run
-# `python3 <plugin>/scripts/review.py <ticket>` once. When the repo's pre-push hook wants its own
-# review receipt, the orchestrator sets `review_commands` for each CLI to the repo's own review
-# command here. No review script is written mid-run.
+# Before the first assignment, the orchestrator settles the review commands here: when the repo's
+# pre-push hook wants its own review receipt, `review_commands` names the repo's own review command
+# for each CLI, and in a lineup without Claude every CLI needs its entry, since the built-in review
+# runs `claude -p`. Each CLI's first `review.py <ticket>`, at its first Stop 2 (review.py needs the
+# ticket's worktree and diff), shows its command works. No review script is written mid-run.
 # review_command = "<the repo's own review command>"
 # review_commands = { claude = "<Claude's>", codex = "<Codex's>" }
 

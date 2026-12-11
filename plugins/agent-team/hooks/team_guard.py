@@ -354,13 +354,25 @@ def bypassed(text: str) -> str | None:
 
 
 STAT_FLAGS = ("--stat", "--shortstat", "--name-only", "--name-status")
-# TEAM_RUN= where a command starts, or after export, env or declare and any other assignments
-SETS_RUN = re.compile(r"(?:^|[;&|(\n]|\bexport|\benv|\bdeclare(?:\s+-x)?)\s*(?:\w+=\S*\s+)*TEAM_RUN=")
+SETTERS = ("export", "declare", "typeset", "local", "readonly")
+
+
+def sets_run(text: str) -> bool:
+    """Whether a command in `text` assigns TEAM_RUN: before the program it runs, after `env`, or as an
+    argument of export or declare. A word that only names it (`grep TEAM_RUN=`, quoted text) does not."""
+    values: dict[str, str] = {}  # what each command's own words assign, as the shell reads them
+    for cmd, _ in followed(text, (), count(), values):
+        if "TEAM_RUN" not in values:
+            continue
+        del values["TEAM_RUN"]
+        if cmd[0] in SETTERS or not any(w.startswith("TEAM_RUN=") for w in cmd[1:]):
+            return True
+    return "TEAM_RUN" in values  # a line of assignments alone runs no program
 
 
 def orchestrator_reads(text: str) -> str | None:
     """Why `text` is refused for reading too much or repeating the run's setup; None when it is not."""
-    if os.environ.get("TEAM_RUN") and SETS_RUN.search(text):
+    if os.environ.get("TEAM_RUN") and sets_run(text):
         return f"TEAM_RUN is already set to {os.environ['TEAM_RUN']}; type `board` and `team` by name"
     for w, _ in simple_commands(text):
         name = Path(w[0]).name
@@ -374,7 +386,8 @@ def orchestrator_reads(text: str) -> str | None:
             continue
         if "--" in verb and len(verb) - verb.index("--") == 2:  # one named path
             continue
-        if verb[:1] == ["show"] and any(":" in a for a in verb[1:] if not a.startswith("-")):  # a file at a rev
+        named = [a for a in verb[1:] if not a.startswith("-")]
+        if verb[:1] == ["show"] and named and all(":" in a for a in named):  # files at a rev, no commit
             continue
         return (
             f"`{name} {' '.join(verb[:2])}` is refused in the orchestrator's seat: the orchestrator approves on the "

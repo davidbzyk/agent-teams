@@ -92,7 +92,7 @@ When your ticket is a GitHub or Linear issue, first check that it still happens.
 
 Say it is ready with `team send orchestrator "plan ready <id> <file>" --log "plan sent"`, then wait for "approved". Write no code before it.
 
-**Stop 2, before the PR.** Write the output of `git diff --stat origin/main`, the planned size beside the actual one, and three lines on what changed to `{{run_dir}}/plans/<seat>-<spec>-diff.md`, send one line, and open the PR after "approved". When your ticket's id is a Linear id (such as `ENG-42`), the branch starts with it in lower case (`eng-42-<slug>`) and the PR body references `ENG-42` without a closing keyword; the issue's text is in `{{run_dir}}/plans/issues/<ID>.md`.
+**Stop 2, before the PR.** Commit first, so the approval names one commit. Write that commit (`git rev-parse --short HEAD`), the output of `git diff --stat origin/main`, the planned size beside the actual one, and three lines on what changed to `{{run_dir}}/plans/<seat>-<spec>-diff.md`, send one line, and open the PR after "approved". When your ticket's id is a Linear id (such as `ENG-42`), the branch starts with it in lower case (`eng-42-<slug>`) and the PR body references `ENG-42` without a closing keyword; the issue's text is in `{{run_dir}}/plans/issues/<ID>.md`.
 
 ## While you build
 

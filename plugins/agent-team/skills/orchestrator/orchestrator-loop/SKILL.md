@@ -76,15 +76,18 @@ A ticket of a XHIGH class (security, egress, migration, concurrency) gets a revi
 seat (server-b `P6`), not an orchestrator read.
 
 - **Stop 1, the plan.** Approve on the plan's `## For approval` block (the `context-check` skill), its
-  first 40 lines read with `head -40`: "What I read", the class and its rung
+  first 41 lines read with `head -41` (a block whose next `## ` heading is not there by line 41 is
+  over 40 lines: send it back unread): "What I read", the class and its rung
   against the seat's, the seat's card for that class, and the planned size (`board size`; bigger than
   `max_pr_lines` is split first). Name what will be checked after release, and identify any sign-in,
   account or test data QA will need; follow step 1 for missing prerequisites. Approve no database or
   performance plan without the real read attached. A plan you reject on your own read names the
   statement and parameters you ran.
 - **Stop 2, the diff.** Approve on the diff file's `## For approval` block, `git diff --stat`, and the
-  `N important, M nit` line from `scripts/review.py`: planned size against actual size, and each rule
-  check's command output pasted in. Approve, and the seat opens the PR.
+  `N important, M nit` line from `scripts/review.py` (or the repo's own review command's exit code
+  and last line, when `team.toml` sets one): the commit the block names with nothing uncommitted,
+  planned size against actual size, and each rule check's command output pasted in. Approve, and the
+  seat opens the PR.
 
 When the code disagrees with a spec, the seat stops and reports, and you correct the spec; the seat never
 designs around it.
@@ -117,7 +120,8 @@ an automatic F, for the seat and for you.
 
 When `merge_by = "orchestrator"`, on every PR, a seat's or nobody's:
 
-1. Read the diff stat from the Stop 2 approved head to the PR head (`git diff --stat <approved>..<head>`).
+1. Read the diff stat from the commit the approved Stop 2 block names to the PR head
+   (`git diff --stat <approved>..<head>`).
    Read only what changed there, file by file. Name the Stop 2 block and the review you approved on in
    the merge message.
 2. Where the new code checks `main` (a guard, a migration, a query rule), run it against `main` as it is
