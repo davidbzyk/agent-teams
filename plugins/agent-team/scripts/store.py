@@ -272,12 +272,12 @@ class PgStore:
         ]
 
     def add_session(self, seat: str, session: str, transcript: str = "") -> None:
-        """A CLI session the seat started, and the file its CLI saves it in; a resumed one keeps its
-        first row, and gets its file if that row had none."""
+        """A CLI session the seat started, and the file its CLI saves it in; a resumed one keeps its row
+        in the run, and gets its file if that row had none; a later run that resumes it has its own."""
         self._run(
             "insert into sessions (team, run_id, seat, session_id, transcript) "
             "values (:'team', :'run', :'seat', :'sid', :'file') "
-            "on conflict (team, seat, session_id) do update set transcript = excluded.transcript "
+            "on conflict (team, run_id, seat, session_id) do update set transcript = excluded.transcript "
             "where sessions.transcript = '';",
             seat=seat, sid=session, file=transcript,
         )

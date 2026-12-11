@@ -29,6 +29,7 @@ import json
 import os
 import platform
 import shlex
+import shutil
 import socket
 import subprocess
 import sys
@@ -38,6 +39,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import board
 import orchestra
 import pg
 import store
@@ -58,7 +60,23 @@ class Kept(Exception):
 
 
 def saved_root() -> Path:
-    return Path(os.environ.get("AGENT_TEAM_SAVED") or Path.home() / ".local/share/agent-team-runs").expanduser()
+    """Where saved runs go, as a whole path: AGENT_TEAM_AFTER_SAVE runs from / and is given it."""
+    return Path(os.environ.get("AGENT_TEAM_SAVED") or Path.home() / ".local/share/agent-team-runs").expanduser().absolute()
+
+
+def say(run: Path, text: str) -> None:
+    """A line for whoever ends the team, also kept in the run's locks/end.log when it does not go
+    there already (a `team end` started by hand prints to its terminal; a detached one to the log)."""
+    print(text, file=sys.stderr)
+    log = run / "locks" / "end.log"
+    try:
+        if log.exists() and os.path.samestat(os.fstat(2), log.stat()):
+            return
+        log.parent.mkdir(exist_ok=True)
+        with log.open("a") as f:
+            f.write(text + "\n")
+    except OSError:
+        pass
 
 
 def tell(text: str) -> None:
@@ -87,10 +105,10 @@ def detach(run: Path) -> None:
 
 def cmd_done(run: Path) -> int:
     """The orchestrator's last command: nothing may be left on the board, and then the run ends."""
-    if os.environ.get("TEAM_SEAT") != "orchestrator":
+    if os.environ.get("TEAM_SEAT") != "orchestrator":  # as board.chiefs() has it, which `left --end` checks
         raise team.TeamError("only the orchestrator ends the team")
-    board = [sys.executable, str(HERE / "board.py"), "--run", str(run), "left"]
-    r = subprocess.run([*board, "--end"], check=False, capture_output=True, text=True)
+    left = [sys.executable, str(HERE / "board.py"), "--run", str(run), "left"]
+    r = subprocess.run([*left, "--end"], check=False, capture_output=True, text=True)
     if r.returncode != 0:
         print(f"team done: not ending the team, this is left:\n{(r.stdout + r.stderr).strip()}\n"
               "Do each, then run `team done` again.", file=sys.stderr)  # fmt: skip
@@ -98,7 +116,7 @@ def cmd_done(run: Path) -> int:
     try:
         detach(run)
     except OSError as e:
-        again = subprocess.run([*board, "--resume"], check=False, capture_output=True, text=True)
+        again = subprocess.run([*left, "--resume"], check=False, capture_output=True, text=True)
         opened = "its board is open again" if again.returncode == 0 else "run `board left --resume`"
         print(f"team done: the end could not start ({e}), so the team stays up; {opened}", file=sys.stderr)
         return 1
@@ -146,13 +164,15 @@ def close(run: Path, data: dict[str, Any]) -> list[str]:
             left.append(f"cmux workspace {ws}: {e}")
     elif roster.transport == "tmux":
         tmux = team.Tmux(roster.socket)
-        for a in roster.agents:  # the seat's pane; a seat's own session ends with its one pane
-            r = tmux.run("kill-pane", "-t", a.target)
-            if r.returncode != 0 and tmux.run("display-message", "-p", "-t", a.target, "#{pane_id}").returncode == 0:
-                left.append(f"tmux pane {a.target} ({a.tab}): {r.stderr.strip()}")
+        # only a seat still this run's: a later run may have made a session of the same name
+        ours, others = board.tmux_seats(run, data)
+        for tab, target in (ours or {}).items():  # the seat's pane; its own session ends with its one pane
+            r = tmux.run("kill-pane", "-t", target)
+            if r.returncode != 0 and tmux.run("display-message", "-p", "-t", target, "#{pane_id}").returncode == 0:
+                left.append(f"tmux pane {target} ({tab}): {r.stderr.strip()}")
         title = data.get("lanes_workspace")
         try:
-            ws = orchestra.find_workspace(orchestra.tree(), str(title)) if title else None
+            ws = orchestra.find_workspace(orchestra.tree(), str(title)) if title and not others else None
             if ws:
                 orchestra.cmux("close-workspace", "--workspace", str(ws.get("id") or ws.get("ref")), "--force")
         except (orchestra.OrchestraError, team.TeamError) as e:
@@ -275,27 +295,40 @@ def cmd_end(run: Path) -> int:
         raise team.TeamError(f"the run's record cannot be read: {e}")
     left = close(run, data)
     for x in left:
-        print(f"team end: not closed: {x}", file=sys.stderr)
+        say(run, f"team end: not closed: {x}")
     try:
-        dest = keep(run, st, data)
+        dest = keep(run, st, data, left)
     except (Kept, OSError, pg.PgError) as e:
-        tell(f"{run.name} is closed but could NOT be saved. See {run}/locks/end.log")
-        print(f"team end: {run.name} was NOT saved: {e}. Its logs are where the CLIs wrote them; "
-              "run `team end` again.", file=sys.stderr)  # fmt: skip
+        say(run, f"team end: {run.name} was NOT saved: {e}. Its logs are where the CLIs wrote them; "
+                 "run `team end` again.")  # fmt: skip
+        tell(f"{run.name} could NOT be saved. See {run}/locks/end.log")
         return 1
-    after = os.environ.get("AGENT_TEAM_AFTER_SAVE")
-    if after:
-        r = subprocess.run([*shlex.split(after), str(dest)], check=False, cwd="/", stdin=subprocess.DEVNULL)
-        if r.returncode != 0:
-            print(f"team end: AGENT_TEAM_AFTER_SAVE exited {r.returncode}", file=sys.stderr)
+    after_save(run, dest)
     tell(f"{run.name} is saved in {dest}" + (f"; {len(left)} things were not closed" if left else ""))
     return 1 if left else 0
 
 
-def keep(run: Path, st: Any, data: dict[str, Any]) -> Path:
-    """Save the run, checked, in its lane's folder, with DONE written last; the folder it went to."""
+def after_save(run: Path, dest: Path) -> None:
+    """AGENT_TEAM_AFTER_SAVE, when set, with the saved folder last; the save stands whatever it does."""
+    after = os.environ.get("AGENT_TEAM_AFTER_SAVE")
+    if not after:
+        return
+    try:
+        r = subprocess.run([*shlex.split(after), str(dest)], check=False, cwd="/", stdin=subprocess.DEVNULL)
+    except (OSError, ValueError) as e:
+        say(run, f"team end: AGENT_TEAM_AFTER_SAVE could not run: {e}")
+        return
+    if r.returncode != 0:
+        say(run, f"team end: AGENT_TEAM_AFTER_SAVE exited {r.returncode}")
+
+
+def keep(run: Path, st: Any, data: dict[str, Any], left: list[str]) -> Path:
+    """Save the run, checked, in its lane's folder, with DONE written last; the folder it went to.
+    The copy is made in a folder of its own beside the saved runs and moved into place in one rename,
+    which a folder already there refuses; a copy that does not get there is removed."""
     root = saved_root()
     old = os.umask(0o077)
+    part = None
     try:
         root.mkdir(parents=True, exist_ok=True)
         part = Path(tempfile.mkdtemp(prefix=f".unchecked-{run.name}.", dir=root))
@@ -310,6 +343,10 @@ def keep(run: Path, st: Any, data: dict[str, Any]) -> Path:
         lineup = lineup if isinstance(lineup, dict) else {}
         name = str(lineup.get("lineup") or getattr(st, "team", "") or run.parent.parent.name)
         at = datetime.now().astimezone()
+        leaf = f"{at:%Y-%m-%d-%H%M%S}-{lead[:8] if lead else run.name[-8:]}"
+        for piece in (name, leaf):  # each one folder under the root, never a way out of it
+            if not piece or Path(piece).name != piece or piece in (".", ".."):
+                raise Kept(f"{piece!r} cannot name a folder of saved runs")
         agents = data.get("agents") if isinstance(data.get("agents"), dict) else {}
         seats = [{"seat": tab, "cli": a.get("cli") or (str(a.get("command") or "").split() or [""])[0],
                   "model": a.get("model"), "sessions": logs.get(tab, [])}
@@ -320,35 +357,24 @@ def keep(run: Path, st: Any, data: dict[str, Any]) -> Path:
             "host": socket.gethostname().split(".")[0], "repo": data.get("dir"),
             "store": {"team": st.team, "run": st.run_id} if getattr(st, "pg", False) else None,
             "started_at": started_at(st), "saved_at": at.isoformat(timespec="seconds"), "seats": seats,
+            "not_closed": left,  # what was still open when this was copied: its logs may have gone on
         }  # fmt: skip
         (part / "run.json").write_text(json.dumps(info, indent=2) + "\n")
         sums["run.json"] = hashlib.sha256((part / "run.json").read_bytes()).hexdigest()
         (part / "files.sha256").write_text("".join(f"{s}  {r}\n" for r, s in sorted(sums.items())))
         checked(part, {**sums, "files.sha256": hashlib.sha256((part / "files.sha256").read_bytes()).hexdigest()})
         (part / "DONE").write_text(at.isoformat(timespec="seconds") + "\n")  # last: a reader takes only a run with it
-        leaf = f"{at:%Y-%m-%d-%H%M%S}-{lead[:8] if lead else run.name[-8:]}"
-        for piece in (name, leaf):  # each one folder under the root, never a way out of it
-            if not piece or Path(piece).name != piece or piece in (".", ".."):
-                raise Kept(f"{piece!r} cannot name a folder of saved runs")
         dest = root / name / leaf
-        lock = root / ".saving"
-        for _ in range(600):  # two ends at once: one moves its copy at a time
-            try:
-                lock.mkdir()
-                break
-            except FileExistsError:
-                time.sleep(0.1)
-        else:
-            raise Kept(f"{lock} has been held for a minute (remove it if no `team end` is running)")
+        dest.parent.mkdir(exist_ok=True)
         try:
-            if dest.exists():
-                raise Kept(f"{dest} is already there")
-            dest.parent.mkdir(exist_ok=True)
-            part.rename(dest)
-        finally:
-            lock.rmdir()
+            part.rename(dest)  # two ends at once: the second finds the first's folder, never empty
+        except OSError as e:
+            raise Kept(f"{dest} is already there") if dest.exists() else e
+        part = None
     finally:
         os.umask(old)
+        if part is not None:
+            shutil.rmtree(part, ignore_errors=True)
     print(f"Saved {name} in {dest}: {len(sums)} files, all checked"
           + (f"; {len(missing)} sessions had no file to copy (missing-sessions)" if missing else ""))  # fmt: skip
     return dest

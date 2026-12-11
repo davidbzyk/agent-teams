@@ -145,20 +145,39 @@ def test_end_saves_only_the_runs_sessions_as_a_lane_run_and_closes_the_workspace
     assert not list((tmp_path / "saved").glob(".unchecked-*"))
 
 
-def test_end_closes_a_tmux_rosters_seats_pane_by_pane(home, run, tmp_path):
+def tmux_team(run, tmp_path, monkeypatch, lane1_run):
+    """A tmux roster of two seats and its lanes' cmux workspace; tmux says which run made each
+    seat's session (its @team-run)."""
+    sock = tmp_path / "server.sock"
+    sock.touch()
+    panes = f"orchestrator\t%%1\t100\t{run}\nlane1\t%%2\t100\t{lane1_run}\n"  # printf: %% is a %
+    (tmp_path / "tmux").write_text(FAKE.format(log=tmp_path / "tmux.log", tail=f"case \"$*\" in *list-panes*) printf '{panes}';; esac\n"))
+    monkeypatch.setenv("LANES_TMUX", str(tmp_path / "tmux"))
     tree = {"windows": [{"workspaces": [{"title": "Issue Lanes", "id": "LANES-1", "ref": "workspace:9"}]}]}
     (tmp_path / "cmux").write_text(FAKE.format(log=tmp_path / "cmux.log", tail=f"""case "$1" in tree) echo '{json.dumps(tree)}';; close-workspace) case "$*" in *--force*) ;; *) exit 1;; esac;; esac\n"""))
-    roster = {"transport": "tmux", "tmux_socket": "/sock/server.sock",
+    roster = {"transport": "tmux", "tmux_socket": str(sock),
               "agents": {"orchestrator": {"tab_title": "orchestrator", "role": "orchestrator",
                                           "tmux_target": "orchestrator", "command": "claude"},
                          "lane1": {"tab_title": "lane1", "tmux_target": "lane1", "command": "codex"}},
               "lanes_workspace": "Issue Lanes"}  # fmt: skip
     (run / "agents.json").write_text(json.dumps(roster))
     assert team.main(["--run", str(run), "end"]) == 0
-    calls = (tmp_path / "tmux.log").read_text().splitlines()
-    assert calls == ["-S /sock/server.sock kill-pane -t orchestrator", "-S /sock/server.sock kill-pane -t lane1"]
-    closes = [c for c in (tmp_path / "cmux.log").read_text().splitlines() if c.startswith("close")]
+    kills = [c.split()[-1] for c in (tmp_path / "tmux.log").read_text().splitlines() if "kill-pane" in c]
+    cmux = tmp_path / "cmux.log"
+    closes = [c for c in (cmux.read_text() if cmux.exists() else "").splitlines() if c.startswith("close")]
+    return kills, closes
+
+
+def test_end_closes_a_tmux_rosters_seats_pane_by_pane(home, run, tmp_path, monkeypatch):
+    kills, closes = tmux_team(run, tmp_path, monkeypatch, lane1_run=run)
+    assert kills == ["orchestrator", "lane1"]
     assert closes == ["close-workspace --workspace LANES-1 --force"]  # the lanes' cmux tabs too
+
+
+def test_end_leaves_a_seat_whose_session_a_later_run_has_taken(home, run, tmp_path, monkeypatch):
+    kills, closes = tmux_team(run, tmp_path, monkeypatch, lane1_run=tmp_path / "later")
+    assert kills == ["orchestrator"]
+    assert closes == []  # the lanes' workspace holds the later run's seat
 
 
 def test_a_copy_that_does_not_match_what_was_read_is_not_saved(home, run, tmp_path, monkeypatch, capsys):
@@ -173,6 +192,8 @@ def test_a_copy_that_does_not_match_what_was_read_is_not_saved(home, run, tmp_pa
     assert team.main(["--run", str(run), "end"]) == 1
     assert "was NOT saved" in capsys.readouterr().err
     assert not saved_runs(tmp_path)
+    assert not list((tmp_path / "saved").glob(".unchecked-*"))
+    assert "was NOT saved" in (run / "locks" / "end.log").read_text()  # a `team end` run by hand logs it too
 
 
 def test_a_recorded_log_outside_the_clis_session_folders_is_not_copied(home, run, tmp_path):
@@ -240,7 +261,7 @@ def test_a_second_save_of_one_run_in_the_same_second_keeps_the_first(home, run, 
     assert team.main(["--run", str(run), "end"]) == 1
     assert "is already there" in capsys.readouterr().err
     assert [p.read_text() for p in saved_runs(tmp_path)] == [first]
-    assert not (tmp_path / "saved" / ".saving").exists()
+    assert not list((tmp_path / "saved").glob(".unchecked-*"))  # the second copy is not left behind
 
 
 def test_a_postgres_run_saves_its_board_rows_and_its_sessions(tmp_path, monkeypatch, pg_dsn):
@@ -280,3 +301,31 @@ def test_a_postgres_run_saves_its_board_rows_and_its_sessions(tmp_path, monkeypa
     assert not [p for p in saved.rglob("*") if p.is_file() and pg_dsn.encode() in p.read_bytes()]  # nowhere
     assert json.loads((saved / ".local/state/agent-team/server/runs/r2/lineup.json").read_text()) == {"lineup": "server"}
     assert (saved / "DONE").is_file()
+
+
+def test_a_relative_saved_root_reaches_the_after_save_hook_whole(home, run, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("AGENT_TEAM_SAVED", "saved")
+    hook = tmp_path / "after"
+    hook.write_text(f'#!/bin/sh\ntest -f "$1/DONE" && echo found >"{tmp_path / "after.out"}"\n')  # it runs from /
+    hook.chmod(0o755)
+    monkeypatch.setenv("AGENT_TEAM_AFTER_SAVE", str(hook))
+    assert team.main(["--run", str(run), "end"]) == 0
+    assert (tmp_path / "after.out").read_text() == "found\n"
+
+
+@pytest.mark.parametrize("hook", ["/no/such/converter", "'unclosed"])
+def test_an_after_save_hook_that_cannot_start_leaves_the_save_standing(home, run, tmp_path, monkeypatch, capsys, hook):
+    monkeypatch.setenv("AGENT_TEAM_AFTER_SAVE", hook)
+    assert team.main(["--run", str(run), "end"]) == 0
+    assert len(saved_runs(tmp_path)) == 1
+    assert "AGENT_TEAM_AFTER_SAVE could not run" in capsys.readouterr().err
+
+
+def test_seats_left_open_are_named_in_the_saved_run(home, run, tmp_path):
+    data = json.loads((run / "agents.json").read_text())
+    (run / "agents.json").write_text(json.dumps({**data, "transport": "cmux", "ssh": "other-mac"}))
+    assert team.main(["--run", str(run), "end"]) == 1  # the other Mac's tabs are not closed from here
+    (meta,) = saved_runs(tmp_path)
+    (why,) = json.loads(meta.read_text())["not_closed"]
+    assert "other-mac" in why

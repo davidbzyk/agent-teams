@@ -382,7 +382,7 @@ A restarted seat is a fresh CLI with an empty conversation. Tell the orchestrato
 **Usually you do nothing.** At the end of its wind-down the orchestrator runs `team done`, the local twin of a cloud lane's `lane-done`. It takes no arguments and only the orchestrator may run it. It runs `board left --end` first. That lists every PR not merged (or merged with no `board outcome`), every ticket still taken, and every started ticket with no handoff, and refuses while any is left. When nothing is, it closes the run's board to changes and starts `team end` on its own, which:
 
 1. Waits 30 seconds (`TEAM_END_WAIT`) for last words.
-2. Stops the run's helpers (board watcher, minder, PR queue, board server, second AI) and closes its seats. A cmux team's workspace is closed. A tmux team (Linux server, issue lanes, alert triage) has each seat's pane killed, and a lanes workspace is closed. Seats in `cmux ssh` tabs on another Mac are left for you to close. Worktrees and unpushed work stay on disk.
+2. Stops the run's helpers (board watcher, minder, PR queue, board server, second AI) and closes its seats. A cmux team's workspace is closed. A tmux team (Linux server, issue lanes, alert triage) has each seat's pane killed, and a lanes workspace is closed. A seat whose tmux session a later run has made again is left alone, and so is the lanes workspace it sits in. Seats in `cmux ssh` tabs on another Mac are left for you to close. Worktrees and unpushed work stay on disk.
 3. Saves the run, checked file by file, as `~/.local/share/agent-team-runs/<team>/<date>-<time>-<id>/` (or `AGENT_TEAM_SAVED`). `<team>` is the lineup's name and `<id>` is the first 8 characters of the orchestrator's newest session id. This is a Rex lane's layout, so whatever reads saved lanes (trace-to-skill's refinement loop) reads these too.
 4. Runs `AGENT_TEAM_AFTER_SAVE <saved folder>` when that is set, for example to start a refinement.
 
@@ -397,7 +397,7 @@ A saved run holds:
 | `.local/state/agent-team/…/runs/<run>/` | the run folder: brief, plans, handoffs, messages (without the database address, which can hold a password: `store.json` is left out and `lineup.json` is kept without its `store`) |
 | `board/<table>.jsonl` | a Postgres run's board: the team's events and notes, and this run's messages, logbook, ledger, comments, sessions and seats |
 | `files.sha256` | every file's checksum, taken as it was read |
-| `run.json` | `workflow` and `lane` (the team), `run`, `session` (the orchestrator's), `host`, `repo`, `store` (a Postgres run's team and run), `started_at`, `saved_at`, and `seats`: each seat's CLI, model and copied sessions with their file and sha256 |
+| `run.json` | `workflow` and `lane` (the team), `run`, `session` (the orchestrator's), `host`, `repo`, `store` (a Postgres run's team and run), `started_at`, `saved_at`, `seats`: each seat's CLI, model and copied sessions with their file and sha256, and `not_closed`: what was still open when the run was copied, whose logs may have gone on |
 | `DONE` | written last, once the copy is checked: a reader takes only a run that has it |
 
 Only you can read the folder, since a log can hold anything an agent printed.

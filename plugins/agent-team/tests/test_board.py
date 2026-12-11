@@ -1905,7 +1905,7 @@ def test_left_end_closes_the_board_to_changes_only_when_nothing_is_left(run, cap
 def test_a_pr_with_no_known_repo_is_unreadable_not_read_from_the_callers_checkout(run, monkeypatch):
     monkeypatch.delenv("GH_REPO")
     monkeypatch.setattr(board, "gh_graphql", lambda *a: pytest.fail("asked GitHub with no repo"))
-    assert board.pr_state(run, {"pr": 12, "worktree": None}) is None
+    assert board.pr_state(run, {"pr": 12, "worktree": None, "repo": ""}) is None
 
 
 def test_left_refuses_a_run_folder_that_is_missing(tmp_path, capsys):
@@ -1977,7 +1977,7 @@ def test_only_the_orchestrator_or_the_person_ends_the_board_and_only_once(run, c
 
 def test_a_pr_whose_named_worktree_is_gone_is_unreadable(run, monkeypatch, tmp_path):
     monkeypatch.setattr(board, "gh_graphql", lambda *a: pytest.fail("asked GitHub about another repo's PR"))
-    assert board.pr_state(run, {"pr": 12, "worktree": str(tmp_path / "removed")}) is None
+    assert board.pr_state(run, {"pr": 12, "worktree": str(tmp_path / "removed"), "repo": ""}) is None
 
 
 def test_a_handoff_counts_only_after_the_last_reopen_and_only_from_this_run():
@@ -1998,3 +1998,29 @@ def test_left_will_not_end_and_reopen_in_one_call(run):
     with pytest.raises(SystemExit):
         b(run, "left", "--end", "--resume", "--seat", "user")
     assert not board.ended_marker(run).exists()
+
+
+def test_left_counts_a_ticket_this_run_resumed_and_needs_its_handoff():
+    events = [
+        {"op": "add", "id": "T1", "run_id": "r1"},
+        {"op": "take", "id": "T1", "run_id": "r1"},
+        {"op": "handoff", "id": "T1", "run_id": "r1"},
+        {"op": "resume", "id": "T1", "run_id": "r2"},  # the seat takes its own ticket again in a new run
+    ]
+    assert board.run_attempts(events, "r2") == ({"T1"}, set())
+    assert board.run_attempts([*events, {"op": "handoff", "id": "T1", "run_id": "r2"}], "r2")[1] == {"T1"}
+
+
+@pytest.mark.parametrize("worktree", [None, "removed"])
+def test_a_pr_is_read_on_the_repo_its_ticket_names(run, monkeypatch, tmp_path, worktree):
+    monkeypatch.delenv("GH_REPO")
+    asked = []
+
+    def gh(variables, cwd, repo, query):
+        asked.append(repo)
+        return {"data": {"repository": {"pullRequest": {"state": "OPEN"}}}}
+
+    monkeypatch.setattr(board, "gh_graphql", gh)
+    t = {"pr": 42, "worktree": worktree and str(tmp_path / worktree), "repo": "upstream/app"}
+    assert board.pr_state(run, t) == "OPEN"
+    assert asked == ["upstream/app"]

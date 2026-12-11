@@ -205,3 +205,12 @@ def test_a_session_file_cut_mid_character_still_takes_sessions(tmp_path):
     st.add_session("agent3", "b")
     lines = (tmp_path / "sessions.jsonl").read_bytes().splitlines()
     assert len(lines) == 3 and json.loads(lines[2])["session_id"] == "b"
+
+
+def test_a_later_run_that_resumes_a_session_has_it_among_its_own(tmp_path, pg_dsn):
+    first = make(tmp_path / "1", pg_dsn, "r1")
+    first.add_session("orchestrator", "a", "/home/.claude/projects/x/a.jsonl")
+    later = make(tmp_path / "2", pg_dsn, "r2")
+    later.add_session("orchestrator", "a", "/home/.claude/projects/x/a.jsonl")  # claude --resume a
+    assert [s["session_id"] for s in later.sessions()] == ["a"]
+    assert [s["session_id"] for s in first.sessions()] == ["a"]

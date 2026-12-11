@@ -784,6 +784,46 @@ def replaced(run: Path, data: dict[str, Any]) -> bool:
     return False
 
 
+def tmux_seats(run: Path, data: dict[str, Any]) -> tuple[dict[str, str] | None, list[str]]:
+    """A tmux roster's seats that are live and this run's, {tab: target}, and the tabs whose
+    session is now another run's (its @team-run, or made again since this run recorded it).
+    None when tmux cannot be read (its socket is gone, or it does not answer)."""
+    sock = str(data.get("tmux_socket") or "")
+    # a path (cmux local-tmux's server.sock) is -S and must exist; a bare name is -L
+    if not sock or ("/" in sock and not Path(sock).exists()):
+        return None, []
+    exe = shlex.split(
+        os.environ.get("LANES_TMUX")
+        or shutil.which("tmux")
+        or "/opt/homebrew/bin/tmux"  # the same lookup as lanes_up.py
+    )
+    flag = "-S" if "/" in sock else "-L"
+    # a seat's tmux_target is a session name (issue lanes) or a pane id (the server's %N); a
+    # seat is live when its target or its own session is. Its session is the one the roster
+    # records (`tmux_session`, prefixed when two teams share the server), else its tab name.
+    fmt = "#{session_name}\t#{pane_id}\t#{session_created}\t#{@team-run}"
+    out = ask([*exe, flag, sock, "list-panes", "-a", "-F", fmt])
+    if out is None:
+        return None, []
+    at: dict[str, tuple[str, str]] = {}  # session or pane -> when it was made, and for which run
+    for line in out.splitlines():
+        name, pane, born, owner = (line.split("\t") + [""] * 4)[:4]
+        at[name] = at[pane] = born, owner
+    tabs: dict[str, str] = {}
+    others: list[str] = []
+    for tab, a in roster(run).items():
+        found = at.get(str(a.get("tmux_session") or tab)) or at.get(str(a.get("tmux_target") or ""))
+        if found is None:
+            continue
+        born, owner = found
+        made = a.get("tmux_session_created")
+        if (owner and Path(owner).resolve() != run.resolve()) or (made and born and made != born):
+            others.append(tab)
+        else:
+            tabs[tab] = str(a.get("tmux_target") or tab)
+    return tabs, others
+
+
 def live_reading(run: Path) -> tuple[dict[str, str] | None, bool]:
     """live_tabs, and whether the run is over: its own workspace is not open and the open one
     that carries its title is another run's (in tmux, the sessions of its seats are; over ssh, a
@@ -792,39 +832,8 @@ def live_reading(run: Path) -> tuple[dict[str, str] | None, bool]:
     if not data or os.environ.get("BOARD_LIVE") == "0":
         return None, False
     if data.get("transport") == "tmux":
-        sock = str(data.get("tmux_socket") or "")
-        # a path (cmux local-tmux's server.sock) is -S and must exist; a bare name is -L
-        if not sock or ("/" in sock and not Path(sock).exists()):
-            return None, False
-        exe = shlex.split(
-            os.environ.get("LANES_TMUX")
-            or shutil.which("tmux")
-            or "/opt/homebrew/bin/tmux"  # the same lookup as lanes_up.py
-        )
-        flag = "-S" if "/" in sock else "-L"
-        # a seat's tmux_target is a session name (issue lanes) or a pane id (the server's %N); a
-        # seat is live when its target or its own session is. Its session is the one the roster
-        # records (`tmux_session`, prefixed when two teams share the server), else its tab name.
-        fmt = "#{session_name}\t#{pane_id}\t#{session_created}\t#{@team-run}"
-        out = ask([*exe, flag, sock, "list-panes", "-a", "-F", fmt])
-        if out is None:
-            return None, False
-        at: dict[str, tuple[str, str]] = {}  # session or pane -> when it was made, and for which run
-        for line in out.splitlines():
-            name, pane, born, owner = (line.split("\t") + [""] * 4)[:4]
-            at[name] = at[pane] = born, owner
-        tabs, taken = {}, False
-        for tab, a in roster(run).items():
-            found = at.get(str(a.get("tmux_session") or tab)) or at.get(str(a.get("tmux_target") or ""))
-            if found is None:
-                continue
-            born, owner = found
-            made = a.get("tmux_session_created")
-            if (owner and Path(owner).resolve() != run.resolve()) or (made and born and made != born):
-                taken = True
-            else:
-                tabs[tab] = str(a.get("tmux_target") or tab)
-        return tabs, taken and not tabs
+        tabs, others = tmux_seats(run, data)
+        return tabs, bool(others) and not tabs
     if data.get("ssh"):  # the other Mac's cmux: only the rosters here tell
         return None, replaced(run, data)
     if data.get("transport") != "cmux":
@@ -2435,39 +2444,38 @@ def pick_up_here(run: Path) -> str:
 
 def pr_state(run: Path, t: dict[str, Any]) -> str | None:
     """GitHub's state of ticket `t`'s PR (OPEN, CLOSED or MERGED), or None when it cannot be read.
-    The repo is the ticket's worktree's, else the run's home for a ticket that never named one; a
-    named worktree that is gone leaves the repo unknown (the PR may be in another repo), and with
-    none known gh would read whatever repo the caller stands in, so both are unreadable."""
-    if t["worktree"] and not workdir(t):
+    The repo is the one the ticket names (a fork's worktree still opens its PR there, as branch_pr
+    reads it), else its worktree's, else the run's home for a ticket that never named one; a named
+    worktree that is gone leaves the repo unknown (the PR may be in another repo), and with none
+    known gh would read whatever repo the caller stands in, so both are unreadable."""
+    repo = t["repo"] or None
+    if t["worktree"] and not workdir(t) and not repo:
         return None
     home = str(roster_file(run).get("dir") or "")
     cwd = workdir(t) or (home if home and Path(home).is_dir() else None)
-    if cwd is None and not os.environ.get("GH_REPO"):
+    if cwd is None and not repo and not os.environ.get("GH_REPO"):
         return None
     try:
-        got = gh_graphql({"number": int(t["pr"])}, cwd, None, PR_NOW)
+        got = gh_graphql({"number": int(t["pr"])}, cwd, repo, PR_NOW)
     except (BoardError, ValueError):
         return None
     p = ((got.get("data") or {}).get("repository") or {}).get("pullRequest")
     return p.get("state") if p else None
 
 
-PICK_UPS = ("add", "take", "reassign", "reopen")
-
-
 def run_attempts(events: list[dict[str, Any]], run_id: str | None) -> tuple[set[str], set[str]]:
     """The ids of this run's tickets (their newest pick-up was in this run: an earlier run's are
     not this team's), and of those whose handoff covers the latest attempt (written after the
-    ticket was last taken or reopened, by event order, as times are kept only to the second, and
+    ticket was last taken, resumed or reopened, by event order, as times are kept only to the second, and
     in this run: an earlier run's handoff describes that run's work)."""
     picked: dict[str, dict[str, Any]] = {}
     taken: dict[str, int] = {}
     handed: dict[str, int] = {}
     for i, e in enumerate(events):
         tid = str(e["id"])
-        if e["op"] in PICK_UPS:
+        if e["op"] in GIVEN:
             picked[tid] = e
-        if e["op"] in ("take", "reassign", "reopen"):
+        if e["op"] in ("take", "reassign", "reopen", "resume"):
             taken[tid] = i
         elif e["op"] == "handoff" and ours(e, run_id):
             handed[tid] = i
