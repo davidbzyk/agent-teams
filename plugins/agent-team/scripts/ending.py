@@ -170,8 +170,8 @@ def close_marked(run: Path, socket: str) -> list[str]:
                 if k.returncode != 0 and tmux.run("has-session", "-t", f"={name}").returncode == 0:
                     left.append(f"tmux session {name}: {k.stderr.strip()}")
         return left
-    except team.TeamError as e:
-        return [f"tmux sessions marked with this run: {e}"]
+    except team.TeamError:  # no tmux on this machine, so no session of this run runs in one
+        return []
 
 
 def close(run: Path, st: Any, data: Any) -> list[str]:
@@ -191,6 +191,8 @@ def close(run: Path, st: Any, data: Any) -> list[str]:
         return [*left, f"the seats: their roster cannot be read ({e})"]
     meta = data if isinstance(data, dict) else {}
     if roster is None:
+        if meta.get("transport", "tmux") != "tmux":  # a cmux run's seats moved on: no tmux of it
+            return left
         return left + close_marked(run, str(meta.get("tmux_socket") or "default"))
     if roster.transport == "cmux" and not roster.ssh:
         ws = meta.get("workspace_id") or meta.get("workspace")

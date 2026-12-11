@@ -220,6 +220,20 @@ def test_a_run_with_an_empty_seat_record_closes_the_sessions_it_started(home, ru
     assert kills == ["-L default kill-session -t =et-orchestrator", "-L default kill-session -t =et-agent1"]
 
 
+def test_a_cmux_run_whose_seats_moved_on_never_asks_tmux(home, run, tmp_path):
+    (run / "agents.json").write_text(json.dumps({"transport": "cmux", "agents": {}}))
+    assert team.main(["--run", str(run), "end"]) == 0
+    assert not (tmp_path / "tmux.log").exists()  # a Mac on cmux alone may have no tmux
+
+
+def test_an_empty_seat_record_on_a_machine_without_tmux_leaves_nothing_open(home, run, tmp_path, monkeypatch):
+    monkeypatch.setenv("TEAM_TMUX", str(tmp_path / "no-tmux"))
+    (run / "agents.json").write_text(json.dumps({}))
+    assert team.main(["--run", str(run), "end"]) == 0
+    (meta,) = saved_runs(tmp_path)
+    assert json.loads(meta.read_text())["not_closed"] == []  # no tmux, so no session of it runs
+
+
 def test_seats_of_a_tmux_with_no_server_are_closed_and_so_is_their_workspace(home, run, tmp_path, monkeypatch):
     code, kills, closes = tmux_team(run, tmp_path, monkeypatch, lane1_run=run, no_server=True)
     assert code == 0 and kills == []  # nothing runs there
