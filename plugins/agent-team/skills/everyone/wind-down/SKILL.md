@@ -52,3 +52,8 @@ or not built. One written only when the user asks is a deduction on your own car
 6. Nothing is running.
 7. Tell the user what merged, what QA passed or remains open and who holds it, and what went wrong.
    The first wind-down message lists the marks per seat, from the board.
+8. **End the team with `team done`**, in the same turn as step 7, once every branch is pushed and
+   `board left` names nothing (no PR unmerged, no ticket taken, every started ticket handed off). It
+   refuses and lists what is left until then. It closes every seat's tab or session and the run's
+   helpers, then saves every seat's session logs, the run folder and the board as one run under
+   `~/.local/share/agent-team-runs/<team>/`, where the skill-refinement loop reads it. Stop after it.

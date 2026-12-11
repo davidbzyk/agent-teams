@@ -864,3 +864,13 @@ def test_a_dry_run_says_it_would_prune_and_prunes_nothing(env, capsys):
 def test_nothing_is_pruned_when_no_seat_is_dead(env):
     assert up(env) == 0
     assert "pruned" not in state(env)
+
+
+def test_lanes_whose_team_ended_start_a_new_run(tmp_path):
+    run = tmp_path / "12-11-26-mac"
+    run.mkdir()
+    (run / "agents.json").write_text(json.dumps({"transport": "tmux", "lanes_workspace": "Issue Lanes", "agents": {}}))
+    opts = {"store": None, "team": "lanes"}
+    assert lanes_up.pick_run(tmp_path, None, "Issue Lanes", "mac", opts) == run
+    (run / "ended").touch()  # `team done` closed it
+    assert lanes_up.pick_run(tmp_path, None, "Issue Lanes", "mac", opts) != run

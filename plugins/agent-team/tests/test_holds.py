@@ -25,6 +25,7 @@ import minder
 import orchestra
 import roles
 import secrets_hidden
+import store
 import team_after
 import team_guard
 import team_start
@@ -448,6 +449,38 @@ def test_pi_keeps_a_hidden_result_larger_than_a_mebibyte_whole(tmp_path):
     r = subprocess.run(["node", tmp_path / "drive.mjs", tmp_path / "pi.ts"], capture_output=True, text=True,
                        env={**os.environ, "TEAM_RUN": str(tmp_path)})  # fmt: skip
     assert r.stdout.split() == [str(big), "hidden"], r.stderr[-500:]
+
+
+def test_a_session_that_starts_is_recorded_as_its_seats_with_its_file(run, monkeypatch, capsys):
+    started(run)
+    monkeypatch.setenv("TEAM_RUN", str(run))
+    monkeypatch.setenv("TEAM_SEAT", "agent2")
+    for call in ('{"session_id": "s1"}', '{"session_id": "s1", "transcript_path": "/h/s1.jsonl"}',
+                 '{"session_id": "s1", "transcript_path": "/h/other.jsonl"}'):  # fmt: skip
+        monkeypatch.setattr(sys, "stdin", io.StringIO(call))
+        team_start.main()
+    capsys.readouterr()
+    rows = store.store_for(run).sessions()
+    # the first call named no file, the second gave it one, the third (a resume) keeps it
+    assert [(r["seat"], r["session_id"], r["transcript"]) for r in rows] == [("agent2", "s1", "/h/s1.jsonl")]
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Pi's extension runs in Node")
+def test_pi_tells_each_new_session_its_seat_once(tmp_path):
+    (tmp_path / "pi.ts").write_bytes((PLUGIN / "hooks" / "pi.ts").read_bytes())
+    (tmp_path / "run").write_text(f"#!/bin/sh\ncat >>'{tmp_path / 'calls'}'\necho >>'{tmp_path / 'calls'}'\n")
+    (tmp_path / "run").chmod(0o755)  # stands in for the hooks: notes each call's session
+    (tmp_path / "drive.mjs").write_text(
+        "const { default: install } = await import(process.argv[2]);\n"
+        "const on = {};\ninstall({ on: (name, f) => { on[name] = f; } });\n"
+        "const ctx = (s) => ({ cwd: '/', sessionManager: { getSessionId: () => s, getSessionFile: () => '' } });\n"
+        "for (const s of ['s1', 's1', 's2', 's2']) on.before_agent_start({}, ctx(s));\n"
+    )
+    r = subprocess.run(["node", tmp_path / "drive.mjs", tmp_path / "pi.ts"], capture_output=True, text=True,
+                       env={**os.environ, "TEAM_RUN": str(tmp_path)})  # fmt: skip
+    assert r.returncode == 0, r.stderr[-500:]
+    calls = [json.loads(ln)["session_id"] for ln in (tmp_path / "calls").read_text().splitlines() if ln.strip()]
+    assert calls == ["s1", "s2"]
 
 
 def test_a_seat_whose_cli_loads_no_plugin_gets_the_hooks_on_its_command_line():

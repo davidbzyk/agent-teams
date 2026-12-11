@@ -435,6 +435,11 @@ def tabs_of(ws: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
     return out
 
 
+def ended(run: Path) -> bool:
+    """Whether the run's team ended (`team done`): a launch never picks it again, but starts a new run."""
+    return board.ended_marker(run).exists()
+
+
 def pick_run(
     root: Path,
     name: str | None,
@@ -459,7 +464,7 @@ def pick_run(
             found = store.run_for_workspace(
                 dsn, team_name or tag, ws.get("ref"), ws.get("title"), ws.get("id")
             )
-            if found:
+            if found and not ended(found):
                 return found
         # the run whose roster names this workspace (by cmux's id for it, else its ref), else
         # (after a cmux restart changed the ref) the newest run with the live workspace's title
@@ -471,6 +476,8 @@ def pick_run(
             try:
                 data = json.loads(p.read_text())
             except (OSError, ValueError):
+                continue
+            if ended(p.parent):
                 continue
             if isinstance(data, dict) and data.get("workspace_title") == ws.get(
                 "title"

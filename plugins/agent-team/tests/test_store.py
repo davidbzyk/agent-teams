@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import pg
 import store
 
 
@@ -95,6 +96,19 @@ def test_run_for_workspace_needs_the_title_with_the_ref(tmp_path, pg_dsn):
     r1.write_roster({"workspace": "workspace:1", "workspace_title": "Mac Orchestra", "agents": {}})
     # after a cmux restart workspace:1 can be another workspace: the ref alone is not this run's
     assert store.run_for_workspace(pg_dsn, "mac", "workspace:1", "Another") is None
+
+
+def test_the_run_that_took_a_workspace_last_is_known_by_when(tmp_path, pg_dsn):
+    r1 = make(tmp_path, pg_dsn, "r1")
+    r1.write_roster({"workspace_id": "WS-1", "agents": {}})
+    r2 = make(tmp_path, pg_dsn, "r2")
+    r2.write_roster({"workspace_id": "WS-1", "agents": {"lead": {"tab_title": "lead", "surface": "s:1"}}})
+    pg.run(pg_dsn, "update runs set started = now() - interval '1 hour' where id = 'r2'")
+    (earlier,) = r2.other_workspaces()["WS-1"]
+    assert earlier[0] == tmp_path / "r1"
+    assert earlier[1] < r2.took_workspace()  # r2 began before r1 but its seat came in after
+    (later,) = r1.other_workspaces()["WS-1"]
+    assert later == (tmp_path / "r2", r2.took_workspace()) and later[1] > r1.took_workspace()
 
 
 def test_run_ids_and_team_has_runs(tmp_path, pg_dsn):
@@ -182,3 +196,35 @@ def test_a_file_roster_saved_with_a_bom_is_read(tmp_path):
     roster = {"dir": "/repo", "agents": {"lead": {"role": "orchestrator"}}}
     (tmp_path / "agents.json").write_bytes(b"\xef\xbb\xbf" + json.dumps(roster).encode())
     assert store.FileStore(tmp_path).roster_data() == roster
+
+
+@pytest.mark.parametrize("on_pg", [True, False])
+def test_a_resumed_session_is_kept_once_and_a_new_one_after_it(tmp_path, request, on_pg):
+    st = make(tmp_path, request.getfixturevalue("pg_dsn"), "r1") if on_pg else store.FileStore(tmp_path)
+    for sid in ("a", "b", "a"):  # b came with a /clear; a was then resumed
+        st.add_session("agent3", sid)
+    st.add_session("orchestrator", "a")
+    if on_pg:
+        got = st._rows("select seat, session_id from sessions order by started, session_id")
+        rows = [(r["seat"], r["session_id"]) for r in got]
+    else:
+        rows = [(r["seat"], r["session_id"]) for r in map(json.loads, (tmp_path / "sessions.jsonl").read_text().splitlines())]
+    assert rows == [("agent3", "a"), ("agent3", "b"), ("orchestrator", "a")]
+
+
+def test_a_session_file_cut_mid_character_still_takes_sessions(tmp_path):
+    (tmp_path / "sessions.jsonl").write_bytes(b'{"seat": "agent3", "session_id": "a"}\n{"seat": "\xc3')
+    st = store.FileStore(tmp_path)
+    st.add_session("agent3", "a")
+    st.add_session("agent3", "b")
+    lines = (tmp_path / "sessions.jsonl").read_bytes().splitlines()
+    assert len(lines) == 3 and json.loads(lines[2])["session_id"] == "b"
+
+
+def test_a_later_run_that_resumes_a_session_has_it_among_its_own(tmp_path, pg_dsn):
+    first = make(tmp_path / "1", pg_dsn, "r1")
+    first.add_session("orchestrator", "a", "/home/.claude/projects/x/a.jsonl")
+    later = make(tmp_path / "2", pg_dsn, "r2")
+    later.add_session("orchestrator", "a", "/home/.claude/projects/x/a.jsonl")  # claude --resume a
+    assert [s["session_id"] for s in later.sessions()] == ["a"]
+    assert [s["session_id"] for s in first.sessions()] == ["a"]

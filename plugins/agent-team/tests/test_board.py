@@ -1804,3 +1804,223 @@ def test_a_line_over_the_limit_is_refused_with_its_length_and_the_fix(run, capsy
     err = capsys.readouterr().err
     assert "note is 412 characters, over 300" in err and "put the detail in a file and give its path" in err
 
+
+
+def test_left_names_what_stops_the_team_ending_until_each_is_done(run, monkeypatch, capsys):
+    github(monkeypatch, {10: (True, ["a"], [("src/x.py", 3, 1)])})
+    monkeypatch.setattr(board, "pr_state", lambda run, t: "CLOSED")  # PR 11, once T2 is done
+    b(run, "add", "merged", "--seat", "user")
+    b(run, "add", "pr open", "--seat", "user")
+    b(run, "add", "in hand", "--seat", "user")
+    b(run, "add", "never started", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    b(run, "put", "T1", "--pr", "10", "--seat", "agent1")
+    b(run, "outcome", "T1", "--seat", "orchestrator")
+    b(run, "take", "T2", "--seat", "agent4")
+    b(run, "put", "T2", "--pr", "11", "--seat", "agent4")
+    b(run, "block", "T2", "waits on a ruling", "--seat", "agent4")
+    b(run, "take", "T3", "--seat", "agent1")
+    capsys.readouterr()
+    assert b(run, "left") == 1
+    out = capsys.readouterr().out
+    assert "PR 11 (T2) has no merge recorded" in out and "T3 is taken by agent1" in out
+    assert "T2 has no handoff" in out and "T3 has no handoff" in out
+    assert "T1" not in out and "T4" not in out  # merged and recorded; never started
+    b(run, "drop", "T3", "out of time", "--seat", "agent1")
+    b(run, "handoff", "T2", "blocked; ruling; rerun review", "--seat", "agent4")
+    b(run, "handoff", "T3", "red test; the fix; next seat", "--seat", "agent1")
+    b(run, "done", "T2", "PR closed", "--seat", "user")  # the person may close it unrun
+    capsys.readouterr()
+    assert b(run, "left") == 0
+    assert "nothing left" in capsys.readouterr().out
+
+
+def test_left_needs_a_handoff_for_work_reopened_after_its_merge(run, monkeypatch, capsys):
+    github(monkeypatch, {10: (True, ["a"], [("src/x.py", 3, 1)])})
+    b(run, "add", "merged once", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    b(run, "put", "T1", "--pr", "10", "--seat", "agent1")
+    b(run, "outcome", "T1", "--seat", "orchestrator")
+    b(run, "done", "T1", "--seat", "user")
+    b(run, "reopen", "T1", "it broke the page", "--seat", "orchestrator")
+    b(run, "take", "T1", "--seat", "agent4")
+    b(run, "block", "T1", "waits on a ruling", "--seat", "agent4")
+    capsys.readouterr()
+    assert b(run, "left") == 1
+    assert "T1 has no handoff" in capsys.readouterr().out
+
+
+def test_left_refuses_when_a_board_record_cannot_be_read(run, capsys):
+    b(run, "add", "anything", "--seat", "user")
+    with (run / "tickets.jsonl").open("a") as f:
+        f.write("{not json\n")
+    capsys.readouterr()
+    assert b(run, "left") != 0
+    assert "1 board record could not be read" in capsys.readouterr().err
+
+
+def test_left_needs_a_new_handoff_once_handed_off_work_is_taken_again(run, monkeypatch, capsys):
+    monkeypatch.setattr(board, "now", lambda: "2026-01-01T10:00:00+00:00")  # all in one second
+    b(run, "add", "slow page", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    b(run, "handoff", "T1", "blocked on a ruling; the ruling; rerun", "--seat", "agent1")
+    b(run, "block", "T1", "waits on a ruling", "--seat", "agent1")
+    capsys.readouterr()
+    assert b(run, "left") == 0
+    b(run, "reopen", "T1", "ruled", "--seat", "orchestrator")
+    b(run, "take", "T1", "--seat", "agent4")
+    b(run, "block", "T1", "a different blocker", "--seat", "agent4")
+    capsys.readouterr()
+    assert b(run, "left") == 1
+    assert "T1 has no handoff" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "state, says", [("OPEN", "is still open"), ("MERGED", "merged with no outcome recorded"), (None, "could not be read")]
+)
+def test_left_holds_a_done_ticket_whose_pr_is_not_closed(run, monkeypatch, capsys, state, says):
+    monkeypatch.setattr(board, "pr_state", lambda run, t: state)
+    b(run, "add", "gave up", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    b(run, "put", "T1", "--pr", "12", "--seat", "agent1")
+    b(run, "done", "T1", "abandoned", "--seat", "user")
+    capsys.readouterr()
+    assert b(run, "left") == 1
+    assert f"PR 12 (T1) {says}" in capsys.readouterr().out
+
+
+def test_left_end_closes_the_board_to_changes_only_when_nothing_is_left(run, capsys):
+    b(run, "add", "in hand", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    assert b(run, "left", "--end", "--seat", "user") == 1
+    assert not board.ended_marker(run).exists()
+    b(run, "drop", "T1", "out of time", "--seat", "agent1")
+    b(run, "handoff", "T1", "red test; the fix; next seat", "--seat", "agent1")
+    capsys.readouterr()
+    assert b(run, "left", "--end", "--seat", "user") == 0
+    assert b(run, "take", "T1", "--seat", "agent4") == 1
+    assert "the team has ended" in capsys.readouterr().err
+
+
+def test_a_pr_with_no_known_repo_is_unreadable_not_read_from_the_callers_checkout(run, monkeypatch):
+    monkeypatch.delenv("GH_REPO")
+    monkeypatch.setattr(board, "gh_graphql", lambda *a: pytest.fail("asked GitHub with no repo"))
+    assert board.pr_state(run, {"pr": 12, "worktree": None, "repo": ""}) is None
+
+
+def test_left_refuses_a_run_folder_that_is_missing(tmp_path, capsys):
+    assert b(tmp_path / "gone", "left", "--end", "--seat", "user") != 0
+    assert "is missing" in capsys.readouterr().err  # agent-team refuses a missing run folder before any command
+    assert not (tmp_path / "gone").exists()
+
+
+def test_left_counts_only_tickets_this_run_picked_up():
+    old = {"op": "take", "id": "T1", "run_id": "r1"}
+    new = [{"op": "add", "id": "T2", "run_id": "r2"}, {"op": "reopen", "id": "T3", "run_id": "r2"}]
+    mine, _ = board.run_attempts([{"op": "add", "id": "T1", "run_id": "r1"}, old, *new], "r2")
+    assert mine == {"T2", "T3"}
+
+
+def test_a_comment_is_refused_once_the_team_has_ended(run, monkeypatch):
+    saved = []
+    monkeypatch.setattr(board, "pg_store", lambda run: type("S", (), {"append_comment": lambda *a: saved.append(a)})())
+    b(run, "add", "anything", "--seat", "user")
+    b(run, "left", "--end", "--seat", "user")
+    with pytest.raises(board.BoardError, match="the team has ended"):
+        board.add_comment(run, "user", "T1", "one more thing")
+    assert not saved
+    assert b(run, "left", "--resume", "--seat", "user") == 0
+    board.add_comment(run, "user", "T1", "one more thing")
+    assert len(saved) == 1
+
+
+def test_left_end_closes_only_its_own_run(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("BOARD_LIVE", "0")
+    runs = []
+    for name in ("first", "second"):
+        r = tmp_path / name
+        r.mkdir()
+        (r / "agents.json").write_text(json.dumps(ROSTER))
+        runs.append(r)
+    lock = tmp_path / "team" / "board.lock"  # a Postgres team's runs share one lock
+    lock.parent.mkdir()
+    real = board.store.store_for
+
+    class SharedLock:
+        def __init__(self, run):
+            self.real = real(run)
+
+        def __getattr__(self, name):
+            return getattr(self.real, name)
+
+        def lock_path(self):
+            return lock
+
+    monkeypatch.setattr(board.store, "store_for", SharedLock)
+    assert b(runs[0], "left", "--end", "--seat", "user") == 0
+    assert (runs[0] / "ended").exists()
+    assert b(runs[1], "add", "next run's work", "--seat", "user") == 0
+    assert not (tmp_path / "team" / "ended").exists()
+
+
+def test_only_the_orchestrator_or_the_person_ends_the_board_and_only_once(run, capsys):
+    b(run, "add", "anything", "--seat", "user")
+    assert b(run, "left", "--end", "--seat", "agent1") != 0
+    assert not board.ended_marker(run).exists()
+    assert b(run, "left", "--end", "--seat", "orchestrator") == 0
+    capsys.readouterr()
+    assert b(run, "left", "--end", "--seat", "orchestrator") != 0
+    assert "already closed" in capsys.readouterr().err
+    assert b(run, "left", "--resume", "--seat", "agent1") != 0
+    assert board.ended_marker(run).exists()
+
+
+def test_a_pr_whose_named_worktree_is_gone_is_unreadable(run, monkeypatch, tmp_path):
+    monkeypatch.setattr(board, "gh_graphql", lambda *a: pytest.fail("asked GitHub about another repo's PR"))
+    assert board.pr_state(run, {"pr": 12, "worktree": str(tmp_path / "removed"), "repo": ""}) is None
+
+
+def test_a_handoff_counts_only_after_the_last_reopen_and_only_from_this_run():
+    events = [
+        {"op": "add", "id": "T1", "run_id": "r1"},
+        {"op": "take", "id": "T1", "run_id": "r1"},
+        {"op": "handoff", "id": "T1", "run_id": "r1"},
+        {"op": "reopen", "id": "T1", "run_id": "r2"},
+    ]
+    mine, handed = board.run_attempts(events, "r2")
+    assert mine == {"T1"} and handed == set()
+    late = {"op": "handoff", "id": "T1", "run_id": "r1"}  # an earlier run's, written after
+    assert board.run_attempts([*events, late], "r2")[1] == set()
+    assert board.run_attempts([*events, {**late, "run_id": "r2"}], "r2")[1] == {"T1"}
+
+
+def test_left_will_not_end_and_reopen_in_one_call(run):
+    with pytest.raises(SystemExit):
+        b(run, "left", "--end", "--resume", "--seat", "user")
+    assert not board.ended_marker(run).exists()
+
+
+def test_left_counts_a_ticket_this_run_resumed_and_needs_its_handoff():
+    events = [
+        {"op": "add", "id": "T1", "run_id": "r1"},
+        {"op": "take", "id": "T1", "run_id": "r1"},
+        {"op": "handoff", "id": "T1", "run_id": "r1"},
+        {"op": "resume", "id": "T1", "run_id": "r2"},  # the seat takes its own ticket again in a new run
+    ]
+    assert board.run_attempts(events, "r2") == ({"T1"}, set())
+    assert board.run_attempts([*events, {"op": "handoff", "id": "T1", "run_id": "r2"}], "r2")[1] == {"T1"}
+
+
+@pytest.mark.parametrize("worktree", [None, "removed"])
+def test_a_pr_is_read_on_the_repo_its_ticket_names(run, monkeypatch, tmp_path, worktree):
+    monkeypatch.delenv("GH_REPO")
+    asked = []
+
+    def gh(variables, cwd, repo, query):
+        asked.append(repo)
+        return {"data": {"repository": {"pullRequest": {"state": "OPEN"}}}}
+
+    monkeypatch.setattr(board, "gh_graphql", gh)
+    t = {"pr": 42, "worktree": worktree and str(tmp_path / worktree), "repo": "upstream/app"}
+    assert board.pr_state(run, t) == "OPEN"
+    assert asked == ["upstream/app"]

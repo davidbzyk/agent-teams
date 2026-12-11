@@ -94,19 +94,29 @@ class FileStore:
         except (OSError, ValueError):
             return None
 
-    def other_workspace_ids(self) -> set[str]:
-        """The cmux workspace ids that the rosters of the runs beside this one recorded."""
-        out: set[str] = set()
+    def other_workspaces(self) -> dict[str, list[tuple[Path, float]]]:
+        """The cmux workspace ids that the rosters of the runs beside this one recorded, each with
+        the folders of the runs that recorded it and when each took it (see `took_workspace`)."""
+        out: dict[str, list[tuple[Path, float]]] = {}
         for path in self.run.parent.glob("*/agents.json"):
             if path.parent.name == self.run.name:
                 continue
             try:
                 wid = json.loads(path.read_text()).get("workspace_id")
+                took = path.stat().st_mtime
             except (OSError, ValueError, AttributeError):  # unreadable, or not an object
                 continue
             if wid:
-                out.add(wid)
+                out.setdefault(wid, []).append((path.parent, took))
         return out
+
+    def took_workspace(self) -> float:
+        """When this run last took its workspace: the launch that wrote its roster, in epoch
+        seconds; 0 when it has none."""
+        try:
+            return (self.run / "agents.json").stat().st_mtime
+        except OSError:
+            return 0.0
 
     def append_message(self, entry: dict[str, Any]) -> None:
         with (self.run / "messages.jsonl").open("a") as f:
@@ -120,6 +130,35 @@ class FileStore:
 
     def append_ledger(self, row: dict[str, Any]) -> None:
         append_lines(self.run / "ledger.jsonl", [row])
+
+    def add_session(self, seat: str, session: str, transcript: str = "") -> None:
+        """A CLI session the seat started and the file its CLI saves it in, a line of sessions.jsonl;
+        a resumed one keeps its first line, and a later line gives it its file if that one had none."""
+        if any(r["seat"] == seat and r["session_id"] == session and (r["transcript"] or not transcript)
+               for r in self.sessions()):  # fmt: skip
+            return
+        append_lines(self.run / "sessions.jsonl", [{
+            "seat": seat, "session_id": session, "transcript": transcript,
+            "started": datetime.now().astimezone().isoformat(),
+        }])
+
+    def sessions(self) -> list[dict[str, Any]]:
+        """This run's CLI sessions, oldest first: seat, session_id, transcript, started."""
+        try:
+            lines = (self.run / "sessions.jsonl").read_text(errors="replace").split("\n")  # a torn write spoils one line
+        except OSError:
+            return []
+        got: dict[tuple[str, str], dict[str, Any]] = {}
+        for ln in lines:
+            try:
+                r = json.loads(ln)
+                key = (str(r["seat"]), str(r["session_id"]))
+            except (ValueError, TypeError, KeyError):  # a torn or foreign line
+                continue
+            first = got.setdefault(key, {"seat": key[0], "session_id": key[1], "transcript": "",
+                                          "started": r.get("started")})  # fmt: skip
+            first["transcript"] = first["transcript"] or str(r.get("transcript") or "")
+        return list(got.values())
 
     def log_rows(self, n: int) -> list[str]:
         try:
@@ -199,13 +238,29 @@ class PgStore:
             seats=json.dumps(seats, ensure_ascii=False),
         )
 
-    def other_workspace_ids(self) -> set[str]:
-        """The cmux workspace ids that the other runs of this team recorded."""
+    # when a run took its workspace: its start, or a later launch that brought a seat into it
+    TOOK = (
+        "extract(epoch from greatest(r.started, "
+        "(select max(s.started) from seats s where s.run_id = r.id)))"
+    )
+
+    def other_workspaces(self) -> dict[str, list[tuple[Path, float]]]:
+        """The cmux workspace ids that the other runs of this team recorded, each with the scratch
+        folders of the runs that recorded it and when each took it (see `took_workspace`)."""
         got = self._rows(
-            "select roster->>'workspace_id' as wid from runs "
-            "where team = :'team' and id <> :'run' and roster->>'workspace_id' is not null"
+            f"select r.roster->>'workspace_id' as wid, r.scratch, {self.TOOK} as took from runs r "
+            "where r.team = :'team' and r.id <> :'run' and r.roster->>'workspace_id' is not null"
         )
-        return {r["wid"] for r in got}
+        out: dict[str, list[tuple[Path, float]]] = {}
+        for r in got:
+            out.setdefault(r["wid"], []).append((Path(r["scratch"]), float(r["took"])))
+        return out
+
+    def took_workspace(self) -> float:
+        """When this run last took its workspace: its start, or the latest launch that brought one
+        of its seats in, in epoch seconds."""
+        got = self._rows(f"select {self.TOOK} as took from runs r where r.id = :'run'")
+        return float(got[0]["took"]) if got else 0.0
 
     def append_message(self, entry: dict[str, Any]) -> None:
         self._run(
@@ -241,6 +296,24 @@ class PgStore:
                     r["event"], r["detail"])
             for r in got
         ]
+
+    def add_session(self, seat: str, session: str, transcript: str = "") -> None:
+        """A CLI session the seat started, and the file its CLI saves it in; a resumed one keeps its row
+        in the run, and gets its file if that row had none; a later run that resumes it has its own."""
+        self._run(
+            "insert into sessions (team, run_id, seat, session_id, transcript) "
+            "values (:'team', :'run', :'seat', :'sid', :'file') "
+            "on conflict (team, run_id, seat, session_id) do update set transcript = excluded.transcript "
+            "where sessions.transcript = '';",
+            seat=seat, sid=session, file=transcript,
+        )
+
+    def sessions(self) -> list[dict[str, Any]]:
+        """This run's CLI sessions, oldest first: seat, session_id, transcript, started."""
+        return self._rows(
+            "select seat, session_id, transcript, started from sessions "
+            "where team = :'team' and run_id = :'run' order by started, seat"
+        )
 
     def append_comment(self, ticket: str, by: str, body: str) -> None:
         self._run(

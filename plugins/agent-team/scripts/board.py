@@ -70,6 +70,13 @@ A ticket is open, taken, review, blocked, waiting (a question for the person) or
   handoff one line on a ticket (its state, what's left, the next step), shown under it. With no
           ticket it prints the text for the project's "Pick up here" issue and names the started
           tickets with no line; with --seat, that seat's history in this run.
+  left    what stops the team from ending: a PR not merged (or its merge not recorded with
+          `outcome`), a ticket still taken, a started ticket with no handoff line. It exits 1 while
+          any is left, so `team done` refuses to end the team. A handoff written before
+          the ticket was last taken does not count, nor a done ticket whose PR GitHub still shows open.
+          --end, run by `team done`, checks under the board lock and, when nothing is left, closes the
+          board to every change and comment; --resume opens it again. Only this run's tickets count:
+          those whose newest pick-up (add, take, reassign, reopen) was in this run.
   outcome records a merged PR, read from GitHub with `gh`: its review rounds (the distinct commits
           its reviews landed on) and its changed lines outside tests and lockfiles. The PR is --pr
           or the ticket's; the repo is --repo or the ticket's worktree. --followup-of names the
@@ -777,6 +784,56 @@ def replaced(run: Path, data: dict[str, Any]) -> bool:
     return False
 
 
+def tmux_seats(
+    run: Path, data: dict[str, Any]
+) -> tuple[dict[str, str] | None, list[str], dict[str, str]]:
+    """A tmux roster's seats that are live and this run's, {tab: target}, the tabs whose session is
+    now another run's (its @team-run, or made again since this run recorded it), and the live session
+    each of this run's seats was found in, {tab: session}: its recorded pane may be gone while its
+    session lives on. None when tmux cannot be read (its socket is gone, or it does not answer)."""
+    sock = str(data.get("tmux_socket") or "")
+    # a path (cmux local-tmux's server.sock) is -S and must exist; a bare name is -L
+    if not sock or ("/" in sock and not Path(sock).exists()):
+        return None, [], {}
+    exe = shlex.split(
+        os.environ.get("LANES_TMUX")
+        or shutil.which("tmux")
+        or "/opt/homebrew/bin/tmux"  # the same lookup as lanes_up.py
+    )
+    flag = "-S" if "/" in sock else "-L"
+    # a seat's tmux_target is a session name (issue lanes, prefixed when two teams share the
+    # server: triage-orchestrator) or a pane id (the server's %N, with its `tmux_session`). The
+    # session the roster records is looked up first, so a tab named like another team's session
+    # never finds that one; the tab name only for a pane whose session was never recorded.
+    fmt = "#{session_name}\t#{pane_id}\t#{session_created}\t#{@team-run}"
+    out = ask([*exe, flag, sock, "list-panes", "-a", "-F", fmt])
+    if out is None:
+        return None, [], {}
+    at: dict[str, tuple[str, str, str]] = {}  # session or pane -> when it was made, for which run, its session
+    for line in out.splitlines():
+        name, pane, born, owner = (line.split("\t") + [""] * 4)[:4]
+        at[name] = at[pane] = born, owner, name
+    tabs: dict[str, str] = {}
+    others: list[str] = []
+    sessions: dict[str, str] = {}
+    for tab, a in roster(run).items():
+        target = str(a.get("tmux_target") or "")
+        named = [str(a.get("tmux_session") or ""), target]
+        if not a.get("tmux_session") and (not target or target.startswith("%")):
+            named.append(tab)  # its session took the tab's name
+        found = next((at[n] for n in named if n and n in at), None)
+        if found is None:
+            continue
+        born, owner, session = found
+        made = a.get("tmux_session_created")
+        if (owner and Path(owner).resolve() != run.resolve()) or (made and born and made != born):
+            others.append(tab)
+        else:
+            tabs[tab] = str(a.get("tmux_target") or tab)
+            sessions[tab] = session
+    return tabs, others, sessions
+
+
 def live_reading(run: Path) -> tuple[dict[str, str] | None, bool]:
     """live_tabs, and whether the run is over: its own workspace is not open and the open one
     that carries its title is another run's (in tmux, the sessions of its seats are; over ssh, a
@@ -785,39 +842,8 @@ def live_reading(run: Path) -> tuple[dict[str, str] | None, bool]:
     if not data or os.environ.get("BOARD_LIVE") == "0":
         return None, False
     if data.get("transport") == "tmux":
-        sock = str(data.get("tmux_socket") or "")
-        # a path (cmux local-tmux's server.sock) is -S and must exist; a bare name is -L
-        if not sock or ("/" in sock and not Path(sock).exists()):
-            return None, False
-        exe = shlex.split(
-            os.environ.get("LANES_TMUX")
-            or shutil.which("tmux")
-            or "/opt/homebrew/bin/tmux"  # the same lookup as lanes_up.py
-        )
-        flag = "-S" if "/" in sock else "-L"
-        # a seat's tmux_target is a session name (issue lanes) or a pane id (the server's %N); a
-        # seat is live when its target or its own session is. Its session is the one the roster
-        # records (`tmux_session`, prefixed when two teams share the server), else its tab name.
-        fmt = "#{session_name}\t#{pane_id}\t#{session_created}\t#{@team-run}"
-        out = ask([*exe, flag, sock, "list-panes", "-a", "-F", fmt])
-        if out is None:
-            return None, False
-        at: dict[str, tuple[str, str]] = {}  # session or pane -> when it was made, and for which run
-        for line in out.splitlines():
-            name, pane, born, owner = (line.split("\t") + [""] * 4)[:4]
-            at[name] = at[pane] = born, owner
-        tabs, taken = {}, False
-        for tab, a in roster(run).items():
-            found = at.get(str(a.get("tmux_session") or tab)) or at.get(str(a.get("tmux_target") or ""))
-            if found is None:
-                continue
-            born, owner = found
-            made = a.get("tmux_session_created")
-            if (owner and Path(owner).resolve() != run.resolve()) or (made and born and made != born):
-                taken = True
-            else:
-                tabs[tab] = str(a.get("tmux_target") or tab)
-        return tabs, taken and not tabs
+        tabs, others, _ = tmux_seats(run, data)
+        return tabs, bool(others) and not tabs
     if data.get("ssh"):  # the other Mac's cmux: only the rosters here tell
         return None, replaced(run, data)
     if data.get("transport") != "cmux":
@@ -842,7 +868,7 @@ def live_reading(run: Path) -> tuple[dict[str, str] | None, bool]:
     found = [w for w in spaces if wid and w.get("id") == wid]
     taken: list[dict[str, Any]] = []
     if not found:
-        claimed = store.store_for(run).other_workspace_ids()
+        claimed = store.store_for(run).other_workspaces()
         taken = [w for w in spaces if w.get("id") in claimed]
         spaces = [w for w in spaces if w not in taken]
         found = [
@@ -1031,6 +1057,8 @@ def change(
         raise BoardError(f"run folder {run} is missing; start the run first")
     st = store.store_for(run)
     with locked(run):
+        if ended_marker(run).exists():
+            raise Refused("the team has ended (`board left --end` ran): the board takes no more changes")
         events, _ = read_events(run)
         new = build(fold(events))
         md, page = views(run, events + new)
@@ -1557,11 +1585,14 @@ def pg_store(run: Path) -> store.PgStore:
 
 def add_comment(run: Path, seat: str, tid: str, text: str | None) -> dict[str, Any]:
     """Save `seat`'s comment on ticket `tid` and return the ticket. A comment changes no ticket's
-    state, so it is not an event and takes no lock."""
+    state, so it is not an event; it takes the board lock only to refuse once the team has ended."""
     st = pg_store(run)
     body = clean_comment(text)
-    t = ticket(fold(read_events(run)[0]), tid)
-    st.append_comment(tid, seat, body)
+    with locked(run):
+        if ended_marker(run).exists():
+            raise BoardError("the team has ended (`board left --end` ran): the board takes no more comments")
+        t = ticket(fold(read_events(run)[0]), tid)
+        st.append_comment(tid, seat, body)
     return t
 
 
@@ -2419,6 +2450,122 @@ def pick_up_here(run: Path) -> str:
     bare = [t["id"] for t in started if not t["handoff"]]
     out += ["", f"No handoff yet: {', '.join(bare)}" if bare else "Every started ticket has a handoff."]
     return "\n".join(out)
+
+
+def pr_state(run: Path, t: dict[str, Any]) -> str | None:
+    """GitHub's state of ticket `t`'s PR (OPEN, CLOSED or MERGED), or None when it cannot be read.
+    The repo is the one the ticket names (a fork's worktree still opens its PR there, as branch_pr
+    reads it), else its worktree's, else the run's home for a ticket that never named one; a named
+    worktree that is gone leaves the repo unknown (the PR may be in another repo), and with none
+    known gh would read whatever repo the caller stands in, so both are unreadable."""
+    repo = t["repo"] or None
+    if t["worktree"] and not workdir(t) and not repo:
+        return None
+    home = str(roster_file(run).get("dir") or "")
+    cwd = workdir(t) or (home if home and Path(home).is_dir() else None)
+    if cwd is None and not repo and not os.environ.get("GH_REPO"):
+        return None
+    try:
+        got = gh_graphql({"number": int(t["pr"])}, cwd, repo, PR_NOW)
+    except (BoardError, ValueError):
+        return None
+    p = ((got.get("data") or {}).get("repository") or {}).get("pullRequest")
+    return p.get("state") if p else None
+
+
+def run_attempts(events: list[dict[str, Any]], run_id: str | None) -> tuple[set[str], set[str]]:
+    """The ids of this run's tickets (their newest pick-up was in this run: an earlier run's are
+    not this team's), and of those whose handoff covers the latest attempt (written after the
+    ticket was last taken, resumed or reopened, by event order, as times are kept only to the second, and
+    in this run: an earlier run's handoff describes that run's work)."""
+    picked: dict[str, dict[str, Any]] = {}
+    taken: dict[str, int] = {}
+    handed: dict[str, int] = {}
+    for i, e in enumerate(events):
+        tid = str(e["id"])
+        if e["op"] in GIVEN:
+            picked[tid] = e
+        if e["op"] in ("take", "reassign", "reopen", "resume"):
+            taken[tid] = i
+        elif e["op"] == "handoff" and ours(e, run_id):
+            handed[tid] = i
+    mine = {tid for tid, e in picked.items() if ours(e, run_id)}
+    return mine, {tid for tid, i in handed.items() if i > taken.get(tid, -1)}
+
+
+def left_open(run: Path, events: list[dict[str, Any]]) -> list[str]:
+    """What stops the team from ending, one line each, among this run's tickets: an unmerged PR on
+    a ticket not done, a done ticket whose PR GitHub still shows open (or cannot show), a ticket
+    still taken, and a started ticket that is neither done nor merged and has no handoff for its
+    latest attempt. A ticket reopened after its merge is not merged work: only one in review with
+    its PR merged is."""
+    mine, handed = run_attempts(events, store.store_for(run).run_id)
+    tickets = fold(events)
+    out = []
+    for t in sorted((tickets[tid] for tid in mine if tid in tickets), key=lambda t: t["order"]):
+        if t["state"] == "done":
+            # only a PR closed unmerged needs no outcome; a merged one is graded by `board outcome`
+            if t["pr"] and not merged_pr(t) and (state := pr_state(run, t)) != "CLOSED":
+                why = {
+                    "OPEN": "is still open though the ticket is done: close it or merge it",
+                    "MERGED": f"merged with no outcome recorded: `board outcome {t['id']}`",
+                }.get(str(state), "could not be read from GitHub though the ticket is done")
+                out.append(f"PR {t['pr']} ({t['id']}) {why}")
+            continue
+        if t["pr"] and not merged_pr(t):
+            out.append(
+                f"PR {t['pr']} ({t['id']}) has no merge recorded: once it merges, `board outcome {t['id']}` "
+                f"(merging alone does not clear it); or close the PR and `board done {t['id']}`"
+            )
+        elif t["state"] == "taken":
+            out.append(f"{t['id']} is taken by {t['seat']}: put it back, drop it or block it")
+        merged = t["state"] == "review" and merged_pr(t)
+        if (t["owner"] or t["state"] != "open") and t["id"] not in handed and not merged:
+            out.append(f"{t['id']} has no handoff: `board handoff {t['id']} '<state; what is left; next step>'`")
+    return out
+
+
+def ended_marker(run: Path) -> Path:
+    """Written by `left --end` once nothing is left; while it exists, this run's board takes no
+    change. It lives in the run folder: a team's runs share the board lock, not their end."""
+    return run / "ended"
+
+
+def cmd_left(run: Path, args: argparse.Namespace) -> int:
+    """`left`: what stops the team from ending, and exit 1 while anything does. A record it cannot
+    read may hold a ticket in flight, so any unreadable record refuses too. With --end, the check
+    holds the board lock and, when nothing is left, closes the board to changes in the same hold,
+    so no seat can start work between the check and the team's end. --resume opens it again, for
+    when the team could not be ended after all. Both are the orchestrator's or the person's, and
+    --end refuses a board already closed, so a second `team done` stops before it closes anything
+    and its reopen can only undo its own close."""
+    if not run.is_dir() or not (run / "agents.json").exists() and not (run / "store.json").exists():
+        raise BoardError(f"run folder {run} is missing or holds no run, so what is left is unknown")
+    if args.end or args.resume:
+        chief(seat_of(args, run), "end the board or open it again")
+    if args.resume:
+        with locked(run):
+            ended_marker(run).unlink(missing_ok=True)
+        print("the board takes changes again")
+        return 0
+
+    def check() -> int:
+        events, bad = read_events(run)
+        if bad:
+            raise BoardError(f"{plural(bad, 'board record')} could not be read, so what is left is unknown")
+        left = left_open(run, events)
+        print("\n".join(f"- {x}" for x in left) if left else "nothing left: the team can end")
+        return 1 if left else 0
+
+    if not args.end:
+        return check()
+    with locked(run):
+        if ended_marker(run).exists():
+            raise BoardError("the board is already closed (another `team done`?); `board left --resume` opens it")
+        code = check()
+        if code == 0:
+            ended_marker(run).write_text(now() + "\n")
+        return code
 
 
 def cmd_ruling(run: Path, args: argparse.Namespace) -> int:
@@ -4484,6 +4631,10 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("id", nargs="?")
     c.add_argument("text", nargs="?", help="its state; what's left; the next step")
     c.add_argument("--seat", dest="of", help="with no ticket, the seat whose history to print")
+    c = command("left", "what stops the team from ending; exit 1 while anything does")
+    mode = c.add_mutually_exclusive_group()
+    mode.add_argument("--end", action="store_true", help="when nothing is left, close the board to changes")
+    mode.add_argument("--resume", action="store_true", help="open a board that --end closed")
     c = command("comment", "comment on a ticket (Postgres runs)")
     c.add_argument("id")
     c.add_argument("text", help="the comment, or - to read it from stdin")
@@ -4599,6 +4750,7 @@ HANDLERS = {
     "wrong": cmd_wrong,
     "round": cmd_round,
     "handoff": cmd_handoff,
+    "left": cmd_left,
     "outcome": cmd_outcome,
     "regression": cmd_regression,
     "backfill": cmd_backfill,
