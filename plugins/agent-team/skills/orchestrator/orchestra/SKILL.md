@@ -44,7 +44,8 @@ A lineup with `ssh: <host>` (or `O up --ssh <host>`) puts every seat on that Mac
 | claude | a cmux agent message, any time; an idle seat wakes |
 | codex, busy | a cmux agent message, taken when its turn stops |
 | codex, idle | typed into its prompt |
-| agy, cursor-agent, grok | typed into its prompt, only when idle; `team send` refuses a busy one (`--force` overrides) |
+| agy, cursor-agent, grok, idle | typed into its prompt |
+| agy, cursor-agent, grok, busy | typed into its prompt, which its CLI queues for after its current step (agy with cmux's `--force`, since cmux takes its turn for an open dialog) |
 
 cmux's doc names only Claude, Codex and Kiro as message receivers, so agy, Cursor and grok seats are typed to, as on the server. Their busy shapes in `team.py` were captured live. Cursor's agent keeps the last prompt in its input, so `team` sends Ctrl-U before typing to it. Every seat replies with `team send orchestrator "<line>"`, which reaches the orchestrator as a message from that seat (`team` signs it with `TEAM_SEAT`).
 
