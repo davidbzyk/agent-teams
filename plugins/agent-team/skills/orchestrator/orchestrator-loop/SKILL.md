@@ -19,7 +19,7 @@ ends when the board sees it fixed; you step in when it doesn't. A hold you put o
    already answer. For a choice within the authorized scope, take the recommended pick now; if no
    pick is recommended, make one. Record the choice and reason on the ticket and in its tracker
    as the orchestrator's decision, not the person's answer; they can reverse it later.
-   Use `board block <id> "<step>" --human` only for a step that needs the person's own action
+   Use `board block <id> "<step>" --human --needs <reason>` only for a step that needs the person's own action
    or explicit permission, not for an ordinary choice. Finish the independent work, isolate the
    remaining step, list its exact action in "Pick up here", hand it off and free the seat.
    Keep any dependent work or QA unverified until the prerequisite is met. Never treat a
