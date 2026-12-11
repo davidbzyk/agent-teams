@@ -584,6 +584,7 @@ def test_a_seat_held_for_its_skills_is_told_one_literal_path_a_read(run):
 @pytest.mark.parametrize("command", [
     "gh pr diff 7 --repo o/r", "git diff origin/main", "git -C wt show abc123",
     "git show HEAD:README.md HEAD",  # the file, and the whole commit after it
+    "git show :/fix",  # the newest commit whose message matches
 ])  # fmt: skip
 def test_the_orchestrator_seat_never_reads_a_whole_diff(run, command):
     got = guard_as(bash(command), run, "orchestrator")
@@ -610,6 +611,7 @@ def test_gh_run_watch_is_refused_in_every_seat(run, seat):
 @pytest.mark.parametrize("command", [
     "export TEAM_RUN=/x; board show", "TEAM_RUN=/x board show", "env TEAM_RUN=/x team send a b",
     "declare -x TEAM_RUN=/x", "bash -c 'export TEAM_RUN=/x; board show'", "TEAM_RUN=/x",
+    "TEAM_RUN=/x board show TEAM_RUN=y", "builtin export TEAM_RUN=/x", "eval 'export TEAM_RUN=/x'",
 ])  # fmt: skip
 def test_setting_team_run_again_is_refused_only_in_a_team_run(run, command):
     got = guard_as(bash(command), run, "orchestrator")

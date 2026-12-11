@@ -49,7 +49,7 @@ import calls
 import board
 import holds
 import pg
-from shell_commands import Scope, expand, followed, simple_commands
+from shell_commands import SHELLS, Command, Reader, Scope, expand, followed, program, shell_args, simple_commands
 
 SUBAGENT_TOOLS = {"Agent", "Task", "Workflow"}
 QUESTION_TOOLS = {"AskUserQuestion"}
@@ -358,16 +358,27 @@ SETTERS = ("export", "declare", "typeset", "local", "readonly")
 
 
 def sets_run(text: str) -> bool:
-    """Whether a command in `text` assigns TEAM_RUN: before the program it runs, after `env`, or as an
-    argument of export or declare. A word that only names it (`grep TEAM_RUN=`, quoted text) does not."""
-    values: dict[str, str] = {}  # what each command's own words assign, as the shell reads them
-    for cmd, _ in followed(text, (), count(), values):
-        if "TEAM_RUN" not in values:
-            continue
-        del values["TEAM_RUN"]
-        if cmd[0] in SETTERS or not any(w.startswith("TEAM_RUN=") for w in cmd[1:]):
+    """Whether a command in `text` assigns TEAM_RUN, judged by where the word sits: before the program
+    it runs (after `env` too), or as an argument of export, declare and the like (after `builtin` too),
+    in this shell or one it starts. An argument of any other program (`grep TEAM_RUN=`, a quoted
+    string) and a heredoc body do not."""
+    read: list[Command] = []
+    Reader(text, read, count()).commands(())
+    for words, _ in read:
+        cmd = program(words)
+        prefix = words[: len(words) - len(cmd)]
+        while cmd[:1] == ["builtin"]:
+            cmd = cmd[1:]
+        setter = cmd[:1] and cmd[0] in SETTERS
+        if any(w.startswith("TEAM_RUN=") for w in prefix + (cmd[1:] if setter else [])):
             return True
-    return "TEAM_RUN" in values  # a line of assignments alone runs no program
+        nested = " ".join(cmd[1:]) if cmd[:1] == ["eval"] else ""
+        if cmd and Path(cmd[0]).name in SHELLS:
+            flags, rest = shell_args(cmd[1:])
+            nested = rest[0] if "c" in flags and rest else ""
+        if nested and sets_run(nested):
+            return True
+    return False
 
 
 def orchestrator_reads(text: str) -> str | None:
@@ -387,7 +398,8 @@ def orchestrator_reads(text: str) -> str | None:
         if "--" in verb and len(verb) - verb.index("--") == 2:  # one named path
             continue
         named = [a for a in verb[1:] if not a.startswith("-")]
-        if verb[:1] == ["show"] and named and all(":" in a for a in named):  # files at a rev, no commit
+        # files at a rev and no commit: `rev:path` with both parts, never `:/message` (a commit)
+        if verb[:1] == ["show"] and named and all(all(a.partition(":")[::2]) for a in named):
             continue
         return (
             f"`{name} {' '.join(verb[:2])}` is refused in the orchestrator's seat: the orchestrator approves on the "
