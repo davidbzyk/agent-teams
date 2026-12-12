@@ -38,9 +38,10 @@ class Call:
     session: str = ""
     cwd: str = ""
     transcript: str = ""  # the file the CLI saves this session in
-    result: Any = None  # what the tool gave back; Antigravity does not say
+    result: Any = None  # what the tool gave back
     again: bool = False  # a hook already kept this turn going
     agy: bool = False  # Antigravity, which takes its own answers
+    grok: bool = False  # Grok, which reads only a tool call's hooks for what to tell the model
     source: str = ""  # why a session starts: startup, resume, clear or compact; "" when the CLI does not say
 
 
@@ -70,11 +71,12 @@ def read() -> Call | None:
         cwd=str(here / str(given.get("Cwd") or given.get("cwd") or "")),
         # Grok names its stream of updates; the conversation is the file beside it
         transcript=str(grok if grok.is_file() else saved) if saved.name else "",
-        result=raw.get("tool_response"),
+        result=raw.get("result" if agy else "tool_response"),
         # Grok counts the times instead
         again=bool(raw.get("continuationActive" if agy else "stop_hook_active") or raw.get("loop_count")),
         agy=agy,
         source=str(raw.get("source") or ""),
+        grok="toolResult" in raw,  # Grok's other name for tool_response, which only Grok sends
     )
 
 

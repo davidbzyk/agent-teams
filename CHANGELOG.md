@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- agent-team: Antigravity and Grok seats now have secrets hidden in what a tool gives back, as Claude Code seats do: Antigravity 1.5.29 gives a hook the result and takes a replacement (`overwriteResult`), now for every tool, not only commands; Grok's hook already sent one back, which Grok 2.0.15 applies. A Grok seat is also told who it is: Grok passes on nothing a start hook says, so `team_after.py` gives it the start message with its first tool's result. Tried in real Grok and Antigravity sessions.
+
 ## agent-team 0.15.0
 
 - **MacD, a fourth Mac team with a GPT-6.3 Astra orchestrator.** `lineups/mac-d.json` names the roster's new `astra` seat (codex) as its orchestrator, with its own `Mac D` workspace, `agent_team_d` database and board on port 8793. The other Mac teams leave Astra out, so their seats are unchanged.
