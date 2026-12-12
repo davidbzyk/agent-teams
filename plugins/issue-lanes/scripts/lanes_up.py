@@ -122,6 +122,13 @@ def why(r: subprocess.CompletedProcess) -> str:
     return (r.stderr or r.stdout).strip()[-200:]
 
 
+def close_workspace(cm: list[str], ref: str) -> subprocess.CompletedProcess:
+    """Close a workspace whose tabs still run (--force), unpinning it first: cmux refuses to close
+    a pinned one, and unpinning one that is not pinned does nothing."""
+    run_cmd([*cm, "workspace-action", "--action", "unpin", "--workspace", ref])
+    return run_cmd([*cm, "close-workspace", "--workspace", ref, "--force"])
+
+
 def cmux_cli() -> list[str] | None:
     found = os.environ.get("LANES_CMUX") or (
         CMUX_APP if Path(CMUX_APP).exists() else shutil.which("cmux")
@@ -507,9 +514,7 @@ def up(a: argparse.Namespace) -> int:
                 lanes.close(tab)
             old = orchestra.find_workspace(cmux_tree(cm), title)
             if old:  # it held only the ended seats' tabs
-                run_cmd(
-                    [*cm, "close-workspace", "--workspace", str(old["ref"]), "--force"]
-                )
+                close_workspace(cm, str(old["ref"]))
         have = set()
     web = tailnet()
     page = board_page(web, live)
@@ -637,9 +642,7 @@ def view_from(a: argparse.Namespace) -> int:
             raise Error(f"cmux not found (looked for {CMUX_APP} and cmux on PATH)")
         old = orchestra.find_workspace(cmux_tree(cm), title)
         if old:  # an older view: its tabs only attach, so closing it ends no seat
-            c = run_cmd(
-                [*cm, "close-workspace", "--workspace", str(old["ref"]), "--force"]
-            )
+            c = close_workspace(cm, str(old["ref"]))
             if c.returncode != 0:
                 raise Error(f"could not replace the open {title!r} view: {why(c)}")
         layout = json.dumps({"pane": {"surfaces": surfaces}})
