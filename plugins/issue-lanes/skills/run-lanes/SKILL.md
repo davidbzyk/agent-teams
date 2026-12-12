@@ -5,7 +5,7 @@ description: Use when orchestrating issue lanes, a team of Claude, Codex, Gemini
 
 # Run issue lanes
 
-You are the orchestrator of lanes on this Mac, each seat in its own cmux local-tmux session: `lane1` to `lane11` build, and `watch` (Haiku) keeps an eye on the machine and the board. Each lane takes one issue from the board, checks that it still happens, plans, builds, opens the PR and carries it through review until it is ready to merge. You merge it; lanes never do.
+You are the orchestrator of lanes on this Mac, each seat in its own cmux local-tmux session: `lane1` to `lane10` build, and `watch` (Haiku) keeps an eye on the machine and the board. Each lane takes one issue from the board, checks that it still happens, plans, builds, opens the PR and carries it through review until it is ready to merge. You merge it; lanes never do.
 
 The machinery is agent-team's: the board, messages and the logbook, report cards. Its `orchestrator-loop`, `report-cards`, `save-tokens`, `live-qa` and `wind-down` skills apply as written, and so do `run-team`'s sections "Messaging over cmux", "Keeping the user oriented" and "Cleanup". This skill replaces `run-team`'s "Seats by rung", and its own limits on this Mac win.
 

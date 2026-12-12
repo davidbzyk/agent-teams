@@ -58,4 +58,4 @@ If any of these remain unclear, apply `orchestrator-loop`, step 1. Ask only for 
 5. Put the work on the board: `board import-epic <spec folder>`, or `board add -` per item, in priority order, with the title on stdin as `docs/trackers.md` shows (a Linear issue adds `--id <ID>`). Open "Pick up here", one issue in the project being worked on (on GitHub, the master-list issue), or update it. Record and act on recommended choices; defer only steps needing the person under `orchestrator-loop`, step 1.
 6. Check QA can run, now: open the app signed in, in a tab of cmux's browser (never the user's own), and close it. Identify any missing sign-in or test data and handle it under `orchestrator-loop`, step 1.
 7. `team assign <seat> <ticket>` for the first seats (skill: `orchestrator-loop`).
-8. Tell the user the board's address (`http://127.0.0.1:8797/` for a Postgres run, also the `board` tab), who has what, and what you need from them.
+8. Tell the user the board's address (`http://127.0.0.1:<the lineup's board_port>/` for a Postgres run: 8797 for `mac.json`, 8795 MacB, 8794 MacC, 8793 MacD; also the `board` tab), who has what, and what you need from them.

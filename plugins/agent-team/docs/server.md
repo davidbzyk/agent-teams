@@ -142,7 +142,7 @@ Every ticket has a comments line (`add a comment`, or `N comments`). A comment i
 
 With `AGENT_TEAM_HUMAN=Sam` it reads `[from sam] Sam commented on ...`. Set that variable in `~/.zprofile` or `~/.zshenv`: the seats start in a login shell and the board session in a non-interactive login shell, so `~/.zshrc` alone does not reach the board.
 
-If the seat cannot take the message (a busy seat that is not Claude Code is never typed into), the page says `agent7 was not messaged: ...` and the comment stays saved. Seats see a ticket's last 10 comments when they take it, and `board.py comments T12` prints them all. From a terminal on the server, `board.py --run <run folder> --seat user comment T12 "<text>"` records one without messaging anyone (use your own seat if you set `AGENT_TEAM_HUMAN`).
+A busy seat is still sent the comment: its CLI queues the line until its current step ends. If the send fails, the page says `agent7 was not messaged: ...` and the comment stays saved. Seats see a ticket's last 10 comments when they take it, and `board.py comments T12` prints them all. From a terminal on the server, `board.py --run <run folder> --seat user comment T12 "<text>"` records one without messaging anyone (use your own seat if you set `AGENT_TEAM_HUMAN`).
 
 **Who may post.** The server takes a comment only from a device signed in to the tailnet as the same user that runs the board (checked with `tailscale whois`), never from a tagged device, and only when the request's Host and Origin are the board's own address or tailnet name. That last check stops another website open in your browser from posting.
 

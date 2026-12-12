@@ -23,8 +23,9 @@ Run `echo "$TEAM_RUN"; cat "$TEAM_RUN/store.json"`. If `TEAM_RUN` is empty or ha
 stop and tell the user this session was not started by the launcher (start the team with its launcher,
 then run this command again in the orchestrator seat). Never pick a run folder yourself.
 
-Shorthands for the rest (resolve `${CLAUDE_PLUGIN_ROOT}` to an absolute path once; the other seats
-are not Claude Code and need the real path):
+Shorthands for the rest (resolve `${CLAUDE_PLUGIN_ROOT}` to an absolute path once). Every seat the
+launcher started has `board` and `team` on its PATH and types them by name; the full paths are for a
+shell the launcher did not start:
 
 - `board` = `${CLAUDE_PLUGIN_ROOT}/bin/board` (the board: add, take, note, put, block, round, handoff,
   outcome, regression, grade, show, cards, comments)

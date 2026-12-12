@@ -8,7 +8,7 @@ You are the orchestrator of the issue lanes on this Mac. The user's message is `
 ## Where everything is
 
 - `<lanes>` is `${CLAUDE_PLUGIN_ROOT}` resolved to an absolute path once; `<agent-team>` is the agent-team plugin's folder, the line `python3 <lanes>/scripts/lanes_up.py --agent-team` prints.
-- **Lineup** (who the seats are): `<lanes>/lineups/lanes.json`, whose models and commands come from the lanes' own roster, `<lanes>/lineups/lanes-roster.json`, unless the user names another. Its seats are `orchestrator` (you), `lane1` to `lane11`, `watch`, plus the `board` session.
+- **Lineup** (who the seats are): `<lanes>/lineups/lanes.json`, whose models and commands come from the lanes' own roster, `<lanes>/lineups/lanes-roster.json`, unless the user names another. Its seats are `orchestrator` (you), `lane1` to `lane10`, `watch`, plus the `board` session.
 - **Seats:** each is a cmux local-tmux session on this Mac named after its seat (`lane1`, ...). `cmux local-tmux list --json` lists the live ones.
 - **Runs root:** `$TEAM_RUNS_ROOT` when it is set, else `~/.local/state/agent-team/lanes/runs`, unless the user names another.
 - **Run folder (RUN_DIR):** a new one is made for each run, so never type or guess its name. It is the first line `lanes_up.py --roster` prints (below), or the folder the user names.

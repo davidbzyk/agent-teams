@@ -23,7 +23,7 @@ plugins/agent-team/launch/lanes --dir ~/Projects/my-repo
 
 To watch lanes that run on another Mac, start them there first, then run `plugins/agent-team/launch/lanes --view-from <host>` in this Mac's cmux, where `<host>` is that Mac's ssh name. It opens a workspace of its own, `Issue Lanes (<host>)`, with a tab per running seat, each attached over ssh with `cmux local-tmux attach <seat> --headless`, and shows the board page in the board tab when that Mac serves it. It starts, types into and closes nothing, so closing the view only detaches. Run it again to replace the view, for example after this Mac restarts. Seats are always started on their own Mac, where they have its logins.
 
-You get the `Issue Lanes` workspace: `orchestrator`, `lane1` to `lane11`, `watch` (a Haiku seat that keeps an eye on the machine and the board) and `board`. Each seat is a `cmux local-tmux` session with its own tab, so it keeps running when the tab closes or cmux quits. Run the launcher again to reopen missing tabs; it types nothing into a seat that is already running. Then, in the orchestrator tab:
+You get the `Issue Lanes` workspace: `orchestrator`, `lane1` to `lane10`, `watch` (a Haiku seat that keeps an eye on the machine and the board) and `board`. Each seat is a `cmux local-tmux` session with its own tab, so it keeps running when the tab closes or cmux quits. Run the launcher again to reopen missing tabs; it types nothing into a seat that is already running. Then, in the orchestrator tab:
 
 ```
 /issue-lanes:start-team work the bugs label
