@@ -1013,9 +1013,10 @@ def cmd_assign(
     return cmd_send(roster, args, sleep)
 
 
-def wants_handoff(run: Path, tab: str, why: str | None) -> None:
+def wants_handoff(run: Path, tab: str, why: str | None) -> str | None:
     """Refused when `tab` holds a ticket, or has one in review, with no `board handoff` since it last
-    took it: a clear loses what it knew. --no-handoff, with its reason in the logbook, passes."""
+    took it: a clear loses what it knew. --no-handoff passes, and its logbook line is returned for the
+    caller to write once the clear is done."""
     import board  # it imports this module
 
     events = board.read_events(run)[0]
@@ -1023,15 +1024,15 @@ def wants_handoff(run: Path, tab: str, why: str | None) -> None:
     mine = [t for t in tickets.values() if t["state"] == "taken" and t["seat"] == tab]
     mine += [t] if (t := board.in_review(tickets).get(tab)) else []
     for t in mine:
-        ops = [e["op"] for e in events if str(e["id"]) == t["id"] and e["op"] in ("take", "reassign", "handoff")]
+        ops = [e["op"] for e in events if str(e["id"]) == t["id"] and e["op"] in (*board.GIVEN, "handoff")]
         if not ops or ops[-1] == "handoff":
             continue
         if why:
             detail = f"cleared {tab} with no handoff of {t['id']}: {' '.join(why.split())}"
             check_log(run, "orchestrator", "no handoff", detail, None)
-            write_log(run, "orchestrator", "no handoff", detail, None)
-            return
+            return detail
         raise Refused(f'run board handoff {t["id"]} "<state; next>" first, or pass --no-handoff "<why>"')
+    return None
 
 
 def group_references(run: Path) -> list[Path]:
@@ -1097,7 +1098,7 @@ def cmd_clear(
             f"{agent.tab}: no clear command known for harness {agent.harness!r}"
         )
     tmux.guard(agent)
-    wants_handoff(Path(args.run), agent.tab, args.no_handoff)  # assign clears through here too
+    unhanded = wants_handoff(Path(args.run), agent.tab, args.no_handoff)  # assign clears through here too
     with pane_lock(Path(args.run), agent.tab):
         check_pane(tmux, agent, args.force)
         empty_input(tmux, agent)
@@ -1114,6 +1115,8 @@ def cmd_clear(
         except EnterRefused as e:  # the command may have opened the dialog cmux saw
             refused = e
         settle_menu(tmux, agent, sleep, refused)
+    if unhanded:
+        write_log(Path(args.run), "orchestrator", "no handoff", unhanded, None)
     print(f"cleared {agent.tab} ({command})")
     return 0
 

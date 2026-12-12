@@ -1347,6 +1347,30 @@ def test_clear_wants_no_handoff_for_an_earlier_runs_ticket(env, monkeypatch, tic
     assert team(env, "clear", "agent1") == 0
 
 
+def test_a_cleared_seat_owes_a_handoff_for_a_ticket_it_resumed(env, monkeypatch):
+    import board
+    import store
+
+    left = [
+        board.event("orchestrator", "add", "T1", title="old"),
+        board.event("agent1", "take", "T1"),
+        board.event("agent1", "handoff", "T1", text="half done"),
+    ]
+    board.change(env.run, lambda _: [e | {"run_id": "before"} for e in left])
+    board.change(env.run, lambda _: [board.event("agent1", "resume", "T1") | {"run_id": "now"}])
+    monkeypatch.setattr(store.FileStore, "run_id", "now")
+    assert team(env, "clear", "agent1") == 1  # the earlier run's handoff is not this run's
+
+
+def test_a_refused_clear_writes_no_logbook_line(env, ticket):
+    (env.run / "logbook.md").write_text("")
+    assert ticket("add", "fix the page", "--class", "build") == 0
+    assert ticket("--seat", "agent1", "take", "T1") == 0
+    pane(env, "%24", BUSY)
+    assert team(env, "clear", "agent1", "--no-handoff", "stuck") == 1
+    assert "stuck" not in (env.run / "logbook.md").read_text()
+
+
 CODEX_IDLE = "output\n\n› \n  gpt-6.2-sol high · Ready · /x\n"
 
 
