@@ -408,8 +408,8 @@ A saved run holds:
 
 | Path | What |
 |---|---|
-| `.claude/projects/…`, `.codex/sessions/…`, `.gemini/…`, `.pi/…`, `.grok/…` | each seat's CLI sessions, at their paths under your home: a Claude session with its subagents, and an Antigravity or Grok session's whole folder. These are only the sessions the run recorded: the SessionStart hook writes each seat's session id and log file to the record (`sessions`), and a log outside the CLIs' session folders is not copied |
-| `missing-sessions` | sessions the run recorded whose CLI wrote no file (one started and never used) |
+| `.claude/projects/…`, `.codex/sessions/…`, `.gemini/…`, `.pi/…`, `.grok/…` | each seat's CLI sessions, at their paths under your home: a Claude session with its subagents, and an Antigravity or Grok session's whole folder. Grok 2.0's unified host names no file to its hooks, so its session is found by id under `.grok/agent-host/`, with its conversation (`projects/…/agent-transcripts/<id>/`) and the rest of it, tool results included (`sessions/<id>/`). These are only the sessions the run recorded: the SessionStart hook writes each seat's session id and log file to the record (`sessions`), and a log outside the CLIs' session folders is not copied |
+| `missing-sessions` | sessions the run recorded whose CLI wrote no file (one started and never used). A codex session that names no file is not recorded at all: it is codex's memory writer, which runs inside the seat's process but is not the seat's conversation |
 | `.local/state/agent-team/…/runs/<run>/` | the run folder: brief, plans, handoffs, messages (without the database address, which can hold a password: `store.json` is left out, every JSON file there, such as `lineup.json` and the older `lineup.<utc>.json`, is kept without its `store`, and the run's address is blanked in any other file that holds it) |
 | `board/<table>.jsonl` | a Postgres run's board: the team's events and notes, and this run's messages, logbook, ledger, comments, sessions and seats |
 | `files.sha256` | every file's checksum, taken as it was read |

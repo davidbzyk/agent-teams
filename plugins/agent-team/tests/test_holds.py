@@ -465,6 +465,21 @@ def test_a_session_that_starts_is_recorded_as_its_seats_with_its_file(run, monke
     assert [(r["seat"], r["session_id"], r["transcript"]) for r in rows] == [("agent2", "s1", "/h/s1.jsonl")]
 
 
+def test_a_codex_session_that_keeps_no_file_is_not_the_seats(run, monkeypatch, capsys):
+    started(run)
+    monkeypatch.setenv("TEAM_RUN", str(run))
+    monkeypatch.setenv("TEAM_SEAT", "orchestrator")
+    monkeypatch.setenv("TEAM_CLI", "codex")
+    # codex's memory writer runs in the seat's own process, so its hooks see the seat's environment,
+    # and keeps no file: it is not the seat's conversation
+    for call in ('{"session_id": "mem", "transcript_path": null}', '{"session_id": "s1", "transcript_path": "/h/s1.jsonl"}'):
+        monkeypatch.setattr(sys, "stdin", io.StringIO(call))
+        team_start.main()
+    capsys.readouterr()
+    rows = store.store_for(run).sessions()
+    assert [(r["seat"], r["session_id"]) for r in rows] == [("orchestrator", "s1")]
+
+
 @pytest.mark.skipif(not shutil.which("node"), reason="Pi's extension runs in Node")
 def test_pi_tells_each_new_session_its_seat_once(tmp_path):
     (tmp_path / "pi.ts").write_bytes((PLUGIN / "hooks" / "pi.ts").read_bytes())

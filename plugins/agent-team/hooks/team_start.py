@@ -61,7 +61,10 @@ def main() -> int:
     run, seat = os.environ.get("TEAM_RUN"), os.environ.get("TEAM_SEAT")
     if call is None or not run or not seat:
         return 0
-    if call.session:  # which of the CLI's saved logs are this seat's: the save at the run's end copies only these
+    # Codex's memory writer runs in the seat's process, so its hooks see the seat's environment, and
+    # keeps no file: a codex session that names none is not the seat's conversation
+    mine = call.transcript or os.environ.get("TEAM_CLI") != "codex"
+    if call.session and mine:  # which of the CLI's saved logs are this seat's: the save at the run's end copies only these
         try:
             store.store_for(Path(run)).add_session(seat, call.session, call.transcript)
         except (pg.PgError, OSError, ValueError) as e:  # the seat is still told who it is

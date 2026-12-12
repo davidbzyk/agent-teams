@@ -24,6 +24,7 @@ saved folder as its last argument. A failure notifies, and the run's locks/end.l
 
 from __future__ import annotations
 
+import glob
 import hashlib
 import json
 import os
@@ -52,7 +53,10 @@ BOARD_TEAM = ("events", "notes")
 BOARD_RUN = ("messages", "logbook", "ledger", "comments", "sessions", "seats")
 # Where each CLI saves its sessions, under home: a recorded log anywhere else is not copied
 LOGS = tuple(map(Path, (".claude/projects", ".codex/sessions", ".gemini/antigravity-cli/brain",
-                        ".grok/sessions", ".pi/agent/sessions")))  # fmt: skip
+                        ".grok/sessions", ".grok/agent-host", ".pi/agent/sessions")))  # fmt: skip
+# Grok 2.0's unified host, whose hooks name no file: the conversation under projects/, the rest of the
+# session (its tool results among it) in sessions/<id>/
+GROK_HOST = Path(".grok/agent-host")
 
 
 class Kept(Exception):
@@ -272,6 +276,12 @@ def under_home(path: Path) -> Path | None:
         return None
 
 
+def grok_host(session: str) -> Path | None:
+    """The log Grok's unified host keeps of a session, under home, if there is one."""
+    found = sorted((Path.home() / GROK_HOST / "projects").glob(f"*/agent-transcripts/{glob.escape(session)}/*.jsonl"))
+    return under_home(found[0]) if session and found else None
+
+
 def save(run: Path, part: Path, st: Any) -> tuple[dict[str, str], list[str], str | None, dict[str, list]]:
     """Copy the run into `part`: (file sums, sessions with no file to copy, orchestrator's newest
     session, each seat's copied sessions as {id, file, sha256})."""
@@ -284,7 +294,7 @@ def save(run: Path, part: Path, st: Any) -> tuple[dict[str, str], list[str], str
             lead = s["session_id"]
         # Every path below comes from where the recorded one really leads, so no link can take the
         # copy out of the CLI's session folder
-        rel = under_home(Path(s["transcript"])) if s["transcript"] else None
+        rel = under_home(Path(s["transcript"])) if s["transcript"] else grok_host(s["session_id"])
         logs_root = next((r for r in LOGS if rel and r in rel.parents), None)
         if rel is None or logs_root is None or not (home / rel).is_file():
             missing.append(f"{s['seat']} {s['session_id']} {s['transcript'] or '(its CLI named no file)'}"
@@ -295,6 +305,9 @@ def save(run: Path, part: Path, st: Any) -> tuple[dict[str, str], list[str], str
         own = next((a for a in rel.parents if a.name == s["session_id"] and logs_root in a.parents), None)
         if own is not None:
             copy_tree(home / own, part / own, sums, str(own))
+            if logs_root == GROK_HOST:
+                rest = GROK_HOST / "sessions" / s["session_id"]
+                copy_tree(home / rest, part / rest, sums, str(rest))
         else:
             copy_file(home / rel, part / rel, sums, str(rel))
             copy_tree(home / rel.with_suffix(""), part / rel.with_suffix(""), sums, str(rel.with_suffix("")))
