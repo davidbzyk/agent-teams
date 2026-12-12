@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+## agent-team 0.16.1 and issue-lanes 0.5.6
+
 - `team end` saves a Grok seat's conversation again. Grok 2.0's unified host names no file to its hooks, so every Grok session had been listed in `missing-sessions`; the save now finds it by id under `~/.grok/agent-host/` and keeps its transcript and its session database, which holds the tool results. A codex seat no longer records codex's own memory writer as its session, so it is not listed as missing and no longer names the saved run's folder.
 
 - Docs caught up with the code: run naming in `docs/mac.md`, the Mac and lanes seat counts (`agent1` to `agent10`, `lane1` to `lane10`), the orchestrator guard rules in the hooks table, Astra on the ladder, the lineup keys `orchestrator`, `orchestrator_env` and `seat`, each Mac team's board port, a busy server seat still getting comments, `board` and `team` on every seat's PATH, `board ready`'s merge line, the full `board` and `team` command lists, and the `AGENT_TEAM_PYTHON`, `AGENT_TEAM_PG_PORT`, `TEAM_REPO` and `TEAM_END_WAIT` settings.
