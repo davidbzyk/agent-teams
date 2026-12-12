@@ -5,6 +5,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 ## Unreleased
 
 - agent-team: Antigravity and Grok seats now have secrets hidden in what a tool gives back, as Claude Code seats do: Antigravity 1.5.29 gives a hook the result and takes a replacement (`overwriteResult`), now for every tool, not only commands; Grok's hook already sent one back, which Grok 2.0.15 applies. A Grok seat is also told who it is: Grok passes on nothing a start hook says, so `team_after.py` gives it the start message with its first tool's result. Tried in real Grok and Antigravity sessions.
+- **Install the plugins in Claude Code only.** Antigravity and Codex both run an installed plugin's hooks, and their seats already get the team's hooks from the clone, so an install there ran every hook twice (two second-AI checks per shipping command, two session starts per seat). The root README's Install now says so.
 
 ## agent-team 0.15.0
 
