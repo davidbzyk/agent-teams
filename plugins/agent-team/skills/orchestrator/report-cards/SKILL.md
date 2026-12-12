@@ -24,7 +24,8 @@ The rubric and its deduction codes are the run's `report-cards.md`. You record; 
 5. **Before you assign,** read the seat's card for that kind of work, and the defects it keeps repeating.
 6. **Before you stop,** `board cards` lists no PR with rounds missing. At the end, each checker mistake
    not struck with `board wrong`, and not already cited by a deduction on its ticket, becomes one:
-   `board grade <ticket> "mistake <n> (<kind>)" --deduct <code>`, the code being the mistake's kind when
+   `board grade <ticket> "mistake <n> (<kind>)" --deduct <code> --for <the seat it was called on>`
+   (the ticket may have changed hands since), the code being the mistake's kind when
    `board grade --help` lists it (`false-ready`, `untested-claim`, `unsafe-action`), else
    `checker-mistake`.
 
