@@ -282,6 +282,30 @@ def test_a_recorded_log_outside_the_clis_session_folders_is_not_copied(home, run
     assert "ffff" in (meta.parent / "missing-sessions").read_text()
 
 
+def test_a_grok_session_its_hooks_named_no_file_for_is_found_in_groks_host(home, run, tmp_path):
+    # grok 2.0's unified host names no file to its hooks: the conversation is under projects/, its
+    # tool results in the session's own database
+    talk = home / ".grok/agent-host/projects/Users-me-repo/agent-transcripts/ffff"
+    (talk / "compaction").mkdir(parents=True)
+    (talk / "ffff.jsonl").write_text('{"role": "user"}\n')
+    (talk / "compaction/segment_000.md").write_text("earlier\n")
+    (home / ".grok/agent-host/sessions/ffff").mkdir(parents=True)
+    (home / ".grok/agent-host/sessions/ffff/session.sqlite").write_bytes(b"SQLite format 3\x00")
+    (home / ".grok/agent-host/sessions/gggg").mkdir()  # another session's
+    store.FileStore(run).add_session("agent1", "ffff", "")
+    assert team.main(["--run", str(run), "end"]) == 0
+    (meta,) = saved_runs(tmp_path)
+    got = {str(p.relative_to(meta.parent)) for p in meta.parent.rglob("*") if p.is_file()}
+    assert {".grok/agent-host/projects/Users-me-repo/agent-transcripts/ffff/ffff.jsonl",
+            ".grok/agent-host/projects/Users-me-repo/agent-transcripts/ffff/compaction/segment_000.md",
+            ".grok/agent-host/sessions/ffff/session.sqlite"} <= got  # fmt: skip
+    assert not any("gggg" in g for g in got)
+    assert "ffff" not in (meta.parent / "missing-sessions").read_text()
+    (one,) = [s for s in json.loads(meta.read_text())["seats"] if s["seat"] == "agent1"]
+    assert [(x["id"], x["file"]) for x in one["sessions"]] == [
+        ("ffff", ".grok/agent-host/projects/Users-me-repo/agent-transcripts/ffff/ffff.jsonl")]
+
+
 def test_a_recorded_link_into_a_session_folder_takes_nothing_from_beside_the_link(home, run, tmp_path):
     elsewhere = tmp_path / "elsewhere"
     (elsewhere / "x").mkdir(parents=True)
