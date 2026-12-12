@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+## agent-team 0.16.0 and issue-lanes 0.5.5
+
 - Docs: the root README, the issue-lanes README and `.env.example` now say how a finished run is saved for a refinement loop (`team done`, `~/.local/share/agent-team-runs/<lineup>/`), with the `AGENT_TEAM_SAVED` and `AGENT_TEAM_AFTER_SAVE` settings. The ending section also covers `team wake` watches and what happens when a close fails.
 - **Account and session-copy dialogs wait for the user.** An orchestrator unstuck a seat by forcing keys past cmux's dialog guard (`cmux send-key --force`) and confirmed copying that seat's session history into another account, with no yes from the user. orchestrator-loop now says such dialogs wait for the user's yes and are never answered with `send-key --force`.
 - **`team end` closes a pinned workspace.** cmux refuses to close a pinned workspace, even with `--force`, so a team whose workspace had been pinned was saved but kept running: its helpers stopped but its seats and tabs stayed up, and `end.log` said `not closed: ... protected`. `team end` and `launch/lanes --fresh` (and `--view-from` replacing its view) now unpin a workspace before closing it.
