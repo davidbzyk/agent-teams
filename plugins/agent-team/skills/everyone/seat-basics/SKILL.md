@@ -14,9 +14,9 @@ Each item here cost a seat a turn or more in an earlier run.
    zsh does not split a variable into words. `--run` takes the full run folder, never the bare run id.
 2. A refused command is not retried in another wording. Put the script in a file or use your edit tool.
    Still refused? Send the orchestrator the exact command. Moving or renaming a path the guard
-   refused to delete is a retry too: ask. In a Claude seat the permissions refuse inline `python3 -c`,
-   `python3 - <<EOF`, `sed -i` and `perl -pi`. Make an edit with the Edit tool. Write a script to a file
-   under `plans/` and run `python3 <file>`. Never retry the same command in another shell form.
+   refused to delete is a retry too: ask. When your permissions refuse inline `python3 -c`,
+   `python3 - <<EOF`, `sed -i` or `perl -pi`, make the edit with the Edit tool, or write a script to a
+   file under `plans/` and run `python3 <file>`. Never retry the same command in another shell form.
 3. A secret stays inside the script. Read it from an environment variable or the app's secret manager,
    and print only the result.
 4. A scratch database or local server is fine for testing your own work; don't ask, unless a ruling in

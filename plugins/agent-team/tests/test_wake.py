@@ -94,9 +94,7 @@ def test_a_message_that_did_not_go_is_sent_again(run, gh, monkeypatch):
     assert tried == ["orchestrator", "orchestrator"] and len(naps) == 1
 
 
-def test_a_message_still_queued_is_sent_again(run, gh, monkeypatch):
-    answers, _ = gh
-    answers.write_text((view("completed", "success") + "\n") * 3)
+def test_a_message_still_queued_is_sent_again(run, monkeypatch):
     codes = iter([team.UNSEEN, 0])
     tried: list[list[str]] = []
 
@@ -104,7 +102,6 @@ def test_a_message_still_queued_is_sent_again(run, gh, monkeypatch):
         tried.append(argv)
         return subprocess.CompletedProcess(argv, next(codes), "", "")
 
-    monkeypatch.setattr(wake, "send", lambda run, seat, text: wake.minder.send(run, seat, text, wake.SENDER, landed=True))
     monkeypatch.setattr(wake.minder.subprocess, "run", fake)
     monkeypatch.setattr(wake, "read", lambda number, repo: json.loads(view("completed", "success")))
     assert wake.watch(run, "42", "orchestrator", None, lambda s: None) == 0

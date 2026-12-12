@@ -132,6 +132,28 @@ def test_only_the_pr_of_the_ticket_a_seat_holds_now_keeps_it_going(run, monkeypa
     assert team_stop.unfinished(run, "agent2") is None  # B has no PR; A's no longer keeps it going
 
 
+@pytest.mark.parametrize(
+    "gate_seat, gate_wt, waits",
+    [("agent2", "wt", True), ("agent3", "wt", False), ("agent2", "wt-ui", False)],
+)
+def test_a_push_gate_counts_only_the_seats_own_in_its_worktree(run, monkeypatch, tmp_path, gate_seat, gate_wt, waits):
+    wt = tmp_path / "wt"
+    wt.mkdir()
+    b(run, "add", "work", "--class", "build", "--worktree", str(wt), *ORCH)
+    b(run, "take", "T1", "--seat", "agent2")
+    b(run, "put", "T1", "--pr", "7", "--seat", "agent2")
+    monkeypatch.setattr(board, "pr_checked", lambda r, t: "2 open review threads")
+    monkeypatch.setattr(holds, "left_running", lambda worktree, seat, r: [])
+
+    def output(argv: list[str]) -> str:
+        if argv[:2] == ["ps", "ax"]:
+            return f"   51 sh gate {tmp_path / gate_wt}/src {run}/scratch/{gate_seat}/gate.log\n"
+        return f"sh gate TEAM_SEAT={gate_seat} TEAM_RUN={run} HOME=/x" if argv[-1] == "51" else ""
+
+    monkeypatch.setattr(holds, "output", output)
+    assert (team_stop.unfinished(run, "agent2") is None) is waits
+
+
 def test_checks_on_a_blocked_ticket_do_not_keep_its_seat_going(run, monkeypatch):
     b(run, "add", "work", "--class", "build", *ORCH)
     b(run, "take", "T1", "--seat", "agent2")

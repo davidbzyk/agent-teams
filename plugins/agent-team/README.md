@@ -344,8 +344,8 @@ Seats run the board and the messages as `bin/board` and `bin/team`, which find a
 - `board handoff <ticket> "<state; what's left; next step>"` is shown under the ticket. `board handoff` alone prints the text for the project's "Pick up here" issue (its "What went wrong" lists each seat's checker mistakes, by kind) and names the started tickets with no handoff; `--seat <seat>` prints a seat's history. The orchestrator writes it once, at the end of the run.
 - `board note <ticket> "<why>" --spec <path>` (the orchestrator or the person) attaches a spec to a ticket already on the board; `team assign` names it in its message.
 - `team inbox <seat> --full` prints each message whole, not cut at 70 characters.
-- `team clear <seat>` refuses a seat that holds a ticket, or has one in review, with no `board handoff` since it took it; `--no-handoff "<why>"` clears it anyway and logs why.
-- `team assign` refuses class `build` or `mechanical` for a ticket whose title or spec names locking, concurrency, a race or stale reads; `--class-checked "<why>"` assigns it anyway and logs why.
+- `team clear <seat>`, and `team assign`, which clears the seat, refuse a seat that holds a ticket, or has one in review, with no `board handoff` since it took it; `--no-handoff "<why>"` clears it anyway and logs why.
+- The orchestrator's `board done` and `board put --done` refuse a QA ticket a seat has taken: only that seat's `board put --done`, a pass, closes it. A failed one is reopened for a rerun or blocked for the person.
 - `board reopen <ticket> "<why>"` sends a ticket back. Add `--defect` when the work was wrong: only that costs the grade.
 
 ### Grades, the defect-class stop and the toolkit

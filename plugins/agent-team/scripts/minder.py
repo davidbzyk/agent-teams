@@ -28,6 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import board
 import holds
 import pg
+import store
 import team
 
 EVERY = 60  # seconds between reads
@@ -191,16 +192,22 @@ def screen(run: Path, seat: str) -> tuple[str, str]:
 
 
 def quiet(run: Path) -> None:
-    """Tell the orchestrator about each seat that holds a taken ticket, is idle or gone, and has
-    written nothing on the board for QUIET seconds: a dialog may be waiting for the user. Once per
-    quiet spell, and only once the message lands."""
+    """Tell the orchestrator about each seat that holds a taken ticket of this run, is idle or gone,
+    and has written nothing on the board for QUIET seconds since it wrote or was given the ticket: a
+    dialog may be waiting for the user. Once per quiet spell, and only once the message lands."""
     events = board.read_events(run)[0]
-    held = {str(t["seat"]): tid for tid, t in board.fold(events).items() if t["state"] == "taken" and t["seat"]}
+    mine = store.store_for(run).run_id  # a Postgres board holds every run's events
+    tickets = board.run_tickets(events, mine)
+    held = {str(t["seat"]): tid for tid, t in tickets.items() if t["state"] == "taken" and t["seat"]}
     for seat, tid in held.items():
-        mine = [(i, e) for i, e in enumerate(events) if e.get("by") == seat]
-        if not mine or since(str(mine[-1][1]["ts"])) < QUIET:
+        acts = [  # what it wrote in this run, or the reassign that gave it a ticket
+            i
+            for i, e in enumerate(events)
+            if board.ours(e, mine) and (e.get("by") == seat or (e["op"] == "reassign" and str(e.get("to")) == seat))
+        ]
+        if not acts or since(str(events[acts[-1]]["ts"])) < QUIET:
             continue
-        last = mine[-1][0]
+        last = acts[-1]
         if any(e["op"] == "quiet" and e.get("for_seat") == seat and e.get("last") == last for e in events):
             continue
         try:
@@ -209,7 +216,7 @@ def quiet(run: Path) -> None:
             state, tail = "missing", ""
         if state not in ("idle", "missing"):
             continue
-        mins = int(since(str(mine[-1][1]["ts"])) // 60)
+        mins = int(since(str(events[last]["ts"])) // 60)
         text = (
             f"{seat} holds {tid} and has written nothing for {mins} min; its screen ends: {tail or '(nothing)'}."
             " Peek it; an account, sign-in or session-copy dialog needs the user's yes."

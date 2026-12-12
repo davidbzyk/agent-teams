@@ -57,6 +57,6 @@ If any of these remain unclear, apply `orchestrator-loop`, step 1. Ask only for 
 4. Measure the machine (cores, load, memory) and `team log orchestrator "measured" "<numbers>"`.
 5. Put the work on the board: `board import-epic <spec folder>`, or `board add -` per item, in priority order, with the title on stdin as `docs/trackers.md` shows (a Linear issue adds `--id <ID>`). The project's "Pick up here" issue is written at the end (`wind-down`); on a pick-up, read the last one. Record and act on recommended choices; defer only steps needing the person under `orchestrator-loop`, step 1.
 6. Check QA can run, now: open the app signed in, in a tab of cmux's browser (never the user's own), and close it. Identify any missing sign-in or test data and handle it under `orchestrator-loop`, step 1.
-7. Find the interpreter that runs the repo's tests: run one test file with it and see it reach collection. Write the command under "Tests run with" in the run's `brief.md`.
+7. Find the command that runs the repo's tests (`python -m pytest`, `pnpm test`, `go test`): run one test file with it and see it find tests. Write the command under "Tests run with" in the run's `brief.md`.
 8. `team assign <seat> <ticket>` for the first seats (skill: `orchestrator-loop`).
 9. Tell the user the board's address (`http://127.0.0.1:<the lineup's board_port>/` for a Postgres run: 8797 for `mac.json`, 8795 MacB, 8794 MacC, 8793 MacD; also the `board` tab), who has what, and what you need from them.

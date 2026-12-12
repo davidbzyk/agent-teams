@@ -1131,6 +1131,24 @@ def test_the_orchestrator_cannot_close_a_qa_ticket_its_seat_failed(run, capsys):
     assert tickets(run)["T1"]["state"] != "done"
 
 
+@pytest.mark.parametrize("in_review", [False, True])
+def test_the_orchestrator_cannot_put_a_qa_ticket_done_either(run, capsys, in_review):
+    qa_ticket(run)
+    if in_review:
+        assert b(run, "put", "T1", "FAIL: 2 of 5 filters", "--seat", "agent3") == 0
+    capsys.readouterr()
+    assert b(run, "put", "T1", "--done", "--seat", "orchestrator") == 1
+    assert "only its QA seat's board put T1 --done" in capsys.readouterr().err
+    assert tickets(run)["T1"]["state"] == ("review" if in_review else "taken")
+
+
+def test_its_qa_seat_closes_it_from_review_too(run):
+    qa_ticket(run)
+    assert b(run, "put", "T1", "first pass", "--seat", "agent3") == 0
+    assert b(run, "put", "T1", "--done", "--seat", "agent3") == 0
+    assert tickets(run)["T1"]["state"] == "done"
+
+
 def test_its_qa_seats_pass_closes_it(run):
     qa_ticket(run)
     assert b(run, "put", "T1", "--done", "--seat", "agent3") == 0

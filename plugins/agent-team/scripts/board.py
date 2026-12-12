@@ -1870,6 +1870,8 @@ def cmd_put(run: Path, args: argparse.Namespace) -> int:
 
     held = ticket(tickets_now(run), args.id)
     up = not in_review(held)  # before the checks below, which hold the ticket's seat
+    if args.done:
+        qa_closes(seat, held)
     must_be_down(run, seat, held)
     if args.done:
         must_have_run(run, seat, held, args.pr or held["pr"])
@@ -1883,6 +1885,8 @@ def cmd_put(run: Path, args: argparse.Namespace) -> int:
 
     def build(tickets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
         t = ticket(tickets, args.id)
+        if args.done:
+            qa_closes(seat, t)
         if in_review(t):
             if args.done:
                 return [event(seat, "done", t["id"], text=text, pr=args.pr)]
@@ -1971,7 +1975,7 @@ def cmd_done(run: Path, args: argparse.Namespace) -> int:
         if t["state"] == "done":
             raise Refused(f"{t['id']} is already done")
         owner_or_chief(seat, t, "close it")
-        qa_passed(run, seat, t)
+        qa_closes(seat, t)
         return [event(seat, "done", t["id"], text=text)]
 
     change(run, build)
@@ -1979,13 +1983,10 @@ def cmd_done(run: Path, args: argparse.Namespace) -> int:
     return 0
 
 
-def qa_passed(run: Path, seat: str, t: dict[str, Any]) -> None:
-    """Refused when the orchestrator closes a QA ticket a seat has taken that its QA seat did not
-    pass: only that seat's `board put --done` closes it."""
-    if t["class"] != "qa" or not t["owner"] or seat != "orchestrator":
-        return
-    last = [e for e in read_events(run)[0] if str(e["id"]) == t["id"]][-1]
-    if last["op"] == "put" and last.get("done") and last.get("by") == t["owner"]:
+def qa_closes(seat: str, t: dict[str, Any]) -> None:
+    """Refused when the orchestrator closes a QA ticket a seat has taken: only that seat's
+    `board put --done` (a pass) closes it."""
+    if t["class"] != "qa" or not t["owner"] or seat != "orchestrator" or seat == t["owner"]:
         return
     raise Refused(
         f"{t['id']} is a QA ticket: only its QA seat's board put {t['id']} --done (a pass) closes it."

@@ -4,7 +4,7 @@
   team.py [--run RUN_DIR] roster [--json]
   team.py [--run RUN_DIR] status
   team.py [--run RUN_DIR] send TAB MESSAGE|- [--from NAME] [--force] [--log EVENT [--pr N]]
-  team.py [--run RUN_DIR] assign TAB TICKET [--outside-merged] [--from NAME] [--class-checked WHY]
+  team.py [--run RUN_DIR] assign TAB TICKET [--outside-merged] [--from NAME] [--no-handoff WHY]
   team.py [--run RUN_DIR] clear TAB [--force] [--no-handoff WHY]
   team.py [--run RUN_DIR] peek TAB [-n N]
   team.py [--run RUN_DIR] inbox [TAB] [-n N] [--full]
@@ -66,10 +66,9 @@ assign gives a seat a ticket: it makes `board.py take`'s checks, prints the tick
 beside the seat's rung, clears the seat, and sends one message naming who is asking, the brief, the
 ticket (its full title, class, repo and base, and its spec), its skills (skills/roles.toml) and the
 seat's mistakes still unanswered, which the clear wiped from its context. The seat takes the ticket
-itself. A ticket with no class, a refused check or a busy seat sends nothing, and neither does a
-build or mechanical ticket whose title or spec names locking, concurrency, a race or stale reads,
-unless --class-checked gives the logbook a reason. clear refuses a seat that holds a ticket, or has
-one in review, with no `board handoff` since it took it, unless --no-handoff gives the logbook a reason.
+itself. A ticket with no class, a refused check or a busy seat sends nothing. clear, and so assign,
+refuses a seat that holds a ticket, or has one in review, with no `board handoff` since it took it,
+unless --no-handoff gives the logbook a reason.
 
 send --log EVENT also writes the message's logbook row, under the sender's name; a message that is
 not sent is not logged, and a row that could not be written stops the send.
@@ -983,15 +982,6 @@ def cmd_assign(
         raise TeamError(str(e))
     if not t["class"]:  # its class sets the rung and the skills, so a seat gets the right ones
         raise Refused(f"{t['id']} has no class: `board note {t['id']} \"<why>\" --class <class>` first")
-    if t["class"] in ("build", "mechanical") and (word := concurrency(t)):
-        if not args.class_checked:
-            raise Refused(
-                f'{t["id"]} names {word}: set its class to hard or database first (board note {t["id"]} "<why>"'
-                ' --class hard), or pass --class-checked "<why>"'
-            )
-        detail = f"{t['id']} kept class {t['class']}: {' '.join(args.class_checked.split())}"
-        check_log(run, "orchestrator", "class checked", detail, None)
-        write_log(run, "orchestrator", "class checked", detail, None)
     need, has = board.class_rung(run, t["class"]), board.seat_rung(run, agent.tab)
     print(
         f"{t['id']}: {t['class']} class, rung {need or 'any'};"
@@ -1023,23 +1013,7 @@ def cmd_assign(
     return cmd_send(roster, args, sleep)
 
 
-CONCURRENCY = re.compile(r"\b(lock|locking|concurren\w*|race|deadlock|stale read)", re.I)
-
-
-def concurrency(t: dict[str, Any]) -> str | None:
-    """The word in ticket `t`'s title or spec (its own, or plans/issues/<ID>.md) that names
-    concurrency work, which `build` gets wrong; None when there is none."""
-    text = str(t["title"])
-    for spec in (t.get("spec"), f"plans/issues/{t['id']}.md"):
-        try:
-            text += "\n" + Path(spec).read_text() if spec else ""
-        except (OSError, UnicodeDecodeError):
-            pass
-    m = CONCURRENCY.search(text)
-    return m.group(1) if m else None
-
-
-def wants_handoff(run: Path, tab: str, args: argparse.Namespace) -> None:
+def wants_handoff(run: Path, tab: str, why: str | None) -> None:
     """Refused when `tab` holds a ticket, or has one in review, with no `board handoff` since it last
     took it: a clear loses what it knew. --no-handoff, with its reason in the logbook, passes."""
     import board  # it imports this module
@@ -1052,8 +1026,8 @@ def wants_handoff(run: Path, tab: str, args: argparse.Namespace) -> None:
         ops = [e["op"] for e in events if str(e["id"]) == t["id"] and e["op"] in ("take", "reassign", "handoff")]
         if not ops or ops[-1] == "handoff":
             continue
-        if args.no_handoff:
-            detail = f"cleared {tab} with no handoff of {t['id']}: {' '.join(args.no_handoff.split())}"
+        if why:
+            detail = f"cleared {tab} with no handoff of {t['id']}: {' '.join(why.split())}"
             check_log(run, "orchestrator", "no handoff", detail, None)
             write_log(run, "orchestrator", "no handoff", detail, None)
             return
@@ -1123,6 +1097,7 @@ def cmd_clear(
             f"{agent.tab}: no clear command known for harness {agent.harness!r}"
         )
     tmux.guard(agent)
+    wants_handoff(Path(args.run), agent.tab, args.no_handoff)  # assign clears through here too
     with pane_lock(Path(args.run), agent.tab):
         check_pane(tmux, agent, args.force)
         empty_input(tmux, agent)
@@ -1646,9 +1621,7 @@ def build_parser() -> argparse.ArgumentParser:
     a.add_argument("id", metavar="TICKET")
     a.add_argument("--outside-merged", action="store_true", help="its outside PRs merged")
     a.add_argument("--from", dest="sender", metavar="NAME", help="who is asking")
-    a.add_argument(
-        "--class-checked", metavar="WHY", help="keep class build for a ticket that names concurrency, and why"
-    )
+    a.add_argument("--no-handoff", metavar="WHY", help="clear a seat with no handoff since its last take, and why")
     c = command("clear", "send the harness's clear command to a tab")
     c.add_argument("tab")
     c.add_argument(
@@ -1758,7 +1731,6 @@ def main(
         if args.cmd == "assign":
             return cmd_assign(roster, args, sleep)
         if args.cmd == "clear":
-            wants_handoff(run, args.tab, args)
             return cmd_clear(roster, args, sleep)
         handlers = {
             "roster": cmd_roster,

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import signal
 import sys
 from pathlib import Path
@@ -44,10 +45,12 @@ def late(*_: object) -> None:
 
 def pushing(worktree: str, seat: str, run: Path) -> bool:
     """Whether a `git push` that `seat` started (its TEAM_SEAT and TEAM_RUN) runs in `worktree` now,
-    or its push gate still does (a process whose command line names both the worktree and the run)."""
+    or its push gate still does (a process `seat` started whose command line names the worktree and
+    the run)."""
     root = Path(worktree).resolve()
     procs = [line.split(None, 1) for line in holds.output(["ps", "ax", "-o", "pid=,command="]).splitlines()]
-    if any(len(p) == 2 and str(root) in p[1] and str(run) in p[1] for p in procs):
+    gates = [p[0] for p in procs if len(p) == 2 and names(p[1], root) and names(p[1], run)]
+    if any(holds.started_by(pid, seat, run) for pid in gates):
         return True
     pids = [p[0] for p in procs if len(p) == 2 and Path(p[1].split()[0]).name == "git" and git(p[1].split())[0][:1] == ["push"]]
     if not pids:
@@ -59,6 +62,11 @@ def pushing(worktree: str, seat: str, run: Path) -> bool:
         elif line[:1] == "n" and Path(line[1:]).is_relative_to(root) and holds.started_by(pid, seat, run):
             return True
     return False
+
+
+def names(command: str, path: Path) -> bool:
+    """Whether `command` names `path` whole, or a path inside it: not a longer name it only starts."""
+    return re.search(re.escape(str(path)) + r"""(?![^/\s'"])""", command) is not None
 
 
 def blocked(events: list[dict], tid: str) -> bool:

@@ -1324,14 +1324,17 @@ def test_clear_wants_a_handoff_from_a_seat_holding_a_ticket(env, capsys, ticket)
     assert "it is stuck at a dialog" in (env.run / "logbook.md").read_text()
 
 
-def test_assign_refuses_build_for_concurrency_work(env, capsys, ticket):
+def test_assign_wants_a_handoff_for_the_seats_ticket_in_review(env, capsys, ticket):
     (env.run / "logbook.md").write_text("")
-    assert ticket("add", "fix stale reads and request ordering", "--class", "build") == 0
-    assert team(env, "assign", "agent1", "T1") == 1
-    assert "T1 names stale read: set its class to hard" in capsys.readouterr().err
+    assert ticket("add", "fix the page", "--class", "build") == 0
+    assert ticket("add", "fix the form", "--class", "build") == 0
+    assert ticket("--seat", "agent1", "take", "T1") == 0
+    assert ticket("--seat", "agent1", "put", "T1", "--pr", "5") == 0
+    assert team(env, "assign", "agent1", "T2") == 1
+    assert 'run board handoff T1 "<state; next>" first' in capsys.readouterr().err
     assert keys(env) == []
-    assert team(env, "assign", "agent1", "T1", "--class-checked", "ui only") == 0
-    assert "ui only" in (env.run / "logbook.md").read_text()
+    assert team(env, "assign", "agent1", "T2", "--no-handoff", "its PR merged") == 0
+    assert "its PR merged" in (env.run / "logbook.md").read_text()
 
 
 CODEX_IDLE = "output\n\n› \n  gpt-6.2-sol high · Ready · /x\n"

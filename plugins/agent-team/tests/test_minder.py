@@ -135,3 +135,22 @@ def test_a_third_repeat_asks_the_orchestrator_to_hold_the_seat(run, monkeypatch)
 
 def test_a_second_repeat_does_not(run, monkeypatch):
     assert "Third time or more" not in leads(run, monkeypatch, 2)
+
+
+def test_a_seat_given_its_ticket_by_reassign_is_reported(run, screen, sent):
+    out, _ = sent
+    add = board.event("orchestrator", "add", "T1", title="a ticket")
+    given = board.event("orchestrator", "reassign", "T1", to="agent1") | {"ts": ago(31)}
+    board_with(run, add, given)
+    minder.quiet(run)
+    assert len(out) == 1 and "agent1 holds T1" in out[0][1]
+
+
+def test_a_ticket_an_earlier_run_left_is_not_reported(run, screen, sent, monkeypatch):
+    out, _ = sent
+    add = board.event("orchestrator", "add", "T1", title="a ticket") | {"run_id": "before"}
+    take = board.event("agent1", "take", "T1") | {"ts": ago(31), "run_id": "before"}
+    board_with(run, add, take)
+    monkeypatch.setattr(minder.store.FileStore, "run_id", "now")
+    minder.quiet(run)
+    assert out == []

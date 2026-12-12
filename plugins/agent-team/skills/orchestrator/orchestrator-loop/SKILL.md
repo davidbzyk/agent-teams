@@ -79,8 +79,8 @@ At every wake, also:
 By rung, then by card (`docs/tiering.md`). Never give a seat a class it has an F in while a better one is
 free. Nothing is planned before the research it needs is back. A seat's own PR comes first, and so does one
 nobody is on: `board reassign` it, or block it. Set the ticket's class first: a ticket that says find,
-diagnose or root cause, or names concurrency, locking, a race or stale reads, is `hard` (`team assign`
-refuses `build` for one). `team assign` checks what `board take` would,
+diagnose or root cause, or names concurrency, locking, a race or stale reads, is `hard`: that call is
+yours, from its title and spec. `team assign` checks what `board take` would,
 prints the class and the rung, refuses a ticket with no class, clears the seat and sends it everything it
 needs in one message. After a clear, that message lists the seat's unanswered marks and any gate you gave
 it.
