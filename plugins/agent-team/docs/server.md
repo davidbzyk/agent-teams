@@ -111,6 +111,23 @@ AGENT_TEAM_SERVER_LINEUP=~/Projects/agent-teams/plugins/agent-team/lineups/serve
 
 Copy `server-b.json` and rename it for what the team does (`lineup`, `sessions`, `workspace`). Give it its own roster file if the two teams should not share models. Size the two rosters together against the machine: two teams run twice the agents.
 
+### Server B with a Neon orchestrator
+
+`lineups/server-b-neon.json` is server B with its roster's `neon` seat (Gemini Neon on `agy`, at high effort) as the orchestrator, by `"orchestrator": "neon"`, as MacC is on the Mac. Its `"orchestrator_env"` has agy compact the orchestrator's conversation at 800k tokens. It is the same team as `server-b.json`: the same `lineup` (so the same run folders, record, report cards and `skills/server-b/` manual), tmux sessions, board port and workspace. Start it in place of `server-b.json`, never beside it: end server B's seats first ([Stop](#stop)), since the launcher starts only the seats that are missing.
+
+```
+AGENT_TEAM_SERVER_LINEUP=$PWD/lineups/server-b-neon.json launch/server ~/Projects/datasets-repo
+AGENT_TEAM_SERVER_LINEUP=~/Projects/agent-teams/plugins/agent-team/lineups/server-b-neon.json launch/server-from-mac --directory ~/Projects/datasets-repo
+```
+
+`agy` has no `/agent-team:start-backlog` (the plugin's [README](../README.md) says why), so give the orchestrator the command's file as its first message, with `<plugin>` as the plugin folder's absolute path on the server:
+
+```
+Read <plugin>/commands/start-backlog.md and follow it as the orchestrator. <plugin> is the plugin folder. My message: <what you would give /agent-team:start-backlog>
+```
+
+The `neon` seat is also a seat of the team (`agent9`), as on server B.
+
 ## Kick off the work
 
 In the orchestrator seat:

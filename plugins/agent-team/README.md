@@ -211,6 +211,7 @@ Each setup reads a lineup, and the lineup names a roster:
 | MacD | `lineups/mac-d.json`, through `$AGENT_TEAM_MAC_LINEUP` | `lineups/mac-roster.json`, with its `astra` seat as the orchestrator |
 | Linux server | `lineups/server.json` (or `$AGENT_TEAM_SERVER_LINEUP`) | `lineups/server-roster.json` |
 | Linux server B | `lineups/server-b.json`, through `$AGENT_TEAM_SERVER_LINEUP` | `lineups/server-roster.json` |
+| Linux server B, Neon orchestrator | `lineups/server-b-neon.json`, through `$AGENT_TEAM_SERVER_LINEUP`, in place of `server-b.json` ([docs/server.md](docs/server.md#server-b-with-a-neon-orchestrator)) | `lineups/server-roster.json`, with its `neon` seat as the orchestrator |
 | Issue lanes | `../issue-lanes/lineups/lanes.json` | `../issue-lanes/lineups/lanes-roster.json` |
 | Alert triage | `lineups/alert-triage.json` | none: it lists its own `agents` |
 
