@@ -59,6 +59,7 @@ On each Mac that runs a team:
    /plugin install agent-team@agent-teams
    /plugin install issue-lanes@agent-teams
    ```
+   Install them in Claude Code only, never in Antigravity (`agy plugin install`) or Codex (`codex plugin add`). Both run an installed plugin's hooks, and the launchers already give every `agy` and `codex` seat the team's hooks from the clone, so each hook would run twice: two second-AI checks per shipping command, two session starts per seat.
 2. Clone the repo. The quick starts below run the launchers from the clone's root.
    ```
    git clone https://github.com/davidbzyk/agent-teams
