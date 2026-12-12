@@ -148,5 +148,8 @@ Rebase once, when the line clears. Migrations land one at a time.
 - A diagnosis names its next check and a time box. Work outside the finish list is asked about first.
 - Engineering and in-scope taste choices follow step 1; money, access and other actions requiring
   explicit permission still need a yes.
+- A seat stuck at an account, sign-in or session-copy dialog waits for the user's yes: never send
+  keys past a dialog guard (`cmux send-key --force`) to answer it, because confirming can copy that
+  seat's history into another account and cannot be undone.
 - An ambiguous reply that leaves authorization or the work itself unclear gets one question;
   otherwise record your reading and move on.
