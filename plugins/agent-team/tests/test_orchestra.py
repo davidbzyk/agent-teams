@@ -480,6 +480,15 @@ def test_a_tab_whose_command_disagreed_with_its_reasoning_is_refused_by_its_comm
 
 
 
+def test_each_shipped_mac_team_has_its_own_board_port_database_and_workspace():
+    teams = [orchestra.lineup_options(p, p.read_bytes()) | json.loads(p.read_text())
+             for p in sorted(LINEUP.parent.glob("mac*.json")) if p.name != "mac-roster.json"]
+    assert len(teams) >= 4
+    for key in ("board_port", "store", "workspace"):
+        values = [t[key] for t in teams]
+        assert len(set(values)) == len(values), f"two Mac teams share a {key}: {values}"
+
+
 def test_a_lineup_can_name_a_roster_seat_as_its_orchestrator(env, capsys):
     mac = json.loads(env["lineup"].read_text())
     path = env["tmp"] / "mac-c.json"

@@ -3,6 +3,7 @@
   "host": "this Mac: tabs of the cmux app (launch/mac, orchestra.py up)",
   "roster": "mac-roster.json",
   "seat": "agent",
+  "without": ["astra"],
   "workspace": "Mac Orchestra",
   "store": "postgresql:///agent_team",
   "board_port": 8797,

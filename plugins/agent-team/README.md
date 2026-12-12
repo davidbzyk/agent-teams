@@ -120,6 +120,18 @@ Read <plugin>/commands/start-team.md and follow it as the orchestrator. <plugin>
 
 The Neon seat on the roster is also a seat of this team (`agent9`); leave it out with `"without": ["neon"]` in the lineup.
 
+### A Mac team with an Astra orchestrator (MacD)
+
+`lineups/mac-d.json` is a fourth Mac team: the same roster, with its `astra` seat (GPT-6.3 Astra on `codex`, at high effort) as the orchestrator, by the lineup's `"orchestrator": "astra"`. It has its own `Mac D` workspace, database (`agent_team_d`) and board on `http://127.0.0.1:8793/`. The other Mac teams leave the `astra` seat out with `"without": ["astra"]`. Start it as MacC, with `lineups/mac-d.json`:
+
+```
+AGENT_TEAM_MAC_LINEUP=lineups/mac-d.json launch/mac --setup-db                     # once: its database
+AGENT_TEAM_MAC_LINEUP=lineups/mac-d.json launch/mac --dry-run ~/Projects/my-repo
+AGENT_TEAM_MAC_LINEUP=lineups/mac-d.json launch/mac ~/Projects/my-repo
+```
+
+`codex` loads no Claude Code plugin either, so give it the same first message as MacC's orchestrator. The Astra seat is also a builder seat of this team (`agent5`).
+
 ### Linux server, viewed from the Mac
 
 On the server, once, with the clone at `~/Projects/agent-teams`:
@@ -194,6 +206,7 @@ Each setup reads a lineup, and the lineup names a roster:
 | Mac | `lineups/mac.json` (or `$AGENT_TEAM_MAC_LINEUP`) | `lineups/mac-roster.json` |
 | MacB | `lineups/mac-b.json`, through `$AGENT_TEAM_MAC_LINEUP` | `lineups/mac-roster.json` |
 | MacC | `lineups/mac-c.json`, through `$AGENT_TEAM_MAC_LINEUP` | `lineups/mac-roster.json`, with its `neon` seat as the orchestrator |
+| MacD | `lineups/mac-d.json`, through `$AGENT_TEAM_MAC_LINEUP` | `lineups/mac-roster.json`, with its `astra` seat as the orchestrator |
 | Linux server | `lineups/server.json` (or `$AGENT_TEAM_SERVER_LINEUP`) | `lineups/server-roster.json` |
 | Linux server B | `lineups/server-b.json`, through `$AGENT_TEAM_SERVER_LINEUP` | `lineups/server-roster.json` |
 | Issue lanes | `../issue-lanes/lineups/lanes.json` | `../issue-lanes/lineups/lanes-roster.json` |
