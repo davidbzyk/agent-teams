@@ -785,6 +785,16 @@ def test_on_the_seats_mac_a_seat_never_types_into_its_own_terminal(
     assert not [c for c in tui_calls(env) if c[2:3] == ["write"]]
 
 
+def test_a_team_wake_message_reaches_the_tab_that_started_the_watch(env, capsys, monkeypatch):
+    import wake
+
+    tui(env, monkeypatch)
+    monkeypatch.setenv("CMUX_TUI_TERMINAL_ID", "term_1")  # the watch keeps the environment of opus1's tab
+    team(env, "send", "opus1", "Deploy run 42 has ended: success.", "--from", wake.SENDER)
+    assert "your own terminal" not in capsys.readouterr().err
+    assert [c for c in tui_calls(env) if c[2:3] == ["write"]]
+
+
 def test_clear_refuses_a_busy_seat_and_a_drafted_prompt(env, capsys):
     screen(env, "surface:2", BUSY)
     assert team(env, "clear", "opus1") == 1

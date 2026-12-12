@@ -437,7 +437,7 @@ To stop a team yourself: close the `Mac Orchestra` workspace. For the lanes, clo
 | `scripts/minder.py` | tells seats the mistakes the second AI called out, and the orchestrator about servers left running |
 | `scripts/team.py` | the seats: roster, status, assign, send, clear, peek, inbox, log, ledger, done, end, wake |
 | `scripts/ending.py` | how a team ends: `team done` and `team end`, and the saved run |
-| `scripts/wake.py` | `team wake <run number>`: a watch on its own reads a GitHub Actions run the PR queue does not (a release, a deploy) once a minute, and messages the seat that asked when it ends |
+| `scripts/wake.py` | `team wake <run number>`: a watch on its own reads a GitHub Actions run the PR queue does not (a release, a deploy) once a minute, and messages the seat that asked when it ends, sending again until it goes; `team end` stops it |
 | `scripts/epic.py` | an epic's specs: list, check, questions, status |
 | `scripts/board_server.py` | the live board and its comment box |
 | `scripts/store.py`, `scripts/pg.py`, `scripts/teamrun.py` | the record in files or Postgres, schema migrations, server runs |

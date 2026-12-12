@@ -12,6 +12,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 import board
+import ending
 import team
 import wake
 from test_board_rules import run  # noqa: F401  (run is a fixture)
@@ -58,15 +59,48 @@ def test_a_watch_stops_without_a_word_once_the_team_has_ended(run, gh):
 
 def test_only_a_run_number_is_watched(run, gh):
     with pytest.raises(team.TeamError):
-        wake.cmd_wake(run, "42; rm -rf ~", None, False, None)
+        wake.cmd_wake(run, "42; rm -rf ~", None)
+
+
+def started_watch(run, monkeypatch, seat="agent3"):
+    """The argv and options `team wake` starts its watch with."""
+    started: list[tuple[list[str], dict]] = []
+    with monkeypatch.context() as m:
+        m.setenv("TEAM_SEAT", seat)
+        m.setattr(subprocess, "Popen", lambda argv, **kw: started.append((argv, kw)))
+        assert team.main(["--run", str(run), "wake", "42", "--repo", "owner/repo"]) == 0
+    return started[0]
 
 
 def test_wake_returns_at_once_and_leaves_the_watch_running_on_its_own(run, gh, monkeypatch):
-    monkeypatch.setenv("TEAM_SEAT", "agent3")
-    started: list[tuple[list[str], dict]] = []
-    monkeypatch.setattr(subprocess, "Popen", lambda argv, **kw: started.append((argv, kw)))
-    assert wake.cmd_wake(run, "42", "owner/repo", False, None) == 0
-    argv, kw = started[0]
+    answers, sent = gh
+    answers.write_text(view("completed", "success") + "\n")
+    argv, kw = started_watch(run, monkeypatch)
     assert kw["start_new_session"] is True  # closing the seat's tab does not end it
-    assert argv[argv.index("--to") + 1] == "agent3" and "--watch" in argv
-    assert argv[argv.index("--repo") + 1] == "owner/repo"
+    assert wake.main(argv[2:]) == 0  # what was started, run here: it tells the seat that asked
+    assert [seat for seat, _ in sent] == ["agent3"]
+    assert "--repo owner/repo" in (gh[0].parent / "gh.log").read_text()
+
+
+def test_a_message_that_did_not_go_is_sent_again(run, gh, monkeypatch):
+    answers, _ = gh
+    answers.write_text((view("completed", "success") + "\n") * 3)
+    went = iter([False, True])
+    tried: list[str] = []
+    monkeypatch.setattr(wake, "send", lambda run, seat, text: tried.append(seat) or next(went))
+    naps: list[float] = []
+    assert wake.watch(run, "42", "orchestrator", None, naps.append) == 0
+    assert tried == ["orchestrator", "orchestrator"] and len(naps) == 1
+
+
+def test_team_end_stops_a_watch_this_run_started(run, gh, monkeypatch, tmp_path):
+    argv, _ = started_watch(run, monkeypatch)
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")  # the real ps
+    stand_in = tmp_path / Path(argv[1]).name  # the watch's own file name, asleep
+    stand_in.write_text("import time\ntime.sleep(30)\n")
+    watch = subprocess.Popen([sys.executable, str(stand_in), *argv[2:]])
+    try:
+        assert watch.pid in ending.helpers(run.resolve())
+    finally:
+        watch.kill()
+        watch.wait()

@@ -216,7 +216,7 @@ LOG_EVENT = re.compile(r"^[A-Za-z][\w -]{0,40}$")  # what LOG_EVENT_RULE says
 TEMPLATE_DIR = Path(__file__).resolve().parents[1] / "templates" / "team-run"
 
 
-HELPERS = ("minder", "checker", "pr-queue")  # the run's scripts: they record events and are no seat
+HELPERS = ("minder", "checker", "pr-queue", "github")  # the run's scripts (github: team wake): no seat
 UNSEEN = 3  # send's exit code for a message that went and was not seen to land
 PARKED = 4  # send's exit code for a message left in a file under msgs/: not sent, so callers try again
 
@@ -1623,8 +1623,6 @@ def build_parser() -> argparse.ArgumentParser:
     w = command("wake", "be told when a GitHub Actions run (a release, a deploy) ends, by a watch on its own")
     w.add_argument("number", help="the run's number, as `gh run list` gives it")
     w.add_argument("--repo", help="OWNER/REPO, when not the repo of the current folder")
-    w.add_argument("--to", help=argparse.SUPPRESS)
-    w.add_argument("--watch", action="store_true", help=argparse.SUPPRESS)
     t = command("tally", "per tab and per step numbers from ledger.jsonl")
     t.add_argument("--round", type=int)
     t.add_argument("--json", action="store_true")
@@ -1690,7 +1688,7 @@ def main(
         if args.cmd == "wake":
             import wake  # it uses this module
 
-            return wake.cmd_wake(run.resolve(), args.number, args.repo, args.watch, args.to)
+            return wake.cmd_wake(run.resolve(), args.number, args.repo)
         if args.cmd == "tally":
             return cmd_tally(run, args)
         if args.cmd == "log":
