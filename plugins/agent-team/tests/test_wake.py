@@ -35,8 +35,9 @@ def gh(tmp_path, monkeypatch):
     return answers, sent
 
 
-def view(status: str, conclusion: str = "") -> str:
-    return json.dumps({"status": status, "conclusion": conclusion, "workflowName": "Deploy", "url": "https://x/runs/42"})
+def view(status: str, conclusion: str = "", jobs: list | None = None) -> str:
+    got = {"status": status, "conclusion": conclusion, "workflowName": "Deploy", "url": "https://x/runs/42"}
+    return json.dumps(got | ({"jobs": jobs} if jobs else {}))
 
 
 def test_the_seat_is_told_once_the_run_ends_and_not_before(run, gh):
@@ -91,6 +92,31 @@ def test_a_message_that_did_not_go_is_sent_again(run, gh, monkeypatch):
     naps: list[float] = []
     assert wake.watch(run, "42", "orchestrator", None, naps.append) == 0
     assert tried == ["orchestrator", "orchestrator"] and len(naps) == 1
+
+
+def test_a_message_still_queued_is_sent_again(run, gh, monkeypatch):
+    answers, _ = gh
+    answers.write_text((view("completed", "success") + "\n") * 3)
+    codes = iter([team.UNSEEN, 0])
+    tried: list[list[str]] = []
+
+    def fake(argv, **kw):
+        tried.append(argv)
+        return subprocess.CompletedProcess(argv, next(codes), "", "")
+
+    monkeypatch.setattr(wake, "send", lambda run, seat, text: wake.minder.send(run, seat, text, wake.SENDER, landed=True))
+    monkeypatch.setattr(wake.minder.subprocess, "run", fake)
+    monkeypatch.setattr(wake, "read", lambda number, repo: json.loads(view("completed", "success")))
+    assert wake.watch(run, "42", "orchestrator", None, lambda s: None) == 0
+    assert len(tried) == 2
+
+
+def test_the_message_names_each_jobs_conclusion(run, gh):
+    answers, sent = gh
+    jobs = [{"name": "apply", "conclusion": "success"}, {"name": "gateway", "conclusion": "failure"}]
+    answers.write_text(view("completed", "failure", jobs) + "\n")
+    assert wake.watch(run, "42", "orchestrator", None, lambda s: None) == 0
+    assert "apply: success" in sent[0][1] and "gateway: failure" in sent[0][1]
 
 
 def test_team_end_stops_a_watch_this_run_started(run, gh, monkeypatch, tmp_path):

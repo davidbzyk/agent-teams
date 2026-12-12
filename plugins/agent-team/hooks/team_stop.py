@@ -5,11 +5,17 @@ It starts the second AI on what the seat just did (scripts/checker.py), which th
 for. And it keeps the seat going, once a turn, while the open PR of the ticket it holds now needs work
 (the one it has taken, else one it put in review; unless a push of its own runs there, whose pre-push
 hook is still on it), a server it started for
-a ticket in review still runs, or it has not answered a mistake. A held seat may always stop.
+a ticket in review still runs, or it has not answered a mistake; the same list keeps it going once,
+not at every stop. A held seat may always stop. Checks on a ticket with an open `board block` are
+the orchestrator's ruling, not the seat's work.
+
+With --failure (the StopFailure hook: a turn ended on an account, auth or API error) it tells the
+orchestrator which seat stopped and why, and never keeps the seat going.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import signal
 import sys
@@ -18,6 +24,7 @@ from pathlib import Path
 import calls
 import board
 import holds
+import minder
 import pg
 import team_start
 from team_after import check
@@ -36,18 +43,50 @@ def late(*_: object) -> None:
 
 
 def pushing(worktree: str, seat: str, run: Path) -> bool:
-    """Whether a `git push` that `seat` started (its TEAM_SEAT and TEAM_RUN) runs in `worktree` now."""
-    procs = (line.split(None, 1) for line in holds.output(["ps", "ax", "-o", "pid=,command="]).splitlines())
+    """Whether a `git push` that `seat` started (its TEAM_SEAT and TEAM_RUN) runs in `worktree` now,
+    or its push gate still does (a process whose command line names both the worktree and the run)."""
+    root = Path(worktree).resolve()
+    procs = [line.split(None, 1) for line in holds.output(["ps", "ax", "-o", "pid=,command="]).splitlines()]
+    if any(len(p) == 2 and str(root) in p[1] and str(run) in p[1] for p in procs):
+        return True
     pids = [p[0] for p in procs if len(p) == 2 and Path(p[1].split()[0]).name == "git" and git(p[1].split())[0][:1] == ["push"]]
     if not pids:
         return False
-    pid, root = "", Path(worktree).resolve()
+    pid = ""
     for line in holds.output(["lsof", "-w", "-a", "-d", "cwd", "-p", ",".join(pids), "-Fpn"]).splitlines():
         if line[:1] == "p":
             pid = line[1:]
         elif line[:1] == "n" and Path(line[1:]).is_relative_to(root) and holds.started_by(pid, seat, run):
             return True
     return False
+
+
+def blocked(events: list[dict], tid: str) -> bool:
+    """Whether ticket `tid` has a `board block` since it was last taken or reopened."""
+    last = [e["op"] for e in events if str(e["id"]) == tid and e["op"] in ("take", "reopen", "block")]
+    return bool(last) and last[-1] == "block"
+
+
+def failed(seat: str, run: Path) -> int:
+    """Tell the orchestrator that `seat`'s turn ended on an error; it does not go on by itself."""
+    try:
+        raw = json.load(sys.stdin)
+    except ValueError:
+        raw = {}
+    raw = raw if isinstance(raw, dict) else {}
+    kind = str(raw.get("error") or raw.get("error_type") or "error")
+    said = str(raw.get("error_details") or raw.get("error_message") or raw.get("last_assistant_message") or "")
+    if seat == "orchestrator":
+        return 0
+    text = (
+        f"{seat} stopped on an error: {kind}: {' '.join(said.split())[:200]}. It will not continue by itself;"
+        " if it is an account or sign-in prompt, ask the user."
+    )
+    try:
+        minder.send(run, "orchestrator", text, "minder", landed=True)
+    except OSError:
+        pass
+    return 0
 
 
 def unfinished(run: Path, seat: str) -> str | None:
@@ -67,7 +106,7 @@ def unfinished(run: Path, seat: str) -> str | None:
     ]
     taken = any(t["state"] == "taken" for t in mine)  # once it holds a new ticket, an earlier PR is not its
     for t in mine:
-        held = t["state"] == "taken" or not taken
+        held = (t["state"] == "taken" or not taken) and not blocked(events, t["id"])
         mid_push = board.workdir(t) and pushing(t["worktree"], seat, run)  # its pre-push hook is on it
         if held and t["pr"] and board.unmerged(t) and not mid_push and (needs := board.pr_checked(run, t)):
             todo.append(f"PR {t['pr']} ({t['id']}) has {needs}")
@@ -78,8 +117,10 @@ def unfinished(run: Path, seat: str) -> str | None:
 
 
 def main() -> int:
-    call = calls.read()
     run, seat = os.environ.get("TEAM_RUN"), os.environ.get("TEAM_SEAT")
+    if "--failure" in sys.argv[1:]:
+        return failed(seat, Path(run)) if run and seat else 0
+    call = calls.read()
     if call is None or not run or not seat:
         return 0
     os.environ.setdefault("BOARD_LOCK_WAIT", "10")  # inside the hook's own time limit
@@ -94,8 +135,20 @@ def main() -> int:
         return 0
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0)
+    last = Path(run) / "locks" / f"stop-{seat}.last"
     if not todo:
+        last.unlink(missing_ok=True)
         return 0
+    try:
+        if last.read_text() == todo:  # said once already: the seat chose to stop on it
+            return 0
+    except OSError:
+        pass
+    try:
+        last.parent.mkdir(exist_ok=True)
+        last.write_text(todo)
+    except OSError:
+        pass
     return calls.keep_going(call, f"Not finished: {todo}. Do it now. If you are waiting for an answer, say whose, and stop.")
 
 

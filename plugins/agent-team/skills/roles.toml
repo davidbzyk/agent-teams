@@ -9,10 +9,13 @@ builder = ["builder/review-findings"]
 database = ["builder/review-findings", "builder/database-work"]
 qa = ["qa/live-qa"]
 research = ["research/research-brief"]
+mechanical = []
 
 # Step class (team.toml) to worker. A class not listed is a builder's.
 [classes]
 database = "database"
+mechanical = "mechanical"
 qa = "qa"
 research = "research"
+review = "research"
 triage = "research"

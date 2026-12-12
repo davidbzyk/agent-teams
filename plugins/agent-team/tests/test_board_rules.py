@@ -1113,3 +1113,31 @@ def test_an_answer_leaves_a_hold_given_while_it_was_written(run, monkeypatch):
     monkeypatch.setattr(board, "change", racing)
     assert b(run, "answer", "1", "ran them, 12 pass", "--seat", "agent2") == 0
     assert held(run) == {"agent2": ["stop"]}
+
+
+def qa_ticket(run: Path) -> None:
+    (run / "team.toml").write_text(TEAM + '[steps.qa]\nrung = "LOW"\n')
+    b(run, "add", "check the page", "--class", "qa", "--seat", "orchestrator")
+    assert b(run, "take", "T1", "--seat", "agent3") == 0
+
+
+def test_the_orchestrator_cannot_close_a_qa_ticket_its_seat_failed(run, capsys):
+    qa_ticket(run)
+    assert b(run, "block", "T1", "FAIL: 2 of 5 filters", "--seat", "agent3") == 0
+    capsys.readouterr()
+    assert b(run, "done", "T1", "--seat", "orchestrator") == 1
+    err = capsys.readouterr().err
+    assert "only its QA seat's board put T1 --done" in err and "Reopen" in err and "board block T1" in err
+    assert tickets(run)["T1"]["state"] != "done"
+
+
+def test_its_qa_seats_pass_closes_it(run):
+    qa_ticket(run)
+    assert b(run, "put", "T1", "--done", "--seat", "agent3") == 0
+    assert tickets(run)["T1"]["state"] == "done"
+
+
+def test_closing_a_ticket_that_is_not_qa_is_unchanged(run):
+    b(run, "add", "notes", "--class", "research", "--seat", "orchestrator")
+    b(run, "take", "T1", "--seat", "agent3")
+    assert b(run, "done", "T1", "--seat", "orchestrator") == 0

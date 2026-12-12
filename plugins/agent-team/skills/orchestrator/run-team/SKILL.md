@@ -64,7 +64,7 @@ Seats must run Claude through cmux's wrapper: type `claude` in a cmux terminal. 
 
 **Your replies arrive the same way.** A seat's message wakes you, so never poll and never sleep-wait. Send the work, end your turn, and read replies as they come. Use `team status`, `team inbox` or `team peek` only when a seat has been silent for a long time.
 
-**Before the first task,** `team send <seat> "ping: reply with <plugin>/bin/team send orchestrator pong --from <seat> --run '<RUN_DIR>'. Take no ticket, including one named in your start text, until team assign names one."` to every seat: one told only to reply looks for a way. Each send must say `delivered`, and each seat must answer. Count the pongs from the full `team inbox`, not its tail. A seat that doesn't answer is fixed before it gets work.
+**Before the first task,** `team send <seat> "ping: reply with <plugin>/bin/team send orchestrator pong --from <seat> --run '<RUN_DIR>'. Take no ticket, including one named in your start text, until a message that starts `Your ticket is` names one: that message is your assignment, and you then run `board take <ticket>` yourself."` to every seat: one told only to reply looks for a way. Each send must say `delivered`, and each seat must answer. Count the pongs from the full `team inbox`, not its tail. A seat that doesn't answer is fixed before it gets work.
 
 Anything longer than a line goes in a file under `plans/`, and the line names it. `team send` does this itself for text with a newline or over 600 characters.
 
@@ -81,7 +81,7 @@ Keep as many seats busy as the machine allows. Measure cores, load and memory at
 - Record and act on the recommended pick for in-scope choices; only steps needing the person's
   own action or explicit permission go to waiting, following `orchestrator-loop`, step 1.
 - The user's comments on tickets arrive as `[from <seat>] <Name> commented on <id> ...` messages (`$AGENT_TEAM_HUMAN` sets the name and seat; unset, `[from user] The user commented on ...`), to you or to the seat holding the ticket. A comment is their instruction for that ticket; act on the ones sent to you, and read `board comments <id>` for the whole text.
-- Keep the run's "Pick up here" issue in the project current (the `wind-down` skill), so nothing is lost if the session is cut off.
+- The board is the run's record while it runs. The project's "Pick up here" issue is written once, at the end (`wind-down`). Point the user at the board, not at a handoff.
 
 ## No subagents, for you either
 

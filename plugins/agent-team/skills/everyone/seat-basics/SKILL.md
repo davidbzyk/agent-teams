@@ -1,20 +1,22 @@
 ---
 name: seat-basics
-description: "Use in every seat of a team run, at its start and after a compaction: the nine mistakes every run repeats, macOS shell differences, worktree setup, verifying after every edit before claiming, the actions that need a yes, and what to do when a tool or credential is missing."
+description: "Use in every seat of a team run, at its start and after a compaction: the ten mistakes every run repeats, macOS shell differences, worktree setup, verifying after every edit before claiming, the actions that need a yes, and what to do when a tool or credential is missing."
 ---
 
 # Seat basics
 
 Each item here cost a seat a turn or more in an earlier run.
 
-## Nine mistakes every run repeats
+## Ten mistakes every run repeats
 
 1. Run `board` and `team` by name: they are on PATH in a tab the launcher started, and the brief has
    their full paths otherwise. Never put them in a variable: the guard reads the command word, and
    zsh does not split a variable into words. `--run` takes the full run folder, never the bare run id.
 2. A refused command is not retried in another wording. Put the script in a file or use your edit tool.
    Still refused? Send the orchestrator the exact command. Moving or renaming a path the guard
-   refused to delete is a retry too: ask.
+   refused to delete is a retry too: ask. In a Claude seat the permissions refuse inline `python3 -c`,
+   `python3 - <<EOF`, `sed -i` and `perl -pi`. Make an edit with the Edit tool. Write a script to a file
+   under `plans/` and run `python3 <file>`. Never retry the same command in another shell form.
 3. A secret stays inside the script. Read it from an environment variable or the app's secret manager,
    and print only the result.
 4. A scratch database or local server is fine for testing your own work; don't ask, unless a ruling in
@@ -24,14 +26,18 @@ Each item here cost a seat a turn or more in an earlier run.
    ask the orchestrator to).
 6. Say "ready" only after `board ready` passes, in notes too.
 7. Stop what you started before you put the ticket back. The board refuses only while a server you started listens in the ticket's worktree (one that listens on a port, works in that folder, and was started with your seat and run), so stop the rest yourself.
-8. macOS has no `timeout`. Use your tool's own time limit.
+8. macOS has no `timeout`. Use your tool's own time limit. A command that runs past 5 minutes sends its
+   output to `$TEAM_RUN/scratch/$TEAM_SEAT/<name>.log`, and you look at it at most once every 5 minutes.
 9. Never write "ask the user" or "ask <name>". Name the options and your pick with its reason, and the
    orchestrator decides. Only a step that needs money, access, publishing, new keys or a delete
    outside your worktree goes to the person, and you name which one.
+10. `gh run watch` and `gh run list` on CI are refused in every seat, and so is `claude -p` for a review.
+    CI and releases reach you as a message from the orchestrator. The local review is `scripts/review.py`.
 
 Limits: answer, note and handoff take one line of at most 300 characters. `--log` takes a word or short
 phrase that starts with a letter, at most 41 characters. `board round` and `board norun` belong to the
-orchestrator. `--no-verify` is the orchestrator's call: send it the gate output and wait. Message the orchestrator at a
+orchestrator. `--no-verify` is the orchestrator's call: send it the gate output and wait.
+`git -c core.hooksPath=/dev/null` and `HUSKY=0` count as `--no-verify`. Message the orchestrator at a
 moment (plan ready, blocked, PR open, done), never with progress.
 
 ## The shell on a Mac
@@ -41,6 +47,12 @@ moment (plan ready, blocked, PR open, done), never with progress.
 - Use `set -o pipefail` when you pipe output, and never `tail -1` a git chain: it hides a refusal.
 - Read paginated APIs to the end: a readiness query that read the first 50 review threads missed the
   open ones after them.
+- Text with `$` goes in single quotes, or through `-` and a quoted heredoc, in `team send`, `board note`
+  and `board handoff`.
+- zsh does not split `$FILES`: use an array or a `for` loop over literal paths.
+- An unquoted glob with no match stops zsh: quote it.
+- There is no `sha256sum`: use `shasum -a 256`.
+- Read a backgrounded command by its own exit code, never through `; echo` or `| tail`.
 
 ## Worktrees
 
@@ -52,6 +64,8 @@ moment (plan ready, blocked, PR open, done), never with progress.
   worktree; install each package's dependencies in your own.
 - A worktree named on your ticket holds someone's unfinished work: read its `git status` and
   `git log origin/main..` first.
+- Build output, caches, downloads and throwaway venvs go in `$TEAM_RUN/scratch/$TEAM_SEAT/` or your
+  worktree, never the home folder or `/tmp`: those two are the only places you may delete.
 
 ## Claims
 
@@ -69,11 +83,22 @@ moment (plan ready, blocked, PR open, done), never with progress.
   earlier goes in your ticket's notes (`board note`), so you never grep your own transcript for
   it. Never a password, token or full connection string: notes are stored in the run and served on
   its board page.
+- A claim about all, none, every, only or "outside this PR", a cause, or how a count splits between
+  commits names the one command whose output covered the whole set. Without it, write "inferred from
+  <what you read>, not checked".
+- A record that you read a file after editing it needs a read of that file after your last edit of it.
+  Checking the code is not reading the file.
+- A run you call full or end-to-end has no flag that skips part of it. Name each such flag and the
+  run's own result line.
+- `board ran` records a run of the changed code against a real system or scratch database. `git log`,
+  `echo`, `--help` and a mocked test are not real runs.
+- A file the spec tells you to read is read before Stop 1, or listed as unread in the For-approval block.
 
 ## Pages and the screen
 
 Only cmux's: its browser (`cmux browser --help`) and its computer use (the `cmux-cua` tools). Never the
-user's own browsers, and never your CLI's own browser or computer-use tools.
+user's own browsers, and never your CLI's own browser or computer-use tools. When cmux's browser is
+busy, wait for it and say so; the guard refuses your CLI's own browser tools.
 
 ## Actions that need a yes
 

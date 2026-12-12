@@ -1,6 +1,6 @@
 ---
 name: wind-down
-description: "Use in a team run at every hold, clear, move and stop, and at the end, by the orchestrator and every seat: the handoff on the board and in the project, everything torn down, the RCA in the same turn a failure shows, and every change the team agreed on turned into a plugin PR."
+description: "Use in a team run at every hold, clear, move and stop, and at the end, by the orchestrator and every seat: the handoff on the board at every stop and in the project once, at the end of the run, everything torn down, the RCA in the same turn a failure shows, and every change the team agreed on turned into a plugin PR."
 ---
 
 # Stopping, for a minute or for good
@@ -25,10 +25,11 @@ lines go through `team log` only: a raw append to `logbook.md` is refused.
 ## The orchestrator
 
 **"Pick up here": one issue per run, in the project being worked on** (on GitHub, the master-list
-issue). Open it at the start, and update it at every merge, hold and stop: what is open, who has it,
-what's next, what isn't verified, what went wrong, what needs the user. `board handoff` with no ticket
-prints the text and names the open tickets with no line. When a ticket's work stops, its state also goes
-on its tracker issue as a comment.
+issue). The orchestrator writes it once, at the end (the "Before the end" steps), or when the user asks
+for a handoff or a restart. Until then the board is the live record, and the orchestrator neither opens
+nor edits the project issue. Its text is `board handoff` with no ticket, plus the user's rulings, and it
+replaces the issue's whole description. Each worked tracker issue gets its one handoff comment in the
+same step. A seat that hands off after it was written is added to it in that same turn.
 
 **The teardown list is yours.** Check it before you clear a seat and before you say "done" or "restart".
 
@@ -40,7 +41,9 @@ or not built. One written only when the user asks is a deduction on your own car
 
 1. Work from `team roster` and `board show`, not memory. Send the wind-down to every seat the roster
    lists with a ticket or an open PR, check `board handoff --seat <seat>` before asking a seat for a
-   handoff, and check "Pick up here" against `board show`.
+   handoff, and check "Pick up here" against `board show`. The wind-down message to a seat lists every
+   ticket `board show` gives it (taken or in review). "Every seat handed off" is said only when
+   `board left` names no ticket without a handoff.
 2. `board cards` lists no PR with rounds missing, and `board handoff` names no ticket without a line.
 3. Every ticket is graded, failed and reassigned ones too, with an event for each deduction. Grades
    and the plugin edits below are written in this turn, never left for the next session.
@@ -51,7 +54,10 @@ or not built. One written only when the user asks is a deduction on your own car
    check (the `live-qa` skill).
 6. Nothing is running.
 7. Tell the user what merged, what QA passed or remains open and who holds it, and what went wrong.
-   The first wind-down message lists the marks per seat, from the board.
+   The first wind-down message lists the marks per seat, from the board. The message to the user lists
+   "What went wrong" from `board handoff`, with each seat's checker mistakes by kind. Each QA result is
+   the seat's last `board handoff` line for that ticket, quoted. Each round count is the `outcome`
+   row's `rounds`. None comes from memory.
 8. **End the team with `team done`**, in the same turn as step 7, once every branch is pushed and
    `board left` names nothing (no PR unmerged, no ticket taken, every started ticket handed off). It
    refuses and lists what is left until then. It closes every seat's tab or session and the run's

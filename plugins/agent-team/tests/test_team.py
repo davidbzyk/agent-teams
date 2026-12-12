@@ -1305,6 +1305,35 @@ def test_assign_sends_the_full_title_and_lists_open_marks(env, capsys, ticket):
     assert "mistake 2" not in text and "other" not in text
 
 
+def test_assign_names_the_tickets_spec(env, ticket, tmp_path):
+    spec = tmp_path / "T1.md"
+    spec.write_text("the plan")
+    assert ticket("add", "fix the page", "--class", "build", "--spec", str(spec)) == 0
+    assert team(env, "assign", "agent1", "T1") == 0
+    assert f"Spec: {spec.resolve()}, read it in full before your plan" in told(env)
+
+
+def test_clear_wants_a_handoff_from_a_seat_holding_a_ticket(env, capsys, ticket):
+    (env.run / "logbook.md").write_text("")
+    assert ticket("add", "fix the page", "--class", "build") == 0
+    assert ticket("--seat", "agent1", "take", "T1") == 0
+    assert team(env, "clear", "agent1") == 1
+    assert 'run board handoff T1 "<state; next>" first' in capsys.readouterr().err
+    assert keys(env) == []
+    assert team(env, "clear", "agent1", "--no-handoff", "it is stuck at a dialog") == 0
+    assert "it is stuck at a dialog" in (env.run / "logbook.md").read_text()
+
+
+def test_assign_refuses_build_for_concurrency_work(env, capsys, ticket):
+    (env.run / "logbook.md").write_text("")
+    assert ticket("add", "fix stale reads and request ordering", "--class", "build") == 0
+    assert team(env, "assign", "agent1", "T1") == 1
+    assert "T1 names stale read: set its class to hard" in capsys.readouterr().err
+    assert keys(env) == []
+    assert team(env, "assign", "agent1", "T1", "--class-checked", "ui only") == 0
+    assert "ui only" in (env.run / "logbook.md").read_text()
+
+
 CODEX_IDLE = "output\n\n› \n  gpt-6.2-sol high · Ready · /x\n"
 
 
@@ -1346,3 +1375,17 @@ def test_a_message_still_queued_when_a_codex_turn_ends_is_typed(cmux, capsys):
         ["send", "--surface", "surface:3", "--paste", "--", "[from orchestrator] approved"],
         ["send-key", "--surface", "surface:3", "enter"],
     ]
+
+
+def test_inbox_full_prints_a_long_message_whole(cmux, capsys):
+    import test_cmux
+
+    test_cmux.screen(cmux, "surface:2", test_cmux.IDLE)
+    test_cmux.listed(cmux, "wakes", "surface:2")
+    body = "word " * 40
+    assert team(cmux, "send", "opus1", body.strip()) == 0
+    capsys.readouterr()
+    assert team(cmux, "inbox", "opus1") == 0
+    assert body.strip() not in capsys.readouterr().out
+    assert team(cmux, "inbox", "opus1", "--full") == 0
+    assert body.strip() in capsys.readouterr().out

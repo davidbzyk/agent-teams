@@ -4,7 +4,8 @@
   minder.py --run RUN_DIR [--once]
 
 Every minute it tells a seat each mistake the second AI (checker.py) called out and could not tell it,
-and every ten minutes it tells the orchestrator about a server a seat left running, until it is down.
+and every ten minutes it tells the orchestrator about a server a seat left running, until it is down,
+and about a seat that holds a ticket, sits idle and has written nothing for half an hour.
 No model runs. The run's PRs are hooks/pr_queue.py's, which uses the GitHub helpers here (`reviewed`,
 `words`, `trunk`). One minder per run; each launcher starts it, and it ends when the run's workspace is
 another run's.
@@ -31,6 +32,7 @@ import team
 
 EVERY = 60  # seconds between reads
 NAG = 600  # seconds between messages about a server left running
+QUIET = 1800  # seconds a seat holding a ticket may write nothing: one sat at an account dialog for 9h45m (2026-12-12)
 ROUND = 1200  # seconds to wait for the bots still reviewing: one hung for 76 minutes (2026-12-07)
 RED = ("FAILURE", "ERROR")
 
@@ -96,14 +98,15 @@ def words(key: str, cwd: str) -> str:
     return "\n".join(out)
 
 
-def send(run: Path, seat: str, text: str, by: str = "minder") -> bool:
-    """Message a seat; whether it went. One that was not seen to land went."""
+def send(run: Path, seat: str, text: str, by: str = "minder", landed: bool = False) -> bool:
+    """Message a seat; whether it went. One that was not seen to land went, unless `landed` asks
+    for one seen to land (a message to an idle orchestrator can stay queued)."""
     script = Path(__file__).resolve().parent / "team.py"
     argv = [sys.executable, str(script), "--run", str(run), "send", seat, "-", "--from", by]
     r = subprocess.run(argv, input=text, capture_output=True, text=True, check=False)
     if r.returncode:
         complain(f"{seat}: {(r.stderr or r.stdout).strip()}")
-    return r.returncode in (0, team.UNSEEN)
+    return r.returncode == 0 or (r.returncode == team.UNSEEN and not landed)
 
 
 def record(run: Path, op: str, text: str, **fields: Any) -> None:
@@ -131,6 +134,11 @@ def tell(run: Path) -> None:
             )
             lead = f"{seat} made the same mistake {m['times']} times ({m['kind']}, mistake {m['n']}): {m['what']}"
             lead += f' Look at it: `board hold {seat} "<why>"` stops it, `board wrong {m["n"]} "<why>"` strikes a wrong call.'
+            if m["times"] >= 3:
+                lead += (
+                    f' Third time or more: hold it now with board hold {seat} "<why>" and give its takeovers'
+                    " to another seat (orchestrator-loop, each wake)."
+                )
             due = [] if m["told"] else [(seat, text)]
             due += [("orchestrator", lead)] if again and not m["lead"] and seat != "orchestrator" else []
             for to, text in due:
@@ -172,6 +180,44 @@ def nag(run: Path) -> None:
             send(run, "orchestrator", f"{seat} still has this running in {t['worktree']}: {', '.join(up)}. Have it stopped.")
 
 
+def screen(run: Path, seat: str) -> tuple[str, str]:
+    """The seat's pane state (busy, idle or missing) and its screen's last non-blank line."""
+    roster = team.run_roster(run)
+    agent = roster.find(seat)
+    term = team.terminal(roster)
+    state = team.pane_state(term, agent)
+    text = term.capture(agent.target, 60) if state != "missing" else None
+    return state, (team.nonblank(text or "") or [""])[-1].strip()
+
+
+def quiet(run: Path) -> None:
+    """Tell the orchestrator about each seat that holds a taken ticket, is idle or gone, and has
+    written nothing on the board for QUIET seconds: a dialog may be waiting for the user. Once per
+    quiet spell, and only once the message lands."""
+    events = board.read_events(run)[0]
+    held = {str(t["seat"]): tid for tid, t in board.fold(events).items() if t["state"] == "taken" and t["seat"]}
+    for seat, tid in held.items():
+        mine = [(i, e) for i, e in enumerate(events) if e.get("by") == seat]
+        if not mine or since(str(mine[-1][1]["ts"])) < QUIET:
+            continue
+        last = mine[-1][0]
+        if any(e["op"] == "quiet" and e.get("for_seat") == seat and e.get("last") == last for e in events):
+            continue
+        try:
+            state, tail = screen(run, seat)
+        except team.TeamError:
+            state, tail = "missing", ""
+        if state not in ("idle", "missing"):
+            continue
+        mins = int(since(str(mine[-1][1]["ts"])) // 60)
+        text = (
+            f"{seat} holds {tid} and has written nothing for {mins} min; its screen ends: {tail or '(nothing)'}."
+            " Peek it; an account, sign-in or session-copy dialog needs the user's yes."
+        )
+        if send(run, "orchestrator", text, landed=True):
+            record(run, "quiet", f"told the orchestrator {seat} is quiet", for_seat=seat, last=last)
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(
         prog="minder.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -199,6 +245,7 @@ def main(argv: list[str] | None = None) -> int:
                 tell(run)
                 if time.monotonic() - nagged >= NAG:
                     nag(run)
+                    quiet(run)
                     nagged = time.monotonic()
             except (board.BoardError, pg.PgError, OSError) as e:  # asked again at the next read
                 complain(str(e))

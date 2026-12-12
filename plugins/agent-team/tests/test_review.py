@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shutil
+import subprocess
 import stat
 import sys
 from pathlib import Path
@@ -35,3 +36,23 @@ def test_the_reviewer_is_asked_to_end_on_a_one_line_count(tmp_path, monkeypatch)
     prompt = asked.read_text()
     assert prompt.endswith("+x = 1\n")
     assert "End with one line, `N important, M nit`" in prompt
+
+
+def test_the_reviewer_runs_outside_the_teams_hooks(tmp_path, monkeypatch):
+    run = tmp_path / "run"
+    run.mkdir()
+    shutil.copy(FIXTURE, run / "agents.json")
+    monkeypatch.setenv("BOARD_LIVE", "0")
+    monkeypatch.setenv("TEAM_RUN", str(run))
+    monkeypatch.setenv("TEAM_SEAT", "agent1")
+    monkeypatch.setattr(board, "workdir", lambda t: str(tmp_path))
+    monkeypatch.setattr(board, "git", lambda path, *a: "+x = 1\n")
+    assert board.main(["--run", str(run), "--seat", "orchestrator", "add", "fix the page"]) == 0
+    calls: list[tuple[list[str], dict]] = []
+    ran = lambda argv, **kw: calls.append((argv, kw)) or subprocess.CompletedProcess(argv, 0)  # noqa: E731
+    monkeypatch.setattr(review.subprocess, "run", ran)
+    assert review.main(["--run", str(run), "--seat", "agent1", "T1"]) == 0
+    argv, kw = calls[0]
+    assert "TEAM_RUN" not in kw["env"] and "TEAM_SEAT" not in kw["env"]
+    tools = argv[argv.index("--disallowedTools") + 1].split(",")
+    assert "Bash(git push:*)" in tools and "Edit" in tools

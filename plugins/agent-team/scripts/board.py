@@ -6,7 +6,7 @@
   board.py [--run RUN_DIR] import-epic FOLDER
   board.py [--run RUN_DIR] scope ID...
   board.py [--run RUN_DIR] take [ID]
-  board.py [--run RUN_DIR] note ID TEXT [--branch B] [--worktree PATH] [--pr N]
+  board.py [--run RUN_DIR] note ID TEXT [--branch B] [--worktree PATH] [--pr N] [--spec PATH]
   board.py [--run RUN_DIR] put ID [NOTE] [--pr N] [--done]
   board.py [--run RUN_DIR] drop ID WHY
   board.py [--run RUN_DIR] block ID WHY [--human --needs {money,access,publish,keys,delete,outside}]
@@ -99,7 +99,8 @@ A ticket is open, taken, review, blocked, waiting (a question for the person) or
           come off that ticket's grade for the seat that last held it (or --for SEAT, such as
           orchestrator; a seat with no graded item there starts from 4), and an automatic-F code
           makes it 0.
-  add and note take --class, a step class in the run's team.toml (a note's only from a chief).
+  add and note take --class, a step class in the run's team.toml (a note's only from a chief); note
+  takes --spec, a spec file attached later (only from a chief).
   take    also refuses a ticket whose class's rung (team.toml) is above the seat's rung (the run
           lineup's `rungs`), and the first-ready pick skips those; a higher rung may take a lower
           class.
@@ -260,6 +261,7 @@ OP_TEXT = {
     "mistake": "mistake called out",
     "wrong": "call struck",
     "told": "told its mistake",
+    "quiet": "orchestrator told a seat is quiet",
     "answer": "answered a mistake",
     "pr": "told its seat about a PR",
     "trunk": "default branch",
@@ -467,7 +469,7 @@ def fold(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
         t = tickets.get(tid)
         if t is None:
             continue
-        for key in ("branch", "worktree", "repo", "pr", "class"):
+        for key in ("branch", "worktree", "repo", "pr", "class", "spec"):
             if e.get(key) not in (None, "") and not (key == "repo" and t.get("repo_named")):
                 t[key] = e[key]
         if op == "take":
@@ -1125,7 +1127,9 @@ def cmd_add(run: Path, args: argparse.Namespace) -> int:
         if not TICKET_ID.match(tid):
             raise BoardError(f"{tid!r} is not a ticket id (letters, digits, . _ -)")
         if tid in tickets:
-            raise BoardError(f"ticket {tid} is already on the board")
+            raise BoardError(
+                f'ticket {tid} is already on the board; attach a spec with board note {tid} "<why>" --spec PATH'
+            )
         missing = [n for n in needs if n not in tickets]
         if missing:
             raise BoardError(
@@ -1334,20 +1338,21 @@ def rule(
         e = event(seat, "hold" if broke else "release", NO_TICKET, rule=name, for_seat=seat, text=text, about=about)
         change(run, lambda _: [e])
         if broke:
-            tell_orchestrator(run, seat, f"{seat} is held: {broke}")
+            tell_orchestrator(run, seat, f"{seat} is held (it clears this itself; no reply needed): {broke}")
     if broke:
         raise Refused(broke)
 
 
 def tell_orchestrator(run: Path, seat: str, text: str) -> None:
-    """Message the orchestrator about `seat`, from a seat of a live run, without waiting for it to
-    arrive. The orchestrator is not told of a refusal it just got itself."""
+    """Message the orchestrator about `seat`, from a seat of a live run, as the minder (a notice, not a
+    seat asking), without waiting for it to arrive. The orchestrator is not told of a refusal it just
+    got itself."""
     if os.environ.get("TEAM_SEAT") in (None, "orchestrator") or "orchestrator" not in roster(run):
         return
     script = Path(__file__).resolve().parent / "team.py"
     try:
         subprocess.Popen(
-            [sys.executable, str(script), "--run", str(run), "send", "orchestrator", text, "--from", seat],
+            [sys.executable, str(script), "--run", str(run), "send", "orchestrator", text, "--from", "minder"],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -1635,6 +1640,8 @@ def cmd_note(run: Path, args: argparse.Namespace) -> int:
     seat = seat_of(args, run)
     text = one_line(args.text, "note")
     fields = where(args) | {"class": step_class(run, args.cls)}
+    if args.spec:
+        fields["spec"] = str(Path(args.spec).expanduser().resolve())
     held = ticket(tickets_now(run), args.id)
     # moves it to review, as `put` does, when its holder or a chief says so; anyone else only notes
     if args.pr is not None and held["state"] == "taken" and (seat == held["seat"] or seat in chiefs()):
@@ -1644,6 +1651,8 @@ def cmd_note(run: Path, args: argparse.Namespace) -> int:
         ticket(tickets, args.id)
         if args.cls:  # the class sets the rung a seat needs, so only a chief changes it
             chief(seat, "set a ticket's class")
+        if args.spec:
+            chief(seat, "attach a spec")
         note = event(seat, "note", args.id, text=text, **fields)
         t = tickets[args.id]
         up = args.pr is not None and t["state"] == "taken" and (args.cls or t["class"]) != "qa"
@@ -1962,11 +1971,26 @@ def cmd_done(run: Path, args: argparse.Namespace) -> int:
         if t["state"] == "done":
             raise Refused(f"{t['id']} is already done")
         owner_or_chief(seat, t, "close it")
+        qa_passed(run, seat, t)
         return [event(seat, "done", t["id"], text=text)]
 
     change(run, build)
     print(f"{args.id}: done")
     return 0
+
+
+def qa_passed(run: Path, seat: str, t: dict[str, Any]) -> None:
+    """Refused when the orchestrator closes a QA ticket a seat has taken that its QA seat did not
+    pass: only that seat's `board put --done` closes it."""
+    if t["class"] != "qa" or not t["owner"] or seat != "orchestrator":
+        return
+    last = [e for e in read_events(run)[0] if str(e["id"]) == t["id"]][-1]
+    if last["op"] == "put" and last.get("done") and last.get("by") == t["owner"]:
+        return
+    raise Refused(
+        f"{t['id']} is a QA ticket: only its QA seat's board put {t['id']} --done (a pass) closes it."
+        f' Reopen it for a rerun, or board block {t["id"]} "<each failed item>" --human --needs <reason>.'
+    )
 
 
 def cmd_reopen(run: Path, args: argparse.Namespace) -> int:
@@ -2430,7 +2454,8 @@ def seat_history(run: Path, seat: str) -> str:
 
 def pick_up_here(run: Path) -> str:
     """The text of the run's "Pick up here" issue: every open ticket with its last handoff, what
-    waits on the person, what went wrong, and the started tickets with no handoff."""
+    waits on the person, what went wrong (deductions, regressions, defect reopens, holds, and each
+    seat's checker mistakes not struck), and the started tickets with no handoff."""
     events, _ = read_events(run)
     tickets = fold(events)
     mine = store.store_for(run).run_id
@@ -2460,6 +2485,13 @@ def pick_up_here(run: Path) -> str:
         and (e["op"] in ("deduct", "regression") or (e["op"] == "reopen" and e.get("cause") == "defect"))
     ]
     wrong += [f"- {e.get('for_seat')} was held: {e.get('text')}" for e in events if e["op"] == "hold" and ours(e, mine)]
+    called: dict[str, list[dict[str, Any]]] = {}
+    for m in mistakes(run, events):  # the struck ones are left out
+        called.setdefault(str(m["for_seat"]), []).append(m)
+    for seat, ms in called.items():
+        kinds = ", ".join(f"{k} x{n}" for k, n in Counter(m["kind"] for m in ms).items())
+        open_n = ", ".join(str(m["n"]) for m in ms if not m["answer"]) or "none"
+        wrong.append(f"- {seat}: {plural(len(ms), 'checker mistake')} ({kinds}); unanswered: {open_n}")
     out += ["", "## What went wrong"] + (wrong or ["(nothing recorded)"])
     out += ["", "## Not verified", "(the orchestrator's: what nobody has run)"]
     bare = [t["id"] for t in started if not t["handoff"]]
@@ -4598,6 +4630,7 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("id")
     c.add_argument("text")
     c.add_argument("--class", dest="cls", help="change its step class (orchestrator or the person)")
+    c.add_argument("--spec", help="attach its spec file (orchestrator or the person)")
     place(c)
     c = command("put", "hand a taken ticket back: review, or done with --done")
     c.add_argument("id")
