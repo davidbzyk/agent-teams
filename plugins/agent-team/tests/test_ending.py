@@ -208,6 +208,32 @@ def test_end_leaves_a_seat_whose_session_a_later_run_has_taken(home, run, tmp_pa
     assert closes == []  # the lanes' workspace holds the later run's seat
 
 
+@pytest.mark.parametrize("record", [{"transport": "tmux", "tmux_socket": "default", "agents": {}}, {}])
+def test_a_run_with_an_empty_seat_record_closes_the_sessions_it_started(home, run, tmp_path, record):
+    # the server launcher marks each session with its run (@team-run), even when the seats record
+    # was never written: those are this run's, and another run's session stays
+    sessions = f"et-orchestrator\t{run}\net-agent1\t{run}\nb-orchestrator\t{tmp_path / 'other'}\nplain\t\n"
+    (tmp_path / "tmux").write_text(FAKE.format(log=tmp_path / "tmux.log", tail=f"case \"$*\" in *list-sessions*) printf '{sessions}';; esac\n"))
+    (run / "agents.json").write_text(json.dumps(record))
+    assert team.main(["--run", str(run), "end"]) == 0
+    kills = [c for c in (tmp_path / "tmux.log").read_text().splitlines() if "kill-session" in c]
+    assert kills == ["-L default kill-session -t =et-orchestrator", "-L default kill-session -t =et-agent1"]
+
+
+def test_a_cmux_run_whose_seats_moved_on_never_asks_tmux(home, run, tmp_path):
+    (run / "agents.json").write_text(json.dumps({"transport": "cmux", "agents": {}}))
+    assert team.main(["--run", str(run), "end"]) == 0
+    assert not (tmp_path / "tmux.log").exists()  # a Mac on cmux alone may have no tmux
+
+
+def test_an_empty_seat_record_on_a_machine_without_tmux_leaves_nothing_open(home, run, tmp_path, monkeypatch):
+    monkeypatch.setenv("TEAM_TMUX", str(tmp_path / "no-tmux"))
+    (run / "agents.json").write_text(json.dumps({}))
+    assert team.main(["--run", str(run), "end"]) == 0
+    (meta,) = saved_runs(tmp_path)
+    assert json.loads(meta.read_text())["not_closed"] == []  # no tmux, so no session of it runs
+
+
 def test_seats_of_a_tmux_with_no_server_are_closed_and_so_is_their_workspace(home, run, tmp_path, monkeypatch):
     code, kills, closes = tmux_team(run, tmp_path, monkeypatch, lane1_run=run, no_server=True)
     assert code == 0 and kills == []  # nothing runs there
