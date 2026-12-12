@@ -308,7 +308,7 @@ def load_lineup(path: Path, *, written: bool = True) -> tuple[bytes, list[dict[s
         command = str(r["command"]).strip()
         if "\n" in command or "\r" in command:
             raise OrchestraError(f"{tab}: its command must be one line")
-        env = r.get("env") or {}
+        env = r.get("env", {})
         if not isinstance(env, dict) or not all(
             ENV_NAME.match(str(k)) and isinstance(v, str) for k, v in env.items()
         ):

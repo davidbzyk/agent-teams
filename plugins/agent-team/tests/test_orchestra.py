@@ -507,7 +507,7 @@ def test_a_lineups_orchestrator_env_reaches_only_the_orchestrator(env, capsys):
     assert seats[0]["env"] == {"AGY_CLI_AUTO_COMPACT_OVERRIDE": "800K"}
 
 
-@pytest.mark.parametrize("bad", [{"1X": "a"}, {"X": 1}, ["X=a"]])
+@pytest.mark.parametrize("bad", [{"1X": "a"}, {"X": 1}, ["X=a"], [], "", None, False])
 def test_an_orchestrator_env_that_is_not_names_to_strings_is_refused(env, capsys, bad):
     mac = json.loads(env["lineup"].read_text())
     path = env["tmp"] / "mac-c.json"
