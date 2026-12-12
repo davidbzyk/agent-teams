@@ -600,6 +600,8 @@ def test_a_seat_does_not_stop_on_unfinished_work_and_is_asked_once(run, heard, m
     assert heard(team_stop.main, {"session_id": "s1"}) == {}  # it only waits on its reviewers
     monkeypatch.setattr(board, "pr_needs", lambda t, cwd: "2 open review threads")
     assert "PR 7 (T1) has 2 open review threads" in heard(team_stop.main, {"session_id": "s1"})["reason"]
+    assert heard(team_stop.main, {"session_id": "s1"}) == {}  # the same list is said once
+    (run / "locks" / "stop-agent2.last").unlink()
     assert heard(team_stop.main, {"conversationId": "s1"})["decision"] == "continue"
     assert heard(team_stop.main, {"session_id": "s1", "stop_hook_active": True}) == {}
     b(run, "hold", "agent2", "wait", *ORCH)

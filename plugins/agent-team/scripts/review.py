@@ -5,8 +5,9 @@ that starts other agents.
   review.py [--run RUN_DIR] [--seat SEAT] TICKET [--base REF] [--again WHY]
 
 It diffs the ticket's worktree against the merge base with --base (default origin/main), records a
-`local review` note on the board, and runs `claude -p --model sonnet --disallowedTools
-Agent,Task,Workflow` on the diff; the review prints to stdout. A ticket gets one local review: a
+`local review` note on the board, and runs `claude -p --model sonnet` on the diff, outside the
+team's hooks (no TEAM_RUN or TEAM_SEAT) and with no tool that starts agents, edits, pushes or runs
+`board` or `team`: it reviews, and never acts as the seat. The review prints to stdout. A ticket gets one local review: a
 rebase does not call for another. When the code changed after the review, --again WHY runs one more
 and records why. After that, CI and the review bots on GitHub review each push.
 
@@ -34,6 +35,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import board
 
 MODEL = "sonnet"
+DISALLOWED = "Agent,Task,Workflow,Edit,Write,MultiEdit,NotebookEdit,Bash(git push:*),Bash(board:*),Bash(team:*)"
 PROMPT = (
     "Review this diff before it is pushed. Report only real defects: bugs, regressions, missing "
     "negative cases, tests that prove nothing, unsafe actions. For each one give the file and "
@@ -109,10 +111,11 @@ def main(argv: list[str] | None = None) -> int:
             )
         else:
             r = subprocess.run(
-                ["claude", "-p", "--model", MODEL, "--disallowedTools", "Agent,Task,Workflow"],
+                ["claude", "-p", "--model", MODEL, "--disallowedTools", DISALLOWED],
                 input=PROMPT + diff,
                 text=True,
                 cwd=wt,
+                env={k: v for k, v in os.environ.items() if k not in ("TEAM_RUN", "TEAM_SEAT")},
                 check=False,
             )
     except OSError as e:

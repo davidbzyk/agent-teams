@@ -28,7 +28,7 @@ Picking up (the last bullet below) comes first: the run already logged its track
 - "Pick up where we left off", "we're back", "my terminal restarted": the work is already written down. Read, in this order:
   - the board: `board show`
   - the tickets carried over from earlier runs: list them for the user, and close or re-plan each one
-  - "Pick up here", the run's issue in the project (the `wind-down` skill)
+  - "Pick up here", the run's issue in the project: read it on a pick-up; it is written at the end (the `wind-down` skill)
   - the user's comments on the open tickets: `board comments <id>` for each ticket the board shows with comments
   - the end of the logbook: `team logbook -n 20`
   - the work source the logbook names: the master-list issue the board links, or the Linear project (list its open issues again, as `docs/trackers.md` says under "Picking up")
@@ -53,9 +53,10 @@ If any of these remain unclear, apply `orchestrator-loop`, step 1. Ask only for 
 
 1. `<plugin>/bin/team team --roster <roster> --runs-root <runs root>` (not when `TEAM_RUN` is set: orchestra already made the run). It creates the run from the templates, or keeps an existing run's board and logbook and only refreshes its roster.
 2. `team send <seat> "ping: run <plugin>/bin/team send orchestrator pong --from <seat> --run '<RUN_DIR>'"` to every seat. Each send must report `delivered`, and every seat must answer. A seat that doesn't gets fixed before it gets work; the run-team skill says how.
-3. Fill `team.toml`'s tabs from the lineup's `rungs`: each step class lists every seat on its `rung`, one lane per seat, each seat on the one rung the lineup gives it (`docs/tiering.md`). Never fill tabs by model name. Set `merge_by` to what the user said (default: you merge once CI and reviews are clean). When picking up, check the run's `team.toml` against `<plugin>/templates/team-run/team.toml` and add what it lacks.
+3. Fill `team.toml`'s tabs from the lineup's `rungs`: each step class lists every seat on its `rung`, one lane per seat, each seat on the one rung the lineup gives it (`docs/tiering.md`). Never fill tabs by model name. Set `merge_by` to what the user said (default: you merge once CI and reviews are clean). When picking up, read the run's `team.toml` and `<plugin>/templates/team-run/team.toml` with the Read tool (two reads, no shell pipeline or process substitution), add the keys the run lacks, and say in the pick-up message which keys you added or that none were missing.
 4. Measure the machine (cores, load, memory) and `team log orchestrator "measured" "<numbers>"`.
-5. Put the work on the board: `board import-epic <spec folder>`, or `board add -` per item, in priority order, with the title on stdin as `docs/trackers.md` shows (a Linear issue adds `--id <ID>`). Open "Pick up here", one issue in the project being worked on (on GitHub, the master-list issue), or update it. Record and act on recommended choices; defer only steps needing the person under `orchestrator-loop`, step 1.
+5. Put the work on the board: `board import-epic <spec folder>`, or `board add -` per item, in priority order, with the title on stdin as `docs/trackers.md` shows (a Linear issue adds `--id <ID>`). The project's "Pick up here" issue is written at the end (`wind-down`); on a pick-up, read the last one. Record and act on recommended choices; defer only steps needing the person under `orchestrator-loop`, step 1.
 6. Check QA can run, now: open the app signed in, in a tab of cmux's browser (never the user's own), and close it. Identify any missing sign-in or test data and handle it under `orchestrator-loop`, step 1.
-7. `team assign <seat> <ticket>` for the first seats (skill: `orchestrator-loop`).
-8. Tell the user the board's address (`http://127.0.0.1:<the lineup's board_port>/` for a Postgres run: 8797 for `mac.json`, 8795 MacB, 8794 MacC, 8793 MacD; also the `board` tab), who has what, and what you need from them.
+7. Find the interpreter that runs the repo's tests: run one test file with it and see it reach collection. Write the command under "Tests run with" in the run's `brief.md`.
+8. `team assign <seat> <ticket>` for the first seats (skill: `orchestrator-loop`).
+9. Tell the user the board's address (`http://127.0.0.1:<the lineup's board_port>/` for a Postgres run: 8797 for `mac.json`, 8795 MacB, 8794 MacC, 8793 MacD; also the `board` tab), who has what, and what you need from them.

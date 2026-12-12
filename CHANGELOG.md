@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- agent-team and issue-lanes: `team wake` and the minder resend until a message lands, and the wake names each job's result; the minder and a StopFailure hook tell the orchestrator about a seat that stopped or went quiet holding a ticket; "Pick up here" is written once, at the end, and lists checker mistakes, which are graded; `board done` refuses a QA ticket its seat failed; specs attach later (`board note --spec`) and are named in the assign message; hold notices come from the minder; `team clear` wants a handoff (`--no-handoff`); `team assign` refuses `build` for concurrency work (`--class-checked`); `team inbox --full` prints whole messages; the mechanical and review classes get their own skills; the Stop hook skips blocked checks and nudges once per todo; the reviewer runs outside the team's hooks; the guard names the scratch root and refuses the CLI's browser; and the skills gain rules for wakes, holds at a third repeat, QA verdicts, claims, the Mac shell, scratch output and a wrong-claim sweep.
+
 ## agent-team 0.16.1 and issue-lanes 0.5.6
 
 - `team end` saves a Grok seat's conversation again. Grok 2.0's unified host names no file to its hooks, so every Grok session had been listed in `missing-sessions`; the save now finds it by id under `~/.grok/agent-host/` and keeps its transcript and its session database, which holds the tool results. A codex seat no longer records codex's own memory writer as its session, so it is not listed as missing and no longer names the saved run's folder.

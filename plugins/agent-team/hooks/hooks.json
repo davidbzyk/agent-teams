@@ -1,5 +1,5 @@
 {
-  "description": "Inside a team run (TEAM_RUN set): tells each session its seat and its skills; refuses the Agent, Task and Workflow tools, Bash commands that start a headless agent CLI (the one local review per ticket goes through scripts/review.py), a git push from a branch whose ticket is held by the defect-class stop, a merge that did not pass `board ready`, a whole diff in the orchestrator's seat (it approves on the For-approval block, the diff stat and review.py's count), `gh run watch` in any seat, a command that sets TEAM_RUN when it is already set, and everything a held seat could ship; hides secrets in what a tool gives back; and, when a seat ships something or ends its turn, starts the second AI that checks it. Outside a team run it does nothing.",
+  "description": "Inside a team run (TEAM_RUN set): tells each session its seat and its skills; refuses the Agent, Task and Workflow tools, Bash commands that start a headless agent CLI (the one local review per ticket goes through scripts/review.py), a git push from a branch whose ticket is held by the defect-class stop, a merge that did not pass `board ready`, a whole diff in the orchestrator's seat (it approves on the For-approval block, the diff stat and review.py's count), `gh run watch` in any seat, a command that sets TEAM_RUN when it is already set, and everything a held seat could ship; hides secrets in what a tool gives back; and, when a seat ships something or ends its turn, starts the second AI that checks it; when a seat's turn fails (an account, auth or API error), tells the orchestrator; refuses the CLI's own browser tools. Outside a team run it does nothing.",
   "hooks": {
     "SessionStart": [
       {
@@ -14,7 +14,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "Agent|Task|Workflow|AskUserQuestion|Bash|Read|Grep|Glob|Skill|Edit|MultiEdit|Write|NotebookEdit",
+        "matcher": "Agent|Task|Workflow|AskUserQuestion|Bash|Read|Grep|Glob|Skill|Edit|MultiEdit|Write|NotebookEdit|mcp__claude-in-chrome__.*",
         "hooks": [
           {
             "type": "command",
@@ -42,6 +42,17 @@
           {
             "type": "command",
             "command": "[ -z \"$TEAM_RUN\" ] || \"${CLAUDE_PLUGIN_ROOT}/hooks/run\" team_stop.py",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "StopFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -z \"$TEAM_RUN\" ] || \"${CLAUDE_PLUGIN_ROOT}/hooks/run\" team_stop.py --failure",
             "timeout": 30
           }
         ]

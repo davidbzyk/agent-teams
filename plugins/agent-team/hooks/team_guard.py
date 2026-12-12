@@ -23,6 +23,7 @@ There it refuses:
   - in the orchestrator's seat, a whole diff: `gh pr diff`, `git diff` or `git show` of a commit,
     unless it carries --stat, --shortstat, --name-only or --name-status, or names one path after `--`.
     The orchestrator approves on the For-approval block, the diff stat and review.py's count;
+  - the CLI's own browser tools (mcp__claude-in-chrome__*): seats share cmux's browser;
   - `gh run watch` in any seat: the PR queue says when CI is done; and assigning TEAM_RUN while it
     is set, as `board` and `team` already read it;
   - everything a held seat could ship (scripts/holds.py): an edit, a commit, a push, a PR opened or
@@ -52,6 +53,7 @@ import pg
 from shell_commands import SHELLS, Command, Reader, Scope, expand, followed, program, shell_args, simple_commands
 
 SUBAGENT_TOOLS = {"Agent", "Task", "Workflow"}
+BROWSER_TOOLS_PREFIX = "mcp__claude-in-chrome__"  # the CLI's own browser: seats share cmux's
 QUESTION_TOOLS = {"AskUserQuestion"}
 EDIT_TOOLS = {"Edit", "MultiEdit", "Write", "NotebookEdit", "apply_patch"}
 UNREADABLE = (board.BoardError, pg.PgError, OSError, ValueError)  # the board cannot be read
@@ -221,9 +223,14 @@ def in_worktree(path: Path) -> bool:
     return mark is not None and mark.is_file() and real != mark
 
 
+def scratch_root() -> Path:
+    """This seat's scratch root, `<run>/scratch/<seat>/`."""
+    return Path(os.environ["TEAM_RUN"]).resolve() / "scratch" / os.environ.get("TEAM_SEAT", "orchestrator")
+
+
 def in_scratch(path: Path) -> bool:
-    """Whether `path` is inside this seat's scratch root, `<run>/scratch/<seat>/`, which it may clean."""
-    root = Path(os.environ["TEAM_RUN"]).resolve() / "scratch" / os.environ.get("TEAM_SEAT", "orchestrator")
+    """Whether `path` is inside this seat's scratch root, which it may clean."""
+    root = scratch_root()
     real = path.parent.resolve() / path.name
     return real == root or root in real.parents
 
@@ -312,7 +319,11 @@ def never(text: str, cwd: str) -> str | None:
             if not word or "$" in str(path):
                 return "deleting a folder only a variable names is refused in a team run: type its path"
             if not in_worktree(path) and not in_scratch(path):
-                return f"deleting {path} is refused in a team run: a seat deletes folders only in a git worktree. Leave it"
+                return (
+                    f"deleting {path} is refused in a team run: a seat deletes folders only in a git worktree"
+                    f" or its scratch root {scratch_root()}. Put scratch output there next time; ask the"
+                    " orchestrator to remove this one."
+                )
         for path in searched(w, at):
             if too_wide(path, name not in SEARCHES):
                 return f"searching all of {path} is refused in a team run. Search your worktree, or a folder you name"
@@ -552,6 +563,12 @@ def main() -> int:
             call,
             f"{tool} is off in a team run: the team is the network. Hand the work to a seat "
             "through the orchestrator, or do it in this session.",
+        )
+    if tool.startswith(BROWSER_TOOLS_PREFIX):
+        return calls.deny(
+            call,
+            "your CLI's own browser is refused in a team run: use cmux's browser (cmux browser --help),"
+            " and wait for it if another seat has it",
         )
     if tool in QUESTION_TOOLS:
         return calls.deny(

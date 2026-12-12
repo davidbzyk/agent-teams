@@ -21,8 +21,12 @@ ends when the board sees it fixed; you step in when it doesn't. A hold you put o
    as the orchestrator's decision, not the person's answer; they can reverse it later.
    Use `board block <id> "<step>" --human --needs <reason>` only for a step that needs the person's own action
    or explicit permission, not for an ordinary choice. Finish the independent work, isolate the
-   remaining step, list its exact action in "Pick up here", hand it off and free the seat.
-   Keep any dependent work or QA unverified until the prerequisite is met. Never treat a
+   remaining step, record its exact action with `board block <id> "<step>" --human --needs <reason>`,
+   which the end-of-run handoff lists, and free the seat.
+   Keep any dependent work or QA unverified until the prerequisite is met. A QA seat's FAIL is not an
+   in-scope choice: rule on it only under `live-qa`, item by item. A ruling you reverse mid-PR names
+   every file that carries the ruled claim (docs, guides, ADRs, generated copy), and the seat fixes
+   them all in one push. Never treat a
    recommendation or a question from the person as consent to an action that needs a yes
    (see `seat-basics`), or expand the requested scope without permission.
    A seat's question goes to the person only after you have checked the brief, the rulings and the
@@ -42,8 +46,20 @@ a second assignment of a ticket someone still holds.
 
 At every wake, also:
 
+- Act on a minder, quiet-seat or StopFailure message about a seat in that wake: `team peek <seat>`. A
+  seat at an account, sign-in or session-copy dialog goes on the first line of your reply to the user,
+  and its ticket gets `board block <ticket> "<dialog>" --human --needs access`. Before you end a turn
+  with a ticket taken, name the wake for each wait: the minder covers seats, and `team wake <run>`
+  covers GitHub runs. Never read CI yourself.
 - Check the held seats and release any whose own condition is met (`board release <seat> "<why>"`).
-- When a seat says its PR is open, check the ticket's PR column before you end the turn.
+  When the checker reports a seat's same mistake 3 or more times, run
+  `board hold <seat> "<kind> xN: answer each open mistake with its command output"` before you send
+  that seat anything else. Release it once `board answer` covers each open mistake. While it is held,
+  give its takeovers and redesigns to another seat on the rung.
+- When a seat says its PR is open, check the ticket's PR column before you end the turn. Record a
+  board write (ruling, note, block) and see it succeed before you tell anyone it is recorded. A board
+  line takes at most 300 characters; put longer detail in a file under `plans/` and name it. Before
+  you pass on a checker's claim about a seat's work, read the PR, file or command it names.
 - Act on a minder review notice at that wake.
 - End a turn that waits on seats with a named wake: what you wait for, and who sends it. A GitHub
   run no seat and no PR queue reports on (a release, a deploy) is `team wake <run number>`.
@@ -63,10 +79,21 @@ At every wake, also:
 By rung, then by card (`docs/tiering.md`). Never give a seat a class it has an F in while a better one is
 free. Nothing is planned before the research it needs is back. A seat's own PR comes first, and so does one
 nobody is on: `board reassign` it, or block it. Set the ticket's class first: a ticket that says find,
-diagnose or root cause, or names concurrency, is `hard`. `team assign` checks what `board take` would,
+diagnose or root cause, or names concurrency, locking, a race or stale reads, is `hard` (`team assign`
+refuses `build` for one). `team assign` checks what `board take` would,
 prints the class and the rung, refuses a ticket with no class, clears the seat and sends it everything it
 needs in one message. After a clear, that message lists the seat's unanswered marks and any gate you gave
 it.
+
+- QA of a change never goes to the seat that built it.
+- A spec never tells a seat to watch, poll or re-read CI or a release.
+- Attach the spec before `team assign`: `board add --spec`, or `board note <id> "<why>" --spec <path>` for
+  a ticket already on the board. A QA spec's counts (filters, fields, rows) come from the page or the
+  code, not the ticket's wording.
+- Two tickets whose plans change the same file are not built at the same time: the second waits, or
+  stacks on the first.
+- A ticket taken from a handoff is checked against `origin/main` (`git log origin/main --grep <ticket>`)
+  before it is added.
 
 A seat that asks to hand a ticket up is answered before any other message to it.
 
@@ -83,12 +110,14 @@ seat (server-b `P6`), not an orchestrator read.
   `max_pr_lines` is split first). Name what will be checked after release, and identify any sign-in,
   account or test data QA will need; follow step 1 for missing prerequisites. Approve no database or
   performance plan without the real read attached. A plan you reject on your own read names the
-  statement and parameters you ran.
+  statement and parameters you ran. An approval that says where build output, caches or downloads go
+  names `$TEAM_RUN/scratch/<seat>/`, never a home-folder or `/tmp` folder.
 - **Stop 2, the diff.** Approve on the diff file's `## For approval` block, `git diff --stat`, and the
   `N important, M nit` line from `scripts/review.py` (or the repo's own review command's exit code
   and last line, when `team.toml` sets one): the commit the block names with nothing uncommitted,
   planned size against actual size, and each rule check's command output pasted in. Approve, and the
-  seat opens the PR.
+  seat opens the PR. The same rule on where output goes holds here. A diff more than twice its planned
+  size goes back for a re-plan before review. A seat below the class's rung moves up a rung.
 
 When the code disagrees with a spec, the seat stops and reports, and you correct the spec; the seat never
 designs around it.
@@ -115,7 +144,9 @@ as it is. The seat has ended its turn and waits for it.
 refuses `take` and `ready`, and the plugin's hook refuses a push, until you record
 `board ruling <ticket> redesign "<what changes>"`. Stop the patching, move the ticket to a XHIGH seat if
 it is not on one, and land the redesign in the same PR. Approving another patch of that class instead is
-an automatic F, for the seat and for you.
+an automatic F, for the seat and for you. Record the ruling with
+`board ruling <ticket> redesign "<what changes>"` before you tell the seat. The push hook reads only the
+board.
 
 ## Merging
 
@@ -133,8 +164,8 @@ When `merge_by = "orchestrator"`, on every PR, a seat's or nobody's:
    stops the line. A PR pushed with `--no-verify` is tested at its
    head first.
 5. In the same step: `team log`, `board done <ticket>`, the outcome and deductions (the `report-cards`
-   skill), the epic's lane-order row when there is one, and "Pick up here" (the `wind-down` skill). Then
-   QA after release (the `live-qa` skill).
+   skill), and the epic's lane-order row when there is one. Then QA after release (the `live-qa`
+   skill).
 
 **Stacks:** a stacked ticket may start once the one below is in review (`board take <ticket>`, by name).
 Rebase once, when the line clears. Migrations land one at a time.
@@ -153,3 +184,7 @@ Rebase once, when the line clears. Migrations land one at a time.
   seat's history into another account and cannot be undone.
 - An ambiguous reply that leaves authorization or the work itself unclear gets one question;
   otherwise record your reading and move on.
+- A status across several seats or runs (all handed off, all deployed, every PR merged) comes from
+  reading each one in this turn: `board left`, `board handoff --seat <seat>` per seat, and each run's
+  own jobs. A QA result starts with the seat's own verdict word (PASS, FAIL, BLOCKED), quoted, then
+  your ruling, labelled as yours.

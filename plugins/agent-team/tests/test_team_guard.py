@@ -214,6 +214,22 @@ def test_a_seat_cleans_its_own_scratch_root_and_no_one_elses(run, tmp_path):
         assert got and "deleting" in got["permissionDecisionReason"], refused
 
 
+def test_a_refused_delete_names_the_seats_scratch_root(run, tmp_path):
+    root = (run / "scratch" / "agent1").resolve()
+    got = guard_as(bash("rm -rf /tmp/x", str(tmp_path)), run, "agent1")
+    assert got and str(root) in got["permissionDecisionReason"]
+    (root / "x").mkdir(parents=True)
+    assert guard_as(bash(f"rm -rf {root}/x", str(tmp_path)), run, "agent1") is None
+
+
+def test_a_team_run_refuses_the_clis_own_browser(run):
+    got = guard({"tool_name": "mcp__claude-in-chrome__navigate", "tool_input": {}}, run)
+    assert got["permissionDecision"] == "deny" and "cmux browser" in got["permissionDecisionReason"]
+    hooks = json.loads((PLUGIN / "hooks" / "hooks.json").read_text())["hooks"]["PreToolUse"]
+    guarded = [h["matcher"] for h in hooks if any("team_guard.py" in c["command"] for c in h["hooks"])]
+    assert any(re.fullmatch(m, "mcp__claude-in-chrome__navigate") for m in guarded)
+
+
 def guard_as(call: dict, run: Path, seat: str) -> dict | None:
     env = {k: v for k, v in os.environ.items() if k not in ("TEAM_RUN", "TEAM_SEAT")}
     env.update(TEAM_RUN=str(run), TEAM_SEAT=seat, BOARD_LIVE="0")
@@ -370,7 +386,8 @@ def test_review_runs_sonnet_once_per_ticket_and_again_only_with_a_reason(
         "--model",
         "sonnet",
         "--disallowedTools",
-        "Agent,Task,Workflow",
+        "Agent,Task,Workflow,Edit,Write,MultiEdit,NotebookEdit,Bash(git",
+        "push:*),Bash(board:*),Bash(team:*)",
     ]
     assert review.main(argv) == 1
     assert "had its local review" in capsys.readouterr().err

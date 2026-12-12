@@ -17,6 +17,8 @@ SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 import board
 
+TELL = board.tell_orchestrator  # conftest.py stands in for it
+
 ROSTER = {
     "run": "t",
     "transport": "cmux",
@@ -2049,3 +2051,43 @@ def test_a_pr_is_read_on_the_repo_its_ticket_names(run, monkeypatch, tmp_path, w
     t = {"pr": 42, "worktree": worktree and str(tmp_path / worktree), "repo": "upstream/app"}
     assert board.pr_state(run, t) == "OPEN"
     assert asked == ["upstream/app"]
+
+
+def test_a_spec_is_attached_later_by_a_chief_only(run, tmp_path, capsys):
+    spec = tmp_path / "T1.md"
+    spec.write_text("the plan")
+    b(run, "add", "a", "--seat", "user")
+    assert b(run, "note", "T1", "spec", "--spec", str(spec), "--seat", "agent1") == 1
+    assert tickets(run)["T1"]["spec"] is None
+    assert b(run, "note", "T1", "spec", "--spec", str(spec), "--seat", "orchestrator") == 0
+    assert tickets(run)["T1"]["spec"] == str(spec.resolve())
+
+
+def test_adding_a_ticket_twice_names_the_spec_note(run, capsys):
+    b(run, "add", "a", "--id", "STA-1", "--seat", "user")
+    capsys.readouterr()
+    assert b(run, "add", "a", "--id", "STA-1", "--seat", "user") == 2
+    assert "--spec PATH" in capsys.readouterr().err
+
+
+def test_a_hold_notice_comes_from_the_minder(run, monkeypatch):
+    started: list[list[str]] = []
+    monkeypatch.setenv("TEAM_SEAT", "agent1")
+    monkeypatch.setattr(board.subprocess, "Popen", lambda argv, **kw: started.append(argv))
+    TELL(run, "agent1", "agent1 is held: x")
+    assert started and started[0][-2:] == ["--from", "minder"]
+
+
+def mistake(seat: str, kind: str) -> dict:
+    m = {"kind": kind, "what": f"a {kind}.", "quote": "q", "fix": "f"}
+    return board.event("checker", "mistake", board.NO_TICKET, for_seat=seat, text=f"{kind}: a {kind}.", **m)
+
+
+def test_the_handoff_lists_each_seats_checker_mistakes_but_not_the_struck(run):
+    called = [mistake("agent1", "wrong-fact"), mistake("agent1", "left-undone"), mistake("agent1", "struck-kind")]
+    board.change(run, lambda _: called)
+    assert b(run, "wrong", "3", "not a mistake", "--seat", "orchestrator") == 0
+    wrong = board.pick_up_here(run).split("## What went wrong", 1)[1].split("##", 1)[0]
+    assert "agent1: 2 checker mistakes" in wrong
+    assert "wrong-fact x1" in wrong and "left-undone x1" in wrong and "struck-kind" not in wrong
+    assert "unanswered: 1, 2" in wrong

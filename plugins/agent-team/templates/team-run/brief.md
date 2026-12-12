@@ -19,7 +19,7 @@ The repo you work in may have its own rules for agents, and your CLI may have lo
 - **A wrong finding:** answer it on its thread. If the repo wants a note in the code, it goes with your next real fix, never in a push of its own.
 - **Local review:** one, with the command below, whichever CLI you are. Do not run the repo's own headless review step: `review.py` is the one review.
 - **`--no-verify`:** the orchestrator's call. Send it the gate output and wait.
-- **Handoffs:** `board handoff`, and the orchestrator puts it in the project. No documents or logbooks of your own.
+- **Handoffs:** `board handoff`; the orchestrator writes the project's handoff at the end of the run. No documents or logbooks of your own.
 - **Branches:** rebase onto `origin/main` and push with `--force-with-lease`; never merge `main` into a branch.
 - **Your CLI's own hooks:** format rules, subagent hints and publish gates from your own CLI setup do not bind in a team run.
 - **Where runs happen:** this machine first, unless the work's own procedure docs or the user say otherwise; the orchestrator writes the user's answer here. A run on remote machines, or one that spends money, needs the user's yes first.
@@ -35,8 +35,8 @@ Your work comes from the board, one ticket at a time.
 - `board put <id> --pr <n>` when the PR is up and its checks are green (a put to review needs the PR; with no `--pr` it finds it by the branch); then `board take` the next one. `board put <id> --done` when there is no PR; a QA ticket closes only on pass.
 - `board ran <id> <command>` runs what you changed for real, in your worktree, and records it. Unit tests are not a real run. A PR's ticket is not ready or done without one; if nothing in it can run, ask the orchestrator. A change you may not run before merge is recorded as `board ran <id> "not runnable before merge: <reason>"`, and the orchestrator walks it after release.
 - **Held?** A rule you broke stops you: your skills unread, your own PR unfinished, no real run, a server left up, or the orchestrator stopping you. The refusal says what to fix. Fix that, and carry on where you were; don't look for a way around it.
-- `board handoff <id> "<state; what's left; next step>"` before you are cleared, held or moved. It is how your state reaches the project.
-- `board drop <id> "<why>"` if you must stop; `board block <id> "<why>"` if you are stuck. For an in-scope choice, give the orchestrator your recommended pick to record and act on. Reserve `--human` for a step needing the person's own action or explicit permission; finish independent work, hand off the exact step to "Pick up here" and free the seat (`orchestrator-loop`, step 1).
+- `board handoff <id> "<state; what's left; next step>"` before you are cleared, held or moved. It is the board's record; it reaches the project at the end.
+- `board drop <id> "<why>"` if you must stop; `board block <id> "<why>"` if you are stuck. For an in-scope choice, give the orchestrator your recommended pick to record and act on. Reserve `--human` for a step needing the person's own action or explicit permission; finish independent work, record the exact step with `board block --human` and free the seat (`orchestrator-loop`, step 1).
 - `board add "<title>"` for new work you find. Don't start it. On a Linear run (ticket ids like `ENG-42`), tell the orchestrator instead, `team send orchestrator "new work: <what and why>"`: it makes the Linear issue first, and the ticket takes that id.
 - Never edit the board's record or views by hand (`tickets.jsonl`, `board.md`, `board.html`, or the database's tables): `board` is the only writer.
 
@@ -102,6 +102,10 @@ Say it is ready with `team send orchestrator "plan ready <id> <file>" --log "pla
 - If the orchestrator gives you a CPU share, keep heavy jobs (builds, renders, test suites, trials) within it. If the orchestrator has sent `hold builds` and not yet `builds resume`, start no build until it does.
 - Never merge. Never deploy. Never delete a worktree, branch, database or bucket object you did not create in this task. Never read or print `.env`.
 - A scratch database or a local server for checking your own work is allowed (`team.toml`), unless a ruling below says otherwise; don't ask. No new test may need a database. A server takes its own ports, runs detached, and is stopped by you before you report done. When you finish, nothing you started is still running.
+
+## Tests run with
+
+<command the orchestrator fills in at the start>
 
 ## Tests and the push
 
