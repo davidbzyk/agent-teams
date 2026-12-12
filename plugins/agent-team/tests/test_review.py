@@ -54,5 +54,5 @@ def test_the_reviewer_runs_outside_the_teams_hooks(tmp_path, monkeypatch):
     assert review.main(["--run", str(run), "--seat", "agent1", "T1"]) == 0
     argv, kw = calls[0]
     assert "TEAM_RUN" not in kw["env"] and "TEAM_SEAT" not in kw["env"]
-    tools = argv[argv.index("--disallowedTools") + 1].split(",")
-    assert "Bash(git push:*)" in tools and "Edit" in tools
+    assert argv[argv.index("--tools") + 1] == "Read,Grep,Glob"  # no Bash, Edit, WebFetch or Agent
+    assert "--strict-mcp-config" in argv

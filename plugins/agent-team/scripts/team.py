@@ -1019,7 +1019,7 @@ def wants_handoff(run: Path, tab: str, why: str | None) -> None:
     import board  # it imports this module
 
     events = board.read_events(run)[0]
-    tickets = board.fold(events)
+    tickets = board.run_tickets(events, store.store_for(run).run_id)  # a Postgres board holds every run's
     mine = [t for t in tickets.values() if t["state"] == "taken" and t["seat"] == tab]
     mine += [t] if (t := board.in_review(tickets).get(tab)) else []
     for t in mine:

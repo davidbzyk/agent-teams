@@ -10,7 +10,8 @@ not at every stop. A held seat may always stop. Checks on a ticket with an open 
 the orchestrator's ruling, not the seat's work.
 
 With --failure (the StopFailure hook: a turn ended on an account, auth or API error) it tells the
-orchestrator which seat stopped and why, and never keeps the seat going.
+orchestrator which seat stopped and why, and never keeps the seat going. A message that does not land
+is left on the board, and the minder sends it again until it does.
 """
 
 from __future__ import annotations
@@ -91,8 +92,14 @@ def failed(seat: str, run: Path) -> int:
         " if it is an account or sign-in prompt, ask the user."
     )
     try:
-        minder.send(run, "orchestrator", text, "minder", landed=True)
+        if minder.send(run, "orchestrator", text, "minder", landed=True):
+            return 0
     except OSError:
+        pass
+    os.environ.setdefault("BOARD_LOCK_WAIT", "10")  # inside the hook's own time limit
+    try:  # the minder sends it again until it lands
+        board.change(run, lambda _: [board.event("minder", "stopped", board.NO_TICKET, for_seat=seat, text=text)])
+    except (board.BoardError, pg.PgError, OSError):
         pass
     return 0
 

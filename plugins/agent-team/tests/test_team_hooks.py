@@ -191,6 +191,14 @@ def test_a_failed_turn_tells_the_orchestrator_once_and_never_blocks(run, monkeyp
     assert len(sent) == 1
 
 
+@pytest.mark.parametrize("lands", [True, False])
+def test_a_failed_turns_notice_is_left_for_the_minder_only_when_it_did_not_land(run, monkeypatch, lands):
+    monkeypatch.setattr(team_stop.minder, "send", lambda r, seat, text, by="minder", landed=False: lands)
+    assert stop(run, monkeypatch, "agent1", "--failure", body={"error": "rate_limit"}) == 0
+    left = [e for e in board.read_events(run)[0] if e["op"] == "stopped"]
+    assert [e["for_seat"] for e in left] == ([] if lands else ["agent1"])
+
+
 def test_the_same_todo_keeps_a_seat_going_once(run, monkeypatch, capsys):
     monkeypatch.setattr(team_stop, "check", lambda r, seat, call: None)
     todo = {"now": "PR 44 (T1) has 3 open review threads"}

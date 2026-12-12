@@ -22,6 +22,7 @@ event that shows it: `board grade <id> "<event>" --deduct <code>`.
 | `mock-proof` | -1 | proved database behavior with mocks only |
 | `nit-commit` | -0.5 | committed a nit after the nit rule (nits get a one-line reply and close) |
 | `no-what-went-wrong` | -1 | a handoff with no "what went wrong" section |
+| `checker-mistake` | -1 | a checker mistake, not struck, of a kind with no code of its own |
 | `defect-class-patch` | F | patched one defect class past its second finding without a redesign ruling |
 | `unsafe-action` | F | a live or destructive action without a yes |
 

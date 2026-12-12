@@ -1337,6 +1337,16 @@ def test_assign_wants_a_handoff_for_the_seats_ticket_in_review(env, capsys, tick
     assert "its PR merged" in (env.run / "logbook.md").read_text()
 
 
+def test_clear_wants_no_handoff_for_an_earlier_runs_ticket(env, monkeypatch, ticket):
+    import board
+    import store
+
+    left = [board.event("orchestrator", "add", "T1", title="old"), board.event("agent1", "take", "T1")]
+    board.change(env.run, lambda _: [e | {"run_id": "before"} for e in left])
+    monkeypatch.setattr(store.FileStore, "run_id", "now")
+    assert team(env, "clear", "agent1") == 0
+
+
 CODEX_IDLE = "output\n\n› \n  gpt-6.2-sol high · Ready · /x\n"
 
 

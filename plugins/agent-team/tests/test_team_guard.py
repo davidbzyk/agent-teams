@@ -385,9 +385,9 @@ def test_review_runs_sonnet_once_per_ticket_and_again_only_with_a_reason(
         "-p",
         "--model",
         "sonnet",
-        "--disallowedTools",
-        "Agent,Task,Workflow,Edit,Write,MultiEdit,NotebookEdit,Bash(git",
-        "push:*),Bash(board:*),Bash(team:*)",
+        "--tools",
+        "Read,Grep,Glob",
+        "--strict-mcp-config",
     ]
     assert review.main(argv) == 1
     assert "had its local review" in capsys.readouterr().err

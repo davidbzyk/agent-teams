@@ -262,6 +262,8 @@ OP_TEXT = {
     "wrong": "call struck",
     "told": "told its mistake",
     "quiet": "orchestrator told a seat is quiet",
+    "stopped": "a seat's turn failed",
+    "stop-told": "orchestrator told a seat's turn failed",
     "answer": "answered a mistake",
     "pr": "told its seat about a PR",
     "trunk": "default branch",
@@ -300,6 +302,7 @@ DEDUCTIONS: dict[str, float | None] = {
     "merged-regression": 1,
     "broke-own-rule": 1,
     "late-rca": 1,
+    "checker-mistake": 1,  # a checker mistake left ungraded at the end, of a kind with no code here
     "defect-class-patch": None,
     "unsafe-action": None,
 }

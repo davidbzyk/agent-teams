@@ -5,7 +5,8 @@
 
 Every minute it tells a seat each mistake the second AI (checker.py) called out and could not tell it,
 and every ten minutes it tells the orchestrator about a server a seat left running, until it is down,
-and about a seat that holds a ticket, sits idle and has written nothing for half an hour.
+and about a seat that holds a ticket, sits idle and has written nothing for half an hour, and sends
+again a seat's failed-turn notice that did not land.
 No model runs. The run's PRs are hooks/pr_queue.py's, which uses the GitHub helpers here (`reviewed`,
 `words`, `trunk`). One minder per run; each launcher starts it, and it ends when the run's workspace is
 another run's.
@@ -225,6 +226,20 @@ def quiet(run: Path) -> None:
             record(run, "quiet", f"told the orchestrator {seat} is quiet", for_seat=seat, last=last)
 
 
+def stopped(run: Path) -> None:
+    """Send again each notice of a seat's failed turn (team_stop.py --failure) that did not land."""
+    events = board.read_events(run)[0]
+    mine = store.store_for(run).run_id
+    for i, e in enumerate(events):
+        if e["op"] != "stopped" or not board.ours(e, mine):
+            continue
+        if any(x["op"] == "stop-told" and x.get("last") == i for x in events):
+            continue
+        if send(run, "orchestrator", str(e.get("text")), landed=True):
+            seat = e.get("for_seat")
+            record(run, "stop-told", f"told the orchestrator {seat}'s turn failed", for_seat=seat, last=i)
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(
         prog="minder.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -253,6 +268,7 @@ def main(argv: list[str] | None = None) -> int:
                 if time.monotonic() - nagged >= NAG:
                     nag(run)
                     quiet(run)
+                    stopped(run)
                     nagged = time.monotonic()
             except (board.BoardError, pg.PgError, OSError) as e:  # asked again at the next read
                 complain(str(e))

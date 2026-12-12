@@ -154,3 +154,15 @@ def test_a_ticket_an_earlier_run_left_is_not_reported(run, screen, sent, monkeyp
     monkeypatch.setattr(minder.store.FileStore, "run_id", "now")
     minder.quiet(run)
     assert out == []
+
+
+def test_a_failed_turns_notice_that_did_not_land_is_sent_until_it_does(run, sent):
+    out, went = sent
+    board_with(run, board.event("minder", "stopped", board.NO_TICKET, for_seat="agent1", text="agent1 stopped"))
+    went["ok"] = False
+    minder.stopped(run)
+    assert [t for _, t, _ in out] == ["agent1 stopped"]
+    went["ok"] = True
+    minder.stopped(run)
+    minder.stopped(run)  # told: not sent again
+    assert len(out) == 2 and [e["op"] for e in board.read_events(run)[0]][-1] == "stop-told"

@@ -1115,6 +1115,16 @@ def test_an_answer_leaves_a_hold_given_while_it_was_written(run, monkeypatch):
     assert held(run) == {"agent2": ["stop"]}
 
 
+def test_a_checker_mistake_of_a_kind_with_no_code_is_deducted(run, monkeypatch):
+    monkeypatch.setattr(board, "pr_facts", lambda pr, cwd, repo: {"merged": True, "rounds": 1, "lines": 40})
+    b(run, "add", "guard", "--class", "build", "--pr", "7", "--seat", "orchestrator")
+    b(run, "take", "T1", "--seat", "agent2")
+    b(run, "put", "T1", "--pr", "7", "--seat", "agent2")
+    assert b(run, "outcome", "T1", "--seat", "orchestrator") == 0
+    assert b(run, "grade", "T1", "mistake 3 (wrong-fact)", "--deduct", "checker-mistake", "--seat", "orchestrator") == 0
+    assert card(run, "agent2")["items"][0]["reason"] == "1 round, -1 checker-mistake"
+
+
 def qa_ticket(run: Path) -> None:
     (run / "team.toml").write_text(TEAM + '[steps.qa]\nrung = "LOW"\n')
     b(run, "add", "check the page", "--class", "qa", "--seat", "orchestrator")
