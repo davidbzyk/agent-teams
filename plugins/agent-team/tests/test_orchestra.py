@@ -334,7 +334,7 @@ def test_a_new_run_takes_the_next_free_name(env, capsys):
     first = Path(capsys.readouterr().out.splitlines()[0])
     assert up(env, "--workspace", "two") == 0
     second = Path(capsys.readouterr().out.splitlines()[0])
-    assert second.name == first.name + "-a"
+    assert second.name == first.name + "-2"
 
 
 def write_lineup(env, agents: dict) -> Path:
@@ -968,7 +968,7 @@ def test_a_new_postgres_run_skips_a_name_already_in_runs(pg_env, capsys):
     today = datetime.now().strftime("%m-%d-%y") + "-mac"
     store.new_run(env["tmp"] / "elsewhere" / today, env["dsn"], "mac", today, env["tmp"] / "mac.lock")
     assert up(env, lineup=env["pg"]) == 0
-    assert Path(capsys.readouterr().out.splitlines()[0]).name == today + "-a"
+    assert Path(capsys.readouterr().out.splitlines()[0]).name == today + "-2"
 
 
 def test_a_new_run_in_an_open_workspace_says_its_tabs_keep_their_old_run(pg_env, capsys):
@@ -1111,3 +1111,13 @@ def test_a_run_whose_team_ended_is_never_picked_for_its_workspace_again(tmp_path
     assert orchestra.pick_run(tmp_path, None, ws) == run
     board.ended_marker(run).touch()  # `team done` closed it
     assert orchestra.pick_run(tmp_path, None, ws) not in (run, None)
+
+
+def test_a_new_run_is_named_after_its_lineup(tmp_path):
+    # run names are read to tell teams apart: a letter by launch order put lineup mac on run mac-b
+    today = datetime.now().strftime("%m-%d-%y")
+    first = orchestra.pick_run(tmp_path, None, None, team_name="mac-b")
+    assert first.name == f"{today}-mac-b"
+    first.mkdir()
+    assert orchestra.pick_run(tmp_path, None, None, team_name="mac-b").name == f"{today}-mac-b-2"
+    assert orchestra.pick_run(tmp_path, None, None, team_name="mac").name == f"{today}-mac"

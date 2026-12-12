@@ -46,7 +46,7 @@ If any of these remain unclear, apply `orchestrator-loop`, step 1. Ask only for 
 ## Where everything is
 
 - **Runs root.** The folder the user names; otherwise `$TEAM_RUNS_ROOT` when it is set, else `~/.local/state/agent-team/mac/runs` (as `/agent-team:orchestra` uses).
-- **Run name.** The existing run's folder when picking up. A new run made by `orchestra.py up` is `<mm-dd-yy>-mac[-a…]`; one made by `team.py team` is `<yyyy-mm-dd>-<workspace title, lowercased, dashes>`.
+- **Run name.** The existing run's folder when picking up. A new run made by `orchestra.py up` is `<mm-dd-yy>-<lineup>[-2…]`, named after its lineup; one made by `team.py team` is `<yyyy-mm-dd>-<workspace title, lowercased, dashes>`.
 - **RUN_DIR.** The first line `team.py team` prints.
 
 ## Opening steps

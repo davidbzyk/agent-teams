@@ -90,6 +90,8 @@ The argument is the repo every seat starts in (default: the current directory). 
 
 or `here's an issue: <url>`, a note's path, or `pick up where we left off`. `/agent-team:orchestra ~/Projects/my-repo` starts the same team from inside Claude Code.
 
+A new run is named after its lineup and the day: `12-12-26-mac` for `lineups/mac.json`, `12-12-26-mac-b` for `lineups/mac-b.json`. A second run of one lineup that day is `-2`, `-3`. A launch into a workspace that already has a run picks that run up instead. Runs started on another Mac, and issue lanes, are named after their host.
+
 ### A second Mac team (MacB)
 
 `lineups/mac-b.json` is a second Mac team that runs beside the first: the same roster, its own `Mac Trace To Skill` workspace, its own database (`agent_team_b`) and a board on `http://127.0.0.1:8795/`. Point `launch/mac` at it:
