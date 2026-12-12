@@ -1,6 +1,6 @@
 # The Mac
 
-On a Mac the team runs as tabs of one cmux workspace, `Mac Orchestra`: an `orchestrator` tab, `agent1` to `agent12` from `lineups/mac-roster.json`, and a `board` tab. Start it with `launch/mac`. By default the team's record (board, comments, ledger, logbook, messages, seats) lives in a local Postgres database, `agent_team`, and rolls from run to run, and the board is a live page this Mac serves at `http://127.0.0.1:8797/`. Without Postgres the team runs on files in its run folder.
+On a Mac the team runs as tabs of one cmux workspace, `Mac Orchestra`: an `orchestrator` tab, `agent1` to `agent10` from `lineups/mac-roster.json` (MacD, which keeps Astra, has `agent11`), and a `board` tab. Start it with `launch/mac`. By default the team's record (board, comments, ledger, logbook, messages, seats) lives in a local Postgres database, `agent_team`, and rolls from run to run, and the board is a live page this Mac serves at `http://127.0.0.1:8797/`. Without Postgres the team runs on files in its run folder.
 
 Paths below are relative to the `agent-team` folder of your clone of the repo, so start with `cd agent-teams/plugins/agent-team`. Run every command in a terminal inside the cmux app: a seat started from an ssh shell cannot use cmux's messaging.
 
@@ -39,7 +39,7 @@ launch/mac ~/Projects/my-repo
 
 The argument is the repo every seat starts in (default: the current directory). `/agent-team:orchestra ~/Projects/my-repo` does the same from inside Claude Code.
 
-- **No `Mac Orchestra` workspace:** a new run, `<mm-dd-yy>-mac` under the runs root, then `-a`, `-b`, ... when that name is taken by a folder or by a run in the database. The runs root is `$TEAM_RUNS_ROOT`, else `~/.local/state/agent-team/mac/runs`. On Postgres the folder is scratch: `store.json` (which database, team and run), `lineup.json`, `msgs/`, and the filled-in templates.
+- **No `Mac Orchestra` workspace:** a new run named after its lineup, `<mm-dd-yy>-<lineup>` under the runs root (`12-12-26-mac-b` for `lineups/mac-b.json`), then `-2`, `-3`, ... when that name is taken by a folder or by a run in the database. The runs root is `$TEAM_RUNS_ROOT`, else `~/.local/state/agent-team/mac/runs`. On Postgres the folder is scratch: `store.json` (which database, team and run), `lineup.json`, `msgs/`, and the filled-in templates.
 - **The workspace is open:** the run that recorded cmux's id for it, even after a rename. Only missing tabs start, matched by title. A running tab keeps its model; a lineup that changes it is refused.
 - **Every time:** the seats are written to the database, a watcher keeps the roster in step with the open tabs (its log is `<run>/locks/watch.log`), and the board server is started for this run, or restarted if it served another, before the board tab opens.
 

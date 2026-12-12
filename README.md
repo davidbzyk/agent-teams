@@ -167,6 +167,8 @@ Settings are plain environment variables, all optional. [.env.example](.env.exam
 | `AGENT_TEAM_STATE` | The Linux server's state folder; its runs go under `<state>/server/runs`. Default: `~/.local/state/agent-team`. |
 | `AGENT_TEAM_SAVED` | Where `team done` saves a finished run. Default: `~/.local/share/agent-team-runs`. |
 | `AGENT_TEAM_AFTER_SAVE` | A command `team done` runs once a run is saved, with the saved folder as its last argument, for example to start a refinement. Unset by default: nothing runs. |
+| `AGENT_TEAM_PYTHON` | A Python 3.14 or newer for the scripts to try first, when a seat's own `python3` is older. |
+| `AGENT_TEAM_PG_PORT` | Linux server only: the port of its `agent_team` Postgres cluster. Default: `5433`. |
 | `AGENT_TEAM_PSQL` | The `psql` to run, if Homebrew's `postgresql@18` is not linked onto your `PATH`. Default: `psql`. |
 | `AGENT_TEAM_DIR`, `ISSUE_LANES_DIR` | Where each plugin finds the other, if neither the repo layout nor the plugin cache does. |
 

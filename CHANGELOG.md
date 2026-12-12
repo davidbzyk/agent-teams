@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- Docs caught up with the code: run naming in `docs/mac.md`, the Mac and lanes seat counts (`agent1` to `agent10`, `lane1` to `lane10`), the orchestrator guard rules in the hooks table, Astra on the ladder, the lineup keys `orchestrator`, `orchestrator_env` and `seat`, each Mac team's board port, a busy server seat still getting comments, `board` and `team` on every seat's PATH, `board ready`'s merge line, the full `board` and `team` command lists, and the `AGENT_TEAM_PYTHON`, `AGENT_TEAM_PG_PORT`, `TEAM_REPO` and `TEAM_END_WAIT` settings.
+
 ## agent-team 0.16.0 and issue-lanes 0.5.5
 
 - Docs: the root README, the issue-lanes README and `.env.example` now say how a finished run is saved for a refinement loop (`team done`, `~/.local/share/agent-team-runs/<lineup>/`), with the `AGENT_TEAM_SAVED` and `AGENT_TEAM_AFTER_SAVE` settings. The ending section also covers `team wake` watches and what happens when a close fails.
