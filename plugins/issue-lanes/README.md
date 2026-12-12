@@ -43,6 +43,8 @@ Runs live under `$TEAM_RUNS_ROOT`, else `~/.local/state/agent-team/lanes/runs`. 
 | `--roster` | starts nothing; rewrites the roster from the seats that are running, for seats you restarted by hand |
 | `--run`, `--runs-root`, `--workspace`, `--lineup` | override the defaults |
 
+Lanes end the way every team does: at the end of its wind-down the orchestrator runs `team done`, which ends every lane's session and closes the workspace. It then saves the run, every lane's session logs and the board's rows under `~/.local/share/agent-team-runs/<lineup>/`, where a skill-refinement loop reads them. agent-team's README has the details: [How a team ends, and what is saved](../agent-team/README.md#how-a-team-ends-and-what-is-saved).
+
 ## QA after release
 
 After a release, a MEDIUM-or-higher lane other than the builder checks the change on the running app. The build ticket closes at merge, but the QA ticket and tracker issue stay open until QA passes; changes with nothing running to check close at merge with a recorded reason, as described in [agent-team's QA section](../agent-team/README.md#qa-on-released-work). For an existing run without the `qa` class, first copy the template's `[steps.qa]` block into its `team.toml`.
