@@ -283,11 +283,11 @@ Each CLI gets them its own way, and the launchers do it. Nothing is installed.
 | --- | --- | --- |
 | Claude Code | with the plugin | hiding secrets in what a failed command printed: it takes a changed result only from a tool that worked |
 | Codex | `hooks/codex` adds them to its launch line | |
-| Grok (`cursor-agent`) | it loads the Claude Code plugin | the message at the start of a session; hiding secrets: a hook cannot change the tool's result |
-| Antigravity (`agy`) | `--add-dir hooks/antigravity` | hiding secrets: a hook is not given the tool's result |
+| Grok (`cursor-agent`) | it loads the Claude Code plugin, matching its own tools to the plugin's Claude Code names | the message at the start of a session: Grok passes on nothing a start hook says, so the seat gets it with its first tool's result, and not again after a compaction |
+| Antigravity (`agy`) | `--add-dir hooks/antigravity` | |
 | Pi | `-e hooks/pi.ts` | |
 
-They have been tried in real Claude Code and Codex sessions. For Grok, Antigravity and Pi they are written from each CLI's documentation and not yet tried.
+They have been tried in real Claude Code and Codex sessions; in Grok 2.0.15 and Antigravity 1.5.29, the start message and the hidden secrets (in a command's output and a file read). The rest, and Pi, are written from each CLI's documentation and not yet tried.
 
 A secret is recognised by the form its issuer gives it (Anthropic, OpenAI, GitHub, AWS, Google, Slack, Stripe and others), as the password in a connection string (not a placeholder there, such as `{password}`), as the value in `SOME_TOKEN=value`, or as the value of one of the machine's own variables named `..._KEY`, `..._TOKEN`, `..._SECRET` or `..._PASSWORD`. In those last two it has at least 16 characters: a shorter one could be part of an ordinary word. Any other password looks like any other word, and is not hidden.
 
