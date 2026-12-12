@@ -21,7 +21,7 @@ tab named `orchestrator`, or the one with role orchestrator. It goes first.
 up:
   - picks the run folder: --run NAME; else the run under --runs-root whose agents.json names the
     live workspace (by ref, or after a cmux restart by title, the newest); else the first free
-    <mm-dd-yy>-mac, <mm-dd-yy>-mac-a, ... under --runs-root;
+    <mm-dd-yy>-<lineup>, <mm-dd-yy>-<lineup>-2, ... under --runs-root;
   - writes lineup.json (the lineup as launched; a different one is kept as lineup.<utc>.json), the
     team-run templates that are missing (an existing file is kept) and the board, so the board
     tab has a page to open. Each command is typed as the lineup writes it, so ~ and $VAR expand;
@@ -459,8 +459,9 @@ def pick_run(
     team_name: str | None = None,
     taken: set[str] | frozenset[str] = frozenset(),
 ) -> Path:
-    """`tag` ends a new run's name: `mac` here, the host's name for seats on another Mac, so
-    two Macs filing runs into one synced folder never pick the same name. With `dsn` (a store
+    """A new run is named after its lineup (`team_name`), so its name says which team it is; with
+    none, `tag` ends it: the host's name for seats on another Mac, so two Macs filing runs into one
+    synced folder never pick the same name. With `dsn` (a store
     lineup) the live workspace's run is the team's Postgres run that names it (store.
     run_for_workspace), else a file run that names its ref and title: an older file run is never
     picked by title, and never over a Postgres run, since a ref cmux reused after a restart can
@@ -496,8 +497,9 @@ def pick_run(
                 same_title.append(p.parent)
         if same_title and not dsn:
             return same_title[0]
-    stem = datetime.now().strftime("%m-%d-%y") + "-" + team.safe_name(tag)
-    for suffix in ["", *(f"-{c}" for c in "abcdefghijklmnopqrstuvwxyz")]:
+    # a second run of one lineup in a day is -2, -3: a letter would read as another lineup's name
+    stem = datetime.now().strftime("%m-%d-%y") + "-" + team.safe_name(team_name or tag)
+    for suffix in ["", *(f"-{n}" for n in range(2, 28))]:
         if not (root / f"{stem}{suffix}").exists() and f"{stem}{suffix}" not in taken:
             return root / f"{stem}{suffix}"
     raise OrchestraError(f"every run name for today is taken under {root}; pass --run")
