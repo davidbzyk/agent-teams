@@ -28,7 +28,8 @@ lines go through `team log` only: a raw append to `logbook.md` is refused.
 issue). The orchestrator writes it once, at the end (the "Before the end" steps), or when the user asks
 for a handoff or a restart. Until then the board is the live record, and the orchestrator neither opens
 nor edits the project issue. Its text is `board handoff` with no ticket, plus the user's rulings, and it
-replaces the issue's whole description. Each worked tracker issue gets its one handoff comment in the
+replaces the issue's description, except the list of held and planning items the board never had (on
+GitHub they live only there): that list stays as it is. Each worked tracker issue gets its one handoff comment in the
 same step. A seat that hands off after it was written is added to it in that same turn.
 
 **The teardown list is yours.** Check it before you clear a seat and before you say "done" or "restart".
