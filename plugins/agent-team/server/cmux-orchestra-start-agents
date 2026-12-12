@@ -221,9 +221,9 @@ with (runtime / f"cmux-orchestra-agents-{team}.lock").open("w") as lock:
         if not window_id:
             label = f"{agent['model_window']} · {directory.name if directory != home else '~'}"
             # the command as the lineup writes it, so ~ and $VAR expand as they do on the Macs
-            start = f"exec {agent['command']}"
+            start = f"exec {orchestra.with_env(agent['command'], agent.get('env'))}"
             if team_run:  # board.py and team.py read the seat and the run from these
-                start = f"exec {orchestra.seat_command(agent['command'], team_run.name, name)}"
+                start = f"exec {orchestra.seat_command(agent['command'], team_run.name, name, agent.get('env'))}"
                 start = f"{orchestra.seat_env(name, team_run)}; {start}"
             shell = ["/usr/bin/zsh", "-lic", start]
             if exists:

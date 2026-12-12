@@ -112,6 +112,17 @@ def test_a_dry_run_starts_nothing(env):
     assert not env["registry"].exists()
 
 
+def test_a_server_lineups_orchestrator_env_is_set_for_its_orchestrator_alone(env):
+    lineup = json.loads(env["lineup"].read_text())
+    env["lineup"].write_text(json.dumps(lineup | {"orchestrator_env": {"AGY_CLI_AUTO_COMPACT_OVERRIDE": "800K"}}))
+    r = start(env, "--refresh-routing", str(env["work"]))
+    assert r.returncode == 0, r.stderr
+    sessions = state(env)["sessions"]
+    lead = sessions["orchestrator"]["argv"][-1]
+    assert f"exec env AGY_CLI_AUTO_COMPACT_OVERRIDE=800K {ROSTER['orchestrator']['cli']} " in lead
+    assert not [s for s, v in sessions.items() if s != "orchestrator" and "AGY_CLI" in v["argv"][-1]]
+
+
 def test_every_seat_starts_with_the_roster_command_and_the_registry_matches(env):
     env["registry"].parent.mkdir()
     env["registry"].write_text(

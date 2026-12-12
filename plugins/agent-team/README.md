@@ -104,7 +104,7 @@ Then `/agent-team:start-team` in its orchestrator tab, as above. Without the var
 
 ### A Mac team with a Neon orchestrator (MacC)
 
-`lineups/mac-c.json` is a third Mac team: the same roster, with its `neon` seat (Gemini Neon on `agy`, at high effort) as the orchestrator, by the lineup's `"orchestrator": "neon"`. It has its own `Mac C` workspace, database (`agent_team_c`) and board on `http://127.0.0.1:8794/`. Start it as MacB, with `lineups/mac-c.json`:
+`lineups/mac-c.json` is a third Mac team: the same roster, with its `neon` seat (Gemini Neon on `agy`, at high effort) as the orchestrator, by the lineup's `"orchestrator": "neon"`. Its `"orchestrator_env"` sets environment variables for the orchestrator seat alone (put in front of its command with `env`, on the Mac and the server launchers; its values are written into the run folder's `lineup.json` like every seat's command, so never put a secret in it, as [SECURITY.md](../../SECURITY.md) says of run folders): here `AGY_CLI_AUTO_COMPACT_OVERRIDE=800K`, so agy compacts the orchestrator's conversation at 800k tokens (agy's `/context` shows it). That value is the maintainer's setting for this team, set 2026-12-11; without it agy shows only "Auto-compact at server default", with no number. It has its own `Mac C` workspace, database (`agent_team_c`) and board on `http://127.0.0.1:8794/`. Start it as MacB, with `lineups/mac-c.json`:
 
 ```
 AGENT_TEAM_MAC_LINEUP=lineups/mac-c.json launch/mac --setup-db                     # once: its database
