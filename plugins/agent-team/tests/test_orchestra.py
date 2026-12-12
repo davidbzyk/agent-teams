@@ -435,10 +435,11 @@ def test_a_running_tab_keeps_its_model_so_a_changed_one_is_refused(env, capsys):
 
 def test_the_rosters_reasoning_is_what_runs(env, capsys):
     def pick(r):
+        seat = {s["model_window"]: s for s in r["seats"]}
         r["orchestrator"]["reasoning"] = "medium"
-        r["seats"][0]["reasoning"] = "high"  # opus
-        r["seats"][3]["reasoning"] = "low"  # sol, on codex
-        r["seats"][6]["reasoning"] = "low"  # hydrogen, on agy: the effort is in the model name
+        seat["opus"]["reasoning"] = "high"
+        seat["sol"]["reasoning"] = "low"  # on codex
+        seat["hydrogen"]["reasoning"] = "low"  # on agy: the effort is in the model name
 
     assert up(env, lineup=roster_lineup(env, pick)) == 0
     run = Path(capsys.readouterr().out.splitlines()[0])
