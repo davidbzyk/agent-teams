@@ -203,7 +203,7 @@ def close(run: Path, st: Any, data: Any) -> list[str]:
             if later:
                 left.append(f"cmux workspace {ws}: run {later[0].name} has it now, so it was left open")
             elif ws:
-                orchestra.cmux("close-workspace", "--workspace", str(ws), "--force")  # its seats still run
+                close_workspace(str(ws))
         except (orchestra.OrchestraError, pg.PgError) as e:
             left.append(f"cmux workspace {ws}: {e}")
     elif roster.transport == "tmux":
@@ -231,12 +231,19 @@ def close(run: Path, st: Any, data: Any) -> list[str]:
             if title and not others and (ours is not None or gone):
                 ws = orchestra.find_workspace(orchestra.tree(), str(title))
                 if ws:
-                    orchestra.cmux("close-workspace", "--workspace", str(ws.get("id") or ws.get("ref")), "--force")
+                    close_workspace(str(ws.get("id") or ws.get("ref")))
         except (orchestra.OrchestraError, team.TeamError) as e:
             left.append(f"cmux workspace {title}: {e}")
     else:  # cmux-tui, or seats on another Mac over cmux ssh
         left.append(f"the seats' tabs ({roster.transport} on {roster.ssh or 'this machine'}): close them yourself")
     return left
+
+
+def close_workspace(ws: str) -> None:
+    """Close a workspace whose seats still run (--force), unpinning it first: cmux refuses to close a
+    pinned one, and unpinning one that is not pinned does nothing."""
+    orchestra.cmux("workspace-action", "--action", "unpin", "--workspace", ws)
+    orchestra.cmux("close-workspace", "--workspace", ws, "--force")
 
 
 def copy_file(src: Path, dst: Path, sums: dict[str, str], rel: str) -> None:

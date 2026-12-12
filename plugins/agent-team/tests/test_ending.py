@@ -21,6 +21,11 @@ import team
 from test_board_rules import b, run  # noqa: F401  (run is a fixture)
 
 FAKE = '#!/bin/sh\necho "$@" >>"{log}"\n{tail}'
+# the workspace is pinned (by hand, in cmux): close-workspace is refused until it is unpinned
+PINNED = (
+    'case "$*" in "workspace-action --action unpin"*) touch "{unpinned}";; close-workspace*) [ -e "{unpinned}" ] || '
+    '{{ echo "Error: protected: Pinned workspaces can\'t be closed while pinned. Unpin the workspace first." >&2; exit 1; }};; esac\n'
+)
 
 
 @pytest.fixture
@@ -32,8 +37,8 @@ def home(tmp_path, monkeypatch, run):
     monkeypatch.setenv("AGENT_TEAM_SAVED", str(tmp_path / "saved"))
     monkeypatch.setenv("TEAM_END_WAIT", "0")
     monkeypatch.setattr(ending, "tell", lambda text: None)
-    # cmux will not close a workspace whose tabs still run something unless told to
-    held = 'case "$*" in close-workspace*) case "$*" in *--force*) ;; *) echo "Error: confirmation_required" >&2; exit 1;; esac;; esac\n'
+    # cmux will not close a workspace whose tabs still run something unless told to, nor a pinned one
+    held = PINNED.format(unpinned=tmp_path / "unpinned") + 'case "$*" in close-workspace*) case "$*" in *--force*) ;; *) echo "Error: confirmation_required" >&2; exit 1;; esac;; esac\n'
     for name, tail in (("cmux", held), ("tmux", "")):
         fake = tmp_path / name
         fake.write_text(FAKE.format(log=tmp_path / f"{name}.log", tail=tail))
@@ -119,7 +124,10 @@ def test_end_saves_only_the_runs_sessions_as_a_lane_run_and_closes_the_workspace
     data = json.loads((run / "agents.json").read_text())
     (run / "agents.json").write_text(json.dumps({**data, "workspace_id": "WS-1"}))
     assert team.main(["--run", str(run), "end"]) == 0
-    assert (tmp_path / "cmux.log").read_text().split() == ["close-workspace", "--workspace", "WS-1", "--force"]
+    assert (tmp_path / "cmux.log").read_text().splitlines() == [
+        "workspace-action --action unpin --workspace WS-1",  # a pinned workspace cannot be closed
+        "close-workspace --workspace WS-1 --force",
+    ]
     (meta,) = saved_runs(tmp_path)
     saved = meta.parent
     assert saved.parent.name == "mac" and re.fullmatch(r"\d{4}-\d\d-\d\d-\d{6}-aaaaaaaa", saved.name)
@@ -157,7 +165,7 @@ def tmux_team(run, tmp_path, monkeypatch, lane1_run, targets=("orchestrator", "l
     tail = dead if no_server else f"case \"$*\" in *list-panes*) {listing};; esac"
     (tmp_path / "tmux").write_text(FAKE.format(log=tmp_path / "tmux.log", tail=tail + "\n"))
     tree = {"windows": [{"workspaces": [{"title": "Issue Lanes", "id": "LANES-1", "ref": "workspace:9"}]}]}
-    (tmp_path / "cmux").write_text(FAKE.format(log=tmp_path / "cmux.log", tail=f"""case "$1" in tree) echo '{json.dumps(tree)}';; close-workspace) case "$*" in *--force*) ;; *) exit 1;; esac;; esac\n"""))
+    (tmp_path / "cmux").write_text(FAKE.format(log=tmp_path / "cmux.log", tail=PINNED.format(unpinned=tmp_path / "unpinned") + f"""case "$1" in tree) echo '{json.dumps(tree)}';; close-workspace) case "$*" in *--force*) ;; *) exit 1;; esac;; esac\n"""))
     seat = {"orchestrator": {"role": "orchestrator", "command": "claude"}, "lane1": {"command": "codex"}}
     roster = {"transport": "tmux", "tmux_socket": str(sock),
               "agents": {tab: {"tab_title": tab, "tmux_session": tab, "tmux_target": target, **seat[tab]}

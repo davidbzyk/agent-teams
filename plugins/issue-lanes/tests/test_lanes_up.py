@@ -99,8 +99,16 @@ elif argv[:2] == ["workspace", "create"]:
                              "title": argv[argv.index("--name") + 1],
                              "panes": [{"ref": ref("pane"), "surfaces": surf}]})
     print("OK " + st["workspaces"][-1]["ref"])
+elif argv[:3] == ["workspace-action", "--action", "unpin"]:
+    r = argv[argv.index("--workspace") + 1]
+    for w in st["workspaces"]:
+        if w["ref"] == r:
+            w["pinned"] = False
 elif argv[:1] == ["close-workspace"]:
     r = argv[argv.index("--workspace") + 1]
+    if any(w.get("pinned") for w in st["workspaces"] if w["ref"] == r):
+        print("Error: protected: Pinned workspaces can't be closed while pinned.", file=sys.stderr)
+        sys.exit(1)
     st["workspaces"] = [w for w in st["workspaces"] if w["ref"] != r]
 else:
     sys.exit(3)
@@ -202,6 +210,12 @@ def save(env, st: dict) -> None:
 
 def sessions(env) -> dict[str, dict]:
     return {s["name"]: s for s in state(env)["sessions"]}
+
+
+def pin_all(env) -> None:
+    """The user pins the open workspaces in cmux, which will not close a pinned one."""
+    st = state(env)
+    save(env, {**st, "workspaces": [{**w, "pinned": True} for w in st["workspaces"]]})
 
 
 def tabs(env, title: str = "Issue Lanes") -> list[str]:
@@ -421,6 +435,7 @@ def test_after_the_tabs_close_a_rerun_reopens_them_and_types_only_new_seats(
 def test_fresh_closes_the_seats_and_starts_the_lineup_in_a_new_run(env, capsys):
     assert up(env) == 0
     first = capsys.readouterr().out.splitlines()[0]
+    pin_all(env)
     assert up(env, "--fresh") == 0
     second = capsys.readouterr().out.splitlines()[0]
     assert second != first and Path(first).exists()  # the old run folder is kept
@@ -757,6 +772,7 @@ def test_view_from_attaches_a_prefixed_lineups_sessions_under_plain_tab_names(ma
 def test_view_from_again_replaces_the_view_instead_of_doubling_it(mac1, capsys):
     hand_started(mac1, ALL)
     assert view() == 0
+    pin_all(mac1)
     assert view() == 0
     assert "replaced 'Issue Lanes (mac1)'" in capsys.readouterr().out
     assert [w["title"] for w in state(mac1)["workspaces"]] == ["Issue Lanes (mac1)"]
