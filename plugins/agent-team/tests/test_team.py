@@ -1305,6 +1305,72 @@ def test_assign_sends_the_full_title_and_lists_open_marks(env, capsys, ticket):
     assert "mistake 2" not in text and "other" not in text
 
 
+def test_assign_names_the_tickets_spec(env, ticket, tmp_path):
+    spec = tmp_path / "T1.md"
+    spec.write_text("the plan")
+    assert ticket("add", "fix the page", "--class", "build", "--spec", str(spec)) == 0
+    assert team(env, "assign", "agent1", "T1") == 0
+    assert f"Spec: {spec.resolve()}, read it in full before your plan" in told(env)
+
+
+def test_clear_wants_a_handoff_from_a_seat_holding_a_ticket(env, capsys, ticket):
+    (env.run / "logbook.md").write_text("")
+    assert ticket("add", "fix the page", "--class", "build") == 0
+    assert ticket("--seat", "agent1", "take", "T1") == 0
+    assert team(env, "clear", "agent1") == 1
+    assert 'run board handoff T1 "<state; next>" first' in capsys.readouterr().err
+    assert keys(env) == []
+    assert team(env, "clear", "agent1", "--no-handoff", "it is stuck at a dialog") == 0
+    assert "it is stuck at a dialog" in (env.run / "logbook.md").read_text()
+
+
+def test_assign_wants_a_handoff_for_the_seats_ticket_in_review(env, capsys, ticket):
+    (env.run / "logbook.md").write_text("")
+    assert ticket("add", "fix the page", "--class", "build") == 0
+    assert ticket("add", "fix the form", "--class", "build") == 0
+    assert ticket("--seat", "agent1", "take", "T1") == 0
+    assert ticket("--seat", "agent1", "put", "T1", "--pr", "5") == 0
+    assert team(env, "assign", "agent1", "T2") == 1
+    assert 'run board handoff T1 "<state; next>" first' in capsys.readouterr().err
+    assert keys(env) == []
+    assert team(env, "assign", "agent1", "T2", "--no-handoff", "its PR merged") == 0
+    assert "its PR merged" in (env.run / "logbook.md").read_text()
+
+
+def test_clear_wants_no_handoff_for_an_earlier_runs_ticket(env, monkeypatch, ticket):
+    import board
+    import store
+
+    left = [board.event("orchestrator", "add", "T1", title="old"), board.event("agent1", "take", "T1")]
+    board.change(env.run, lambda _: [e | {"run_id": "before"} for e in left])
+    monkeypatch.setattr(store.FileStore, "run_id", "now")
+    assert team(env, "clear", "agent1") == 0
+
+
+def test_a_cleared_seat_owes_a_handoff_for_a_ticket_it_resumed(env, monkeypatch):
+    import board
+    import store
+
+    left = [
+        board.event("orchestrator", "add", "T1", title="old"),
+        board.event("agent1", "take", "T1"),
+        board.event("agent1", "handoff", "T1", text="half done"),
+    ]
+    board.change(env.run, lambda _: [e | {"run_id": "before"} for e in left])
+    board.change(env.run, lambda _: [board.event("agent1", "resume", "T1") | {"run_id": "now"}])
+    monkeypatch.setattr(store.FileStore, "run_id", "now")
+    assert team(env, "clear", "agent1") == 1  # the earlier run's handoff is not this run's
+
+
+def test_a_refused_clear_writes_no_logbook_line(env, ticket):
+    (env.run / "logbook.md").write_text("")
+    assert ticket("add", "fix the page", "--class", "build") == 0
+    assert ticket("--seat", "agent1", "take", "T1") == 0
+    pane(env, "%24", BUSY)
+    assert team(env, "clear", "agent1", "--no-handoff", "stuck") == 1
+    assert "stuck" not in (env.run / "logbook.md").read_text()
+
+
 CODEX_IDLE = "output\n\n› \n  gpt-6.2-sol high · Ready · /x\n"
 
 
@@ -1346,3 +1412,17 @@ def test_a_message_still_queued_when_a_codex_turn_ends_is_typed(cmux, capsys):
         ["send", "--surface", "surface:3", "--paste", "--", "[from orchestrator] approved"],
         ["send-key", "--surface", "surface:3", "enter"],
     ]
+
+
+def test_inbox_full_prints_a_long_message_whole(cmux, capsys):
+    import test_cmux
+
+    test_cmux.screen(cmux, "surface:2", test_cmux.IDLE)
+    test_cmux.listed(cmux, "wakes", "surface:2")
+    body = "word " * 40
+    assert team(cmux, "send", "opus1", body.strip()) == 0
+    capsys.readouterr()
+    assert team(cmux, "inbox", "opus1") == 0
+    assert body.strip() not in capsys.readouterr().out
+    assert team(cmux, "inbox", "opus1", "--full") == 0
+    assert body.strip() in capsys.readouterr().out

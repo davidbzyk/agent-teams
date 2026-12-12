@@ -4,10 +4,10 @@
   team.py [--run RUN_DIR] roster [--json]
   team.py [--run RUN_DIR] status
   team.py [--run RUN_DIR] send TAB MESSAGE|- [--from NAME] [--force] [--log EVENT [--pr N]]
-  team.py [--run RUN_DIR] assign TAB TICKET [--outside-merged] [--from NAME]
-  team.py [--run RUN_DIR] clear TAB [--force]
+  team.py [--run RUN_DIR] assign TAB TICKET [--outside-merged] [--from NAME] [--no-handoff WHY]
+  team.py [--run RUN_DIR] clear TAB [--force] [--no-handoff WHY]
   team.py [--run RUN_DIR] peek TAB [-n N]
-  team.py [--run RUN_DIR] inbox [TAB] [-n N]
+  team.py [--run RUN_DIR] inbox [TAB] [-n N] [--full]
   team.py [--run RUN_DIR] log SEAT EVENT DETAIL [--pr N]
   team.py [--run RUN_DIR] tally [--round N] [--json]
   team.py [--run RUN_DIR] done | end   (ending.py: how a team ends, and where its run is saved)
@@ -58,15 +58,17 @@ ends the screen with the row Enter picks highlighted (codex `1. Use current Git 
 which cmux needs into an open dialog) and reads again. Another row highlighted, the menu above other
 output, or the menu still up after that Enter presses nothing more and exits 1 "did not finish". A
 harness with no row in CLEAR_MENU is not read. cmux never sends or clears into the caller's own
-surface. inbox lists a seat's agent messages and their states. A message with a newline,
+surface. inbox lists a seat's agent messages and their states (--full: each text whole). A message with a newline,
 or over 600 characters, is written to RUN_DIR/msgs/<utc>-<tab>.md and one pointer line is sent
 instead, because a newline would submit early. Every send is appended to RUN_DIR/messages.jsonl.
 
 assign gives a seat a ticket: it makes `board.py take`'s checks, prints the ticket's class and rung
 beside the seat's rung, clears the seat, and sends one message naming who is asking, the brief, the
-ticket (its full title, class, repo and base), its skills (skills/roles.toml) and the seat's
-mistakes still unanswered, which the clear wiped from its context. The seat takes the ticket itself.
-A ticket with no class, a refused check or a busy seat sends nothing.
+ticket (its full title, class, repo and base, and its spec), its skills (skills/roles.toml) and the
+seat's mistakes still unanswered, which the clear wiped from its context. The seat takes the ticket
+itself. A ticket with no class, a refused check or a busy seat sends nothing. clear, and so assign,
+refuses a seat that holds a ticket, or has one in review, with no `board handoff` since it took it,
+unless --no-handoff gives the logbook a reason.
 
 send --log EVENT also writes the message's logbook row, under the sender's name; a message that is
 not sent is not logged, and a row that could not be written stops the send.
@@ -1004,10 +1006,33 @@ def cmd_assign(
         f' ("In a team run, these win" settles any clash with your own rules), then `{take}`.'
         f" Skills, under {roles.SKILLS}: {', '.join(roles.skills(t['class']))}"
         + (f". Before your first step, read {' and '.join(str(r) for r in refs)}" if refs else "")
+        + (f". Spec: {t['spec']}, read it in full before your plan" if t.get("spec") else "")
         + (f". Still open from before the clear, each for `board answer N TEXT`: {'; '.join(marks)}" if marks else "")
     )
     args.sender, args.log, args.pr = sender, None, None
     return cmd_send(roster, args, sleep)
+
+
+def wants_handoff(run: Path, tab: str, why: str | None) -> str | None:
+    """Refused when `tab` holds a ticket, or has one in review, with no `board handoff` since it last
+    took it: a clear loses what it knew. --no-handoff passes, and its logbook line is returned for the
+    caller to write once the clear is done."""
+    import board  # it imports this module
+
+    events = board.read_events(run)[0]
+    tickets = board.run_tickets(events, store.store_for(run).run_id)  # a Postgres board holds every run's
+    mine = [t for t in tickets.values() if t["state"] == "taken" and t["seat"] == tab]
+    mine += [t] if (t := board.in_review(tickets).get(tab)) else []
+    for t in mine:
+        ops = [e["op"] for e in events if str(e["id"]) == t["id"] and e["op"] in (*board.GIVEN, "handoff")]
+        if not ops or ops[-1] == "handoff":
+            continue
+        if why:
+            detail = f"cleared {tab} with no handoff of {t['id']}: {' '.join(why.split())}"
+            check_log(run, "orchestrator", "no handoff", detail, None)
+            return detail
+        raise Refused(f'run board handoff {t["id"]} "<state; next>" first, or pass --no-handoff "<why>"')
+    return None
 
 
 def group_references(run: Path) -> list[Path]:
@@ -1038,7 +1063,7 @@ def cmd_inbox(roster: Roster, args: argparse.Namespace) -> int:
                 str(m.get("state", "")),
                 str(m.get("sender_name") or m.get("from") or "-"),
                 str(m.get("created_at") or "")[:19],
-                " ".join(str(m.get("body") or "").split())[:70],
+                " ".join(str(m.get("body") or "").split())[: None if args.full else 70],
             ]
             for m in msgs
         ]
@@ -1073,6 +1098,7 @@ def cmd_clear(
             f"{agent.tab}: no clear command known for harness {agent.harness!r}"
         )
     tmux.guard(agent)
+    unhanded = wants_handoff(Path(args.run), agent.tab, args.no_handoff)  # assign clears through here too
     with pane_lock(Path(args.run), agent.tab):
         check_pane(tmux, agent, args.force)
         empty_input(tmux, agent)
@@ -1089,6 +1115,8 @@ def cmd_clear(
         except EnterRefused as e:  # the command may have opened the dialog cmux saw
             refused = e
         settle_menu(tmux, agent, sleep, refused)
+    if unhanded:
+        write_log(Path(args.run), "orchestrator", "no handoff", unhanded, None)
     print(f"cleared {agent.tab} ({command})")
     return 0
 
@@ -1596,17 +1624,20 @@ def build_parser() -> argparse.ArgumentParser:
     a.add_argument("id", metavar="TICKET")
     a.add_argument("--outside-merged", action="store_true", help="its outside PRs merged")
     a.add_argument("--from", dest="sender", metavar="NAME", help="who is asking")
+    a.add_argument("--no-handoff", metavar="WHY", help="clear a seat with no handoff since its last take, and why")
     c = command("clear", "send the harness's clear command to a tab")
     c.add_argument("tab")
     c.add_argument(
         "--force", action="store_true", help="clear even when the pane looks busy"
     )
+    c.add_argument("--no-handoff", metavar="WHY", help="clear a seat with no handoff since its last take, and why")
     p = command("peek", "last non-blank lines of a pane")
     p.add_argument("tab")
     p.add_argument("-n", type=int, default=30, help="lines (default 30)")
     ib = command("inbox", "cmux agent messages: counts per seat, or one seat's latest")
     ib.add_argument("tab", nargs="?")
     ib.add_argument("-n", type=int, default=20, help="messages to read (default 20)")
+    ib.add_argument("--full", action="store_true", help="print each message whole, not cut at 70 characters")
     lg = command("log", "append one row to logbook.md")
     lg.add_argument("seat")
     lg.add_argument(

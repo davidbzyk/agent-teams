@@ -17,7 +17,10 @@ matched results exactly and reported a missed target honestly.
    build on a spec's claim about the data or the plan. A copy built from counts is a model: the plan
    says "not measured on the real replica" until the probe is back, and you ask for the probe before
    Stop 1. A question about a plan cache or a prepared statement runs the app's own statement, with its
-   parameters, at least six times on one connection.
+   parameters, at least six times on one connection. A read on production names, in the plan's
+   For-approval block, the read-only role and the repo file that says how to connect (a runbook or
+   script path), never a secret. If the repo has no such file, ask the orchestrator once at Stop 1
+   instead of searching. Record the role with `board note`.
 2. Before adding a column, list everything that reads or publishes that table.
 3. Open the reference for your question (below) and name it in your Stop 1 plan.
 4. Plan the tests as `references/testing-without-a-database.md` says: no new test may need a database.

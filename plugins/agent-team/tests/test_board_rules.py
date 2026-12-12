@@ -1113,3 +1113,59 @@ def test_an_answer_leaves_a_hold_given_while_it_was_written(run, monkeypatch):
     monkeypatch.setattr(board, "change", racing)
     assert b(run, "answer", "1", "ran them, 12 pass", "--seat", "agent2") == 0
     assert held(run) == {"agent2": ["stop"]}
+
+
+def test_a_checker_mistake_of_a_kind_with_no_code_is_deducted(run, monkeypatch):
+    monkeypatch.setattr(board, "pr_facts", lambda pr, cwd, repo: {"merged": True, "rounds": 1, "lines": 40})
+    b(run, "add", "guard", "--class", "build", "--pr", "7", "--seat", "orchestrator")
+    b(run, "take", "T1", "--seat", "agent2")
+    b(run, "put", "T1", "--pr", "7", "--seat", "agent2")
+    assert b(run, "outcome", "T1", "--seat", "orchestrator") == 0
+    assert b(run, "grade", "T1", "mistake 3 (wrong-fact)", "--deduct", "checker-mistake", "--seat", "orchestrator") == 0
+    assert card(run, "agent2")["items"][0]["reason"] == "1 round, -1 checker-mistake"
+
+
+def qa_ticket(run: Path) -> None:
+    (run / "team.toml").write_text(TEAM + '[steps.qa]\nrung = "LOW"\n')
+    b(run, "add", "check the page", "--class", "qa", "--seat", "orchestrator")
+    assert b(run, "take", "T1", "--seat", "agent3") == 0
+
+
+def test_the_orchestrator_cannot_close_a_qa_ticket_its_seat_failed(run, capsys):
+    qa_ticket(run)
+    assert b(run, "block", "T1", "FAIL: 2 of 5 filters", "--seat", "agent3") == 0
+    capsys.readouterr()
+    assert b(run, "done", "T1", "--seat", "orchestrator") == 1
+    err = capsys.readouterr().err
+    assert "only its QA seat's board put T1 --done" in err and "Reopen" in err and "board block T1" in err
+    assert tickets(run)["T1"]["state"] != "done"
+
+
+@pytest.mark.parametrize("in_review", [False, True])
+def test_the_orchestrator_cannot_put_a_qa_ticket_done_either(run, capsys, in_review):
+    qa_ticket(run)
+    if in_review:
+        assert b(run, "put", "T1", "FAIL: 2 of 5 filters", "--seat", "agent3") == 0
+    capsys.readouterr()
+    assert b(run, "put", "T1", "--done", "--seat", "orchestrator") == 1
+    assert "only its QA seat's board put T1 --done" in capsys.readouterr().err
+    assert tickets(run)["T1"]["state"] == ("review" if in_review else "taken")
+
+
+def test_its_qa_seat_closes_it_from_review_too(run):
+    qa_ticket(run)
+    assert b(run, "put", "T1", "first pass", "--seat", "agent3") == 0
+    assert b(run, "put", "T1", "--done", "--seat", "agent3") == 0
+    assert tickets(run)["T1"]["state"] == "done"
+
+
+def test_its_qa_seats_pass_closes_it(run):
+    qa_ticket(run)
+    assert b(run, "put", "T1", "--done", "--seat", "agent3") == 0
+    assert tickets(run)["T1"]["state"] == "done"
+
+
+def test_closing_a_ticket_that_is_not_qa_is_unchanged(run):
+    b(run, "add", "notes", "--class", "research", "--seat", "orchestrator")
+    b(run, "take", "T1", "--seat", "agent3")
+    assert b(run, "done", "T1", "--seat", "orchestrator") == 0

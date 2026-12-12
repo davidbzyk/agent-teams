@@ -18,11 +18,16 @@ The rubric and its deduction codes are the run's `report-cards.md`. You record; 
    | `repeat` | a bot raising again what was already answered |
 
 2. **A PR merges:** its outcome (`board outcome <ticket>`), then each deduction with the event that shows
-   it (`board grade <ticket> "<event>" --deduct <code>`), then "Pick up here". All in the same step.
+   it (`board grade <ticket> "<event>" --deduct <code>`). All in the same step.
 3. **A PR changes hands:** each round stays with the seat that held it.
 4. **You get a card too.** Charge yourself with `--for orchestrator`.
 5. **Before you assign,** read the seat's card for that kind of work, and the defects it keeps repeating.
-6. **Before you stop,** `board cards` lists no PR with rounds missing.
+6. **Before you stop,** `board cards` lists no PR with rounds missing. At the end, each checker mistake
+   not struck with `board wrong`, and not already cited by a deduction on its ticket, becomes one:
+   `board grade <ticket> "mistake <n> (<kind>)" --deduct <code> --for <the seat it was called on>`
+   (the ticket may have changed hands since), the code being the mistake's kind when
+   `board grade --help` lists it (`false-ready`, `untested-claim`, `unsafe-action`), else
+   `checker-mistake`.
 
 ## How a grade comes out
 
