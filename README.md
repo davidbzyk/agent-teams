@@ -39,6 +39,7 @@ lineup.json ──> roster.json ──> seats (one tab or tmux session each)
 - Every seat starts with `TEAM_SEAT` and `TEAM_RUN` set. Seats take and put back tickets with `board.py`, and message each other with `team.py send`.
 - The **board** is a page drawn from the run's record on every request. It shows each seat's ticket, how long since its last update, and report cards per seat and per model. On a Postgres run, every ticket has a comment box, and a comment is delivered to the seat holding that ticket.
 - A run folder keeps the brief, the messages, the plans and the logbook, so a dead session can be restarted into the same run and a lost worktree can be recovered.
+- When the work is done, the orchestrator runs `team done`. Every seat and helper is stopped, and the run is saved as one checked folder under `~/.local/share/agent-team-runs/<lineup>/`: each seat's CLI session logs, the run folder, and the board's rows. This is the layout a Rex lane is saved in, so a skill-refinement loop such as trace-to-skill reads every team's runs the same way. See [How a team ends, and what is saved](plugins/agent-team/README.md#how-a-team-ends-and-what-is-saved).
 
 ## Requirements
 
@@ -164,6 +165,8 @@ Settings are plain environment variables, all optional. [.env.example](.env.exam
 | `AGENT_TEAM_SERVER_LINEUP` | The lineup the server scripts use. A lineup's `host_lineup` key gives its path on the server. |
 | `TEAM_RUNS_ROOT` | Where run folders go on a Mac (default `~/.local/state/agent-team/mac/runs`) and for issue lanes and alert triage (default `~/.local/state/agent-team/lanes/runs`). |
 | `AGENT_TEAM_STATE` | The Linux server's state folder; its runs go under `<state>/server/runs`. Default: `~/.local/state/agent-team`. |
+| `AGENT_TEAM_SAVED` | Where `team done` saves a finished run. Default: `~/.local/share/agent-team-runs`. |
+| `AGENT_TEAM_AFTER_SAVE` | A command `team done` runs once a run is saved, with the saved folder as its last argument, for example to start a refinement. Unset by default: nothing runs. |
 | `AGENT_TEAM_PSQL` | The `psql` to run, if Homebrew's `postgresql@18` is not linked onto your `PATH`. Default: `psql`. |
 | `AGENT_TEAM_DIR`, `ISSUE_LANES_DIR` | Where each plugin finds the other, if neither the repo layout nor the plugin cache does. |
 
