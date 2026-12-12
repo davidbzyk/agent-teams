@@ -435,10 +435,11 @@ def test_a_running_tab_keeps_its_model_so_a_changed_one_is_refused(env, capsys):
 
 def test_the_rosters_reasoning_is_what_runs(env, capsys):
     def pick(r):
+        seat = {s["model_window"]: s for s in r["seats"]}
         r["orchestrator"]["reasoning"] = "medium"
-        r["seats"][0]["reasoning"] = "high"  # opus
-        r["seats"][3]["reasoning"] = "low"  # sol, on codex
-        r["seats"][6]["reasoning"] = "low"  # hydrogen, on agy: the effort is in the model name
+        seat["opus"]["reasoning"] = "high"
+        seat["sol"]["reasoning"] = "low"  # on codex
+        seat["hydrogen"]["reasoning"] = "low"  # on agy: the effort is in the model name
 
     assert up(env, lineup=roster_lineup(env, pick)) == 0
     run = Path(capsys.readouterr().out.splitlines()[0])
@@ -478,6 +479,15 @@ def test_a_tab_whose_command_disagreed_with_its_reasoning_is_refused_by_its_comm
     err = capsys.readouterr().err
     assert f"agent1 runs {ran.replace('high', 'xhigh')!r}, the lineup asks for {ran!r}" in err
 
+
+
+def test_each_shipped_mac_team_has_its_own_board_port_database_and_workspace():
+    teams = [orchestra.lineup_options(p, p.read_bytes()) | json.loads(p.read_text())
+             for p in sorted(LINEUP.parent.glob("mac*.json")) if p.name != "mac-roster.json"]
+    assert len(teams) >= 4
+    for key in ("board_port", "store", "workspace"):
+        values = [t[key] for t in teams]
+        assert len(set(values)) == len(values), f"two Mac teams share a {key}: {values}"
 
 
 def test_a_lineup_can_name_a_roster_seat_as_its_orchestrator(env, capsys):

@@ -4,6 +4,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- **MacD, a fourth Mac team with a GPT-6.3 Astra orchestrator.** `lineups/mac-d.json` names the roster's new `astra` seat (codex) as its orchestrator, with its own `Mac D` workspace, `agent_team_d` database and board on port 8793. The other Mac teams leave Astra out, so their seats are unchanged.
 - **A message reaches a fresh, idle agy seat.** Its empty prompt shows the mode's hint (`Auto mode: ... (shift+tab to cycle)`), which `team send` read as a draft and refused. That hint now reads as an empty prompt; a typed draft still does not.
 - **`team end` closes a server run's sessions even when its seats record is empty.** A server run launched without its seats record written had its seats left open by `team end`, with nothing in `not_closed`. It now kills every tmux session the server launcher marked as that run's (`@team-run`), and leaves other runs' sessions alone.
 - **A lineup can set environment variables for its orchestrator alone.** `orchestrator_env` in a lineup that names a roster puts `env NAME=value` in front of the orchestrator seat's command, on the Mac and server launchers, and the run keeps it for a relaunch. Mac C uses it to have its agy orchestrator compact at 800k tokens (`AGY_CLI_AUTO_COMPACT_OVERRIDE=800K`); its builder seats on the same roster row are unchanged.
