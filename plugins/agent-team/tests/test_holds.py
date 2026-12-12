@@ -785,6 +785,27 @@ def test_a_grok_seat_is_told_who_it_is_at_its_first_tool_call_only(run, heard, m
     assert heard(team_after.main, body | {"session_id": "g2"})["hookSpecificOutput"]["additionalContext"].startswith("You are seat")
 
 
+def test_a_grok_seat_gets_its_secret_hidden_when_its_start_message_fails(run, heard, monkeypatch):
+    import team_start
+
+    started(run)
+    monkeypatch.setattr(team_after, "check", lambda run, seat, call: None)
+    result = {"type": "Bash", "output": [107], "output_for_prompt": f'{{"output":"{KEY}","exitCode":0}}'}
+    body = {"session_id": "g1", "tool_name": "run_terminal_command", "tool_input": {"command": "env"},
+            "toolResult": result, "tool_response": result}  # fmt: skip
+
+    def broken(call, run, seat):
+        raise OSError("roles.toml: Resource temporarily unavailable")
+
+    monkeypatch.setattr(team_start, "intro", broken)
+    out = heard(team_after.main, body)["hookSpecificOutput"]
+    assert out["updatedToolOutput"]["output_for_prompt"] == '{"output":"[secret hidden]","exitCode":0}'
+    assert "You are seat" not in out["additionalContext"]
+    monkeypatch.undo()
+    monkeypatch.setattr(team_after, "check", lambda run, seat, call: None)
+    assert "You are seat agent2" in heard(team_after.main, body)["hookSpecificOutput"]["additionalContext"]
+
+
 def test_shipping_something_starts_the_second_ai(run, heard, monkeypatch):
     checked = []
     monkeypatch.setattr(team_after, "check", lambda run, seat, call: checked.append(call.session))

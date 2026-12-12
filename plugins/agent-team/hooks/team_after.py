@@ -61,9 +61,13 @@ def main() -> int:
     clean = secrets_hidden.hide(call.result)
     told = []
     if call.grok and call.session and first_call(Path(run), call.session):
-        from team_start import intro  # only here: it loads the board
+        import team_start  # only here: it loads the board
 
-        told.append(intro(call, run, seat))
+        try:
+            told.append(team_start.intro(call, run, seat))
+        except Exception as e:  # the hidden result still goes out; the next call tells it
+            (Path(run) / "locks" / f"told-{call.session}").unlink(missing_ok=True)
+            print(f"team_after: {seat} was not told who it is: {e}", file=sys.stderr)
     if clean == call.result and not told:
         return 0
     note = "A secret in this result was hidden from you. Don't print it again; read it inside the script that needs it."
