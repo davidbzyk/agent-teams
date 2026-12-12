@@ -4,7 +4,7 @@
   team.py [--run RUN] end   close the team and save its run (a person runs it by hand; never a seat)
 
 `end` waits TEAM_END_WAIT seconds (default 30) for last words, stops the run's helpers (board watch,
-minder, PR queue, board server, second AI: every process of one of HELPERS whose argv names this run)
+minder, PR queue, board server, second AI, `team wake` watches: every process of one of HELPERS whose argv names this run)
 and closes its seats: a cmux roster's workspace, or a tmux roster's sessions (and a lanes workspace).
 The team is closed first so its logs stop changing; they stay where the CLIs wrote them, so a save
 that fails loses nothing and `team end` can run again.
@@ -46,7 +46,7 @@ import store
 import team
 
 HERE = Path(__file__).resolve().parent
-HELPERS = ("board.py", "minder.py", "pr_queue.py", "board_server.py", "checker.py")
+HELPERS = ("board.py", "minder.py", "pr_queue.py", "board_server.py", "checker.py", "wake.py")
 # the team's record: events fold every run's tickets and notes are kept per team; the rest is this run's
 BOARD_TEAM = ("events", "notes")
 BOARD_RUN = ("messages", "logbook", "ledger", "comments", "sessions", "seats")

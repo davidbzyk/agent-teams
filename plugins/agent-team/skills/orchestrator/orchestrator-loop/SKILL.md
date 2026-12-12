@@ -45,7 +45,8 @@ At every wake, also:
 - Check the held seats and release any whose own condition is met (`board release <seat> "<why>"`).
 - When a seat says its PR is open, check the ticket's PR column before you end the turn.
 - Act on a minder review notice at that wake.
-- End a turn that waits on seats with a named wake: what you wait for, and who sends it.
+- End a turn that waits on seats with a named wake: what you wait for, and who sends it. A GitHub
+  run no seat and no PR queue reports on (a release, a deploy) is `team wake <run number>`.
 
 ## Talking to the user
 

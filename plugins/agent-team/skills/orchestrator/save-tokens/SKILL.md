@@ -14,7 +14,9 @@ You are the most expensive seat. In one run you made 1,515 calls at a median 250
    when GitHub is done with a PR of the run (clean, a failed check, a conflict or open threads), and you
    pass the message on; `board ready` decides whether it is ready. A script also tells you when the
    default branch breaks. Send the work and end your turn. Never `gh run watch` or `gh run list` CI.
-   The PR queue and `board ready` say when it is done.
+   The PR queue and `board ready` say when it is done. A run the PR queue does not read (a release,
+   a migration, a deploy) gets `team wake <run number>` once: a watch on its own messages you when
+   it ends, so end your turn on it. Never end a turn on "when I'm next woken" with nothing that wakes you.
 3. **You never read a whole diff or a whole plan.** You read the `## For approval` block, the diff stat,
    the review's count line, and one named file when something there is flagged.
 4. **One question, one message, once.** Put it on the board and leave it there; closers never
