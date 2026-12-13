@@ -91,7 +91,7 @@ def repo_roots(cwd: str) -> list[str]:
     """The worktree the seat starts in and the checkout that owns it, which Codex asks to trust."""
     try:
         out = subprocess.run(["git", "-C", cwd, "rev-parse", "--show-toplevel", "--path-format=absolute",
-                              "--git-common-dir"], capture_output=True, text=True, timeout=10).stdout.split()  # fmt: skip
+                              "--git-common-dir"], capture_output=True, text=True, timeout=10).stdout.splitlines()  # fmt: skip
     except (OSError, subprocess.SubprocessError):
         out = []
     if len(out) != 2:
@@ -132,10 +132,12 @@ def codex(argv: list[str], at: int, env: dict[str, str], home: Path) -> None:
 
 
 def agy(argv: list[str], at: int, env: dict[str, str], home: Path) -> None:
-    """agy has no flag or variable for its config folder, so its HOME is the seat home: a mirror of
-    yours made of links, but for .agents (your skills) and .gemini, which holds a link to your
-    antigravity-cli folder (login, Linear sign-in, settings, session logs) and Linear alone."""
-    owner = owner_home()
+    """agy has no flag or variable for its config folder, so its HOME is a mirror of yours made of
+    links, but for .agents (your skills) and .gemini, which holds a link to your antigravity-cli
+    folder (login, Linear sign-in, settings, session logs) and Linear alone. The mirror is a folder
+    of its own in the seat home: a seat that ran agy can run another CLI, whose files would
+    otherwise be made through the mirror's links, in yours."""
+    owner, home = owner_home(), home / "agy"
     gemini = home / ".gemini"
     (gemini / "config").mkdir(parents=True, exist_ok=True)
     for p in owner.iterdir():
@@ -217,7 +219,10 @@ def pi(argv: list[str], at: int, env: dict[str, str], home: Path) -> None:
     yours = owner_home() / ".pi" / "agent"
     mine = home / ".pi" / "agent"
     proxied = env.get("PI_CODING_AGENT_DIR") == str(mine)
-    own = yours if proxied else Path(env.get("PI_CODING_AGENT_DIR") or yours)
+    own = Path(env.get("PI_CODING_AGENT_DIR") or yours)
+    if proxied:  # the seat's folder now: yours is the one holding your sessions (proxy.pi_dirs)
+        sessions = env.get("PI_CODING_AGENT_SESSION_DIR")
+        own = Path(sessions).parents[1] if sessions else yours
     mine.mkdir(parents=True, exist_ok=True)
     compaction = proxy.own_json(own / "settings.json").get("compaction")
     lean = LEAN_PI | ({"compaction": compaction} if compaction is not None else {})

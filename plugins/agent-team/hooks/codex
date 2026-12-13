@@ -2,6 +2,8 @@
 # Start a Codex seat with the team's hooks: codex COMMAND... Codex loads no Claude Code plugin, and with
 # --dangerously-bypass-hook-trust it runs a hook from its own command line without asking the user to
 # trust it first: a seat's own Codex home (bin/lean) holds no trust, and outside cmux Codex would ask.
+# The flag trusts the repo's own Codex hooks too (.codex/ in it), as a seat runs the rest of the repo's
+# code (its tests, scripts and git hooks) with no prompt; SECURITY.md says so.
 # They are added here because a launch line is typed into a terminal, and macOS cuts a typed line at
 # 1,024 characters.
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)

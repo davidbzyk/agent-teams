@@ -141,7 +141,7 @@ def test_codex_gets_a_home_of_its_own_linked_to_your_login_and_sessions(seat):
 
 def test_antigravity_runs_in_a_mirror_of_your_home_without_your_skills_or_config(seat):
     got, _ = started(seat, "agy", "--dangerously-skip-permissions", "--model", "gemini-4-neon-high")
-    mine, home = seat["mine"], seat["home"]
+    mine, home = seat["mine"] / "agy", seat["home"]
     assert got["env"] == {"HOME": str(mine), "TEAM_OWNER_HOME": str(home)}
     assert got["argv"] == ["--dangerously-skip-permissions", "--model", "gemini-4-neon-high"]
     for name in (".claude", ".codex", ".grok", ".pi", ".ssh", "Projects"):
@@ -150,6 +150,27 @@ def test_antigravity_runs_in_a_mirror_of_your_home_without_your_skills_or_config
     assert (mine / ".gemini").is_dir() and not (mine / ".gemini").is_symlink()
     assert links_to(mine / ".gemini/antigravity-cli", home / ".gemini/antigravity-cli")  # login, logs
     assert json.loads((mine / ".gemini/config/mcp_config.json").read_text()) == {"mcpServers": {"linear": {"serverUrl": LINEAR}}}
+
+
+def test_a_seat_that_ran_agy_then_codex_leaves_your_codex_login_and_config_as_they_are(seat):
+    started(seat, "agy", "--model", "gemini-4-neon-high")
+    started(seat, str(PLUGIN / "hooks/codex"), "codex", "--model", "gpt-x")
+    yours = seat["home"] / ".codex"
+    assert not (yours / "auth.json").is_symlink() and (yours / "auth.json").read_text() == "{}"
+    assert (yours / "config.toml").read_text() == '[mcp_servers.own]\nurl = "https://own.example"\n'
+    assert not (seat["mine"] / ".codex").is_symlink() and links_to(seat["mine"] / ".codex/auth.json", yours / "auth.json")
+
+
+def test_codex_trusts_a_worktree_and_its_checkout_whose_path_holds_a_space(seat):
+    main = seat["tmp"] / "Work Projects" / "repo"
+    main.mkdir(parents=True)
+    git("-C", str(main), "init", "-q")
+    git("-C", str(main), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x")
+    git("-C", str(main), "worktree", "add", "-q", str(main / ".worktrees/wt"))
+    seat["work"] = main / ".worktrees/wt"
+    started(seat, "codex", "--model", "gpt-x")
+    config = tomllib.loads((seat["mine"] / ".codex/config.toml").read_text())
+    assert {Path(p).resolve() for p in config["projects"]} == {seat["work"].resolve(), main.resolve()}
 
 
 def grok_config(seat) -> dict:
@@ -215,6 +236,18 @@ def test_pi_through_the_proxy_keeps_its_models_and_writes_its_settings(seat, pro
     assert not os.path.lexists(agent / "auth.json")
 
 
+def test_pi_through_the_proxy_keeps_your_own_agent_folder_wherever_you_keep_it(seat, proxy):
+    settings(seat, proxy)
+    yours = seat["tmp"] / "pi-agent"
+    yours.mkdir()
+    (yours / "settings.json").write_text(json.dumps({"compaction": {"enabled": False}}))
+    seat["env"]["PI_CODING_AGENT_DIR"] = str(yours)
+    started(seat, str(PLUGIN / "bin/lean"), "pi", "--model", "deepseek/deepseek-flash", via="proxied")
+    agent = seat["mine"] / ".pi/agent"
+    assert json.loads((agent / "settings.json").read_text())["compaction"] == {"enabled": False}
+    assert links_to(agent / "mcp-auth.json", yours / "mcp-auth.json")
+
+
 def test_a_pi_seat_started_off_the_proxy_then_on_it_leaves_your_models_as_they_are(seat, proxy):
     yours = seat["home"] / ".pi/agent/models.json"
     started(seat, "pi", "--model", "deepseek/deepseek-flash")  # off the proxy: a link to your models
@@ -268,7 +301,7 @@ def test_the_save_finds_your_logs_from_a_seat_whose_home_is_not_yours(seat, monk
     log.parent.mkdir(parents=True)
     log.write_text("{}\n")
     started(seat, "agy", "--model", "m")
-    monkeypatch.setenv("HOME", str(seat["mine"]))  # an agy seat's, as the hooks it runs see it
+    monkeypatch.setenv("HOME", str(seat["mine"] / "agy"))  # an agy seat's, as the hooks it runs see it
     monkeypatch.setenv("TEAM_OWNER_HOME", str(seat["home"]))
-    s = {"transcript": str(seat["mine"] / log.relative_to(seat["home"])), "session_id": "dddd"}
+    s = {"transcript": str(seat["mine"] / "agy" / log.relative_to(seat["home"])), "session_id": "dddd"}
     assert ending.log_of(s, seat["run"]) == (seat["home"].resolve(), log.relative_to(seat["home"]))

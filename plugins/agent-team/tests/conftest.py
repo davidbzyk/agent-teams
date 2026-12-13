@@ -122,3 +122,4 @@ def no_cli_api_proxy(monkeypatch):
     """Seats start as their roster says unless the test sets your proxy: your shell's own setting
     (AGENT_TEAM_PROXY_ENV) would put bin/proxied before every seat command."""
     monkeypatch.delenv("AGENT_TEAM_PROXY_ENV", raising=False)
+    monkeypatch.delenv("TEAM_OWNER_HOME", raising=False)  # set in an agy seat (bin/lean)
