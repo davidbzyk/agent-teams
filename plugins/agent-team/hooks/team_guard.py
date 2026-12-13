@@ -304,9 +304,11 @@ def fd_searched(args: list[str], at: Path) -> list[Path]:
 def too_wide(path: Path, copies: bool) -> bool:
     """Whether a search of all of `path` takes in far more than a repo; with `copies`, one that reads the
     worktrees in a checkout too."""
-    home, path = owner_home().resolve(), path.resolve()
-    if home.is_relative_to(path) or (path.parent == home and path.is_dir() and not (path / ".git").exists()):
-        return True
+    path = path.resolve()
+    # yours, and an agy seat's own (bin/lean), a mirror of yours made of links that a search follows
+    for home in {owner_home().resolve(), Path.home().resolve()}:
+        if home.is_relative_to(path) or (path.parent == home and path.is_dir() and not (path / ".git").exists()):
+            return True
     trees = (".worktrees", ".claude/worktrees")
     return copies and any((path / d).is_dir() or path.match(d) for d in trees)
 

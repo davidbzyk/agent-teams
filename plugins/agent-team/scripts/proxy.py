@@ -77,6 +77,16 @@ def seat_home() -> Path | None:
     return homes_of(Path(run)) / seat if run and seat else None
 
 
+def put(path: Path, text: str, mode: int = 0o644) -> None:
+    """`text` as the file at `path` in a seat home, replacing a link there, never writing through it:
+    a seat started off the proxy holds links to your own files where the proxy writes its own."""
+    new = path.with_name(path.name + ".new")
+    new.unlink(missing_ok=True)
+    with os.fdopen(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode), "w") as f:
+        f.write(text)
+    new.replace(path)
+
+
 def toml_str(s: str) -> str:
     return json.dumps(s)  # a JSON string is a TOML basic string
 
@@ -139,7 +149,7 @@ def grok(argv: list[str], at: int, env: dict[str, str], proxy: dict[str, str]) -
     if home is None or found is None:
         return "TEAM_RUN or TEAM_SEAT is not set" if home is None else "its command names no --model"
     (home / ".grok").mkdir(parents=True, exist_ok=True)
-    (home / ".grok" / "config.toml").write_text(grok_config(found[1], proxy))
+    put(home / ".grok" / "config.toml", grok_config(found[1], proxy))
     env |= {"GROK_HOME": str(home / ".grok"), "LANE_PROXY_KEY": proxy["key"]}
     return None
 
@@ -173,7 +183,7 @@ def pi(argv: list[str], at: int, env: dict[str, str], proxy: dict[str, str]) -> 
         kept["models"] = [{k: v for k, v in m.items() if k not in ("baseUrl", "apiKey", "headers")}
                           if isinstance(m, dict) else m for m in kept["models"]]  # fmt: skip
     entry = {**kept, "baseUrl": proxy["address"] + "/v1", "apiKey": "$LANE_PROXY_KEY"}
-    (agent / "models.json").write_text(json.dumps({"providers": {provider: entry}}) + "\n")
+    put(agent / "models.json", json.dumps({"providers": {provider: entry}}) + "\n")
     env["LANE_PROXY_KEY"] = proxy["key"]
     env.update(pi_dirs(own, agent))
     return None

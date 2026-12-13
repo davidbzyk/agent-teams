@@ -157,6 +157,18 @@ def test_a_search_of_your_home_is_refused_from_a_seat_whose_home_is_not_yours(ru
     assert got and "searching all of" in got["permissionDecisionReason"]
 
 
+def test_a_search_of_the_seat_home_that_mirrors_yours_is_refused_too(run, checkout, monkeypatch, tmp_path):
+    # its links lead into your home, and grep -R and rg -L follow them
+    yours, seat_home = tmp_path / "you", tmp_path / "seat-home"
+    (yours / "Projects").mkdir(parents=True)
+    seat_home.mkdir()
+    (seat_home / "Projects").symlink_to(yours / "Projects")
+    monkeypatch.setenv("HOME", str(seat_home))
+    monkeypatch.setenv("TEAM_OWNER_HOME", str(yours))
+    got = guard(bash("grep -R needle ~", str(checkout / ".worktrees" / "wt")), run)
+    assert got and "searching all of" in got["permissionDecisionReason"]
+
+
 @pytest.mark.parametrize("command", [
     "grep -rn x .", "grep -rn / src", "rg x", "rg -n x src", "rg x ../..", "grep x ~/notes", "find . -name x",
     "ls -la ~ | grep x", "find ~ -maxdepth 1", "cd ../.. && grep -rn x src", "grep -ril -E 'a|b' src/",

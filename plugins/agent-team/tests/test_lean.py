@@ -215,6 +215,26 @@ def test_pi_through_the_proxy_keeps_its_models_and_writes_its_settings(seat, pro
     assert not os.path.lexists(agent / "auth.json")
 
 
+def test_a_pi_seat_started_off_the_proxy_then_on_it_leaves_your_models_as_they_are(seat, proxy):
+    yours = seat["home"] / ".pi/agent/models.json"
+    started(seat, "pi", "--model", "deepseek/deepseek-flash")  # off the proxy: a link to your models
+    settings(seat, proxy)
+    started(seat, str(PLUGIN / "bin/lean"), "pi", "--model", "deepseek/deepseek-flash", via="proxied")
+    assert yours.read_text() == '{"providers": {}}'
+    models = seat["mine"] / ".pi/agent/models.json"
+    assert not models.is_symlink() and "$LANE_PROXY_KEY" in models.read_text()
+
+
+def test_codex_turns_off_every_skill_of_yours_however_deep(seat):
+    skills = seat["home"] / ".agents/skills"
+    (skills / "a/b/c/d/e").mkdir(parents=True)
+    (skills / "a/b/c/d/e/SKILL.md").write_text("---\nname: deep\n---\n")
+    (skills / "a/b/up").symlink_to(skills)  # a link back up is walked once
+    started(seat, "codex", "--model", "gpt-x")
+    config = tomllib.loads((seat["mine"] / ".codex/config.toml").read_text())
+    assert str(skills / "a/b/c/d/e/SKILL.md") in {r["path"] for r in config["skills"]["config"]}
+
+
 @pytest.mark.parametrize("cli", CLIS)
 def test_no_seat_writes_in_the_run_folder(seat, cli):
     seat["run"].mkdir()

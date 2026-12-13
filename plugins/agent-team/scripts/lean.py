@@ -64,13 +64,9 @@ def claude(argv: list[str], at: int, env: dict[str, str], home: Path) -> None:
                     "ENABLE_CLAUDEAI_MCP_SERVERS": "false"}}  # fmt: skip
     home.mkdir(parents=True, exist_ok=True)
     settings, mcp = home / "claude-settings.json", home / "claude-mcp.json"
-    # only you can read it: your env can hold keys
-    fd = os.open(settings, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    os.fchmod(fd, 0o600)
-    with os.fdopen(fd, "w") as f:
-        f.write(json.dumps(kept | lean) + "\n")
+    proxy.put(settings, json.dumps(kept | lean) + "\n", 0o600)  # only you can read it: your env can hold keys
     # named linear as yours is, so your Linear sign-in is the one used
-    mcp.write_text(json.dumps({"mcpServers": {"linear": {"type": "http", "url": LINEAR}}}) + "\n")
+    proxy.put(mcp, json.dumps({"mcpServers": {"linear": {"type": "http", "url": LINEAR}}}) + "\n")
     # --mcp-config takes every word after it: it goes last
     argv += ["--setting-sources", "project", "--settings", str(settings), "--plugin-dir", str(PLUGIN),
              "--strict-mcp-config", "--mcp-config", str(mcp)]  # fmt: skip
@@ -107,10 +103,13 @@ def repo_roots(cwd: str) -> list[str]:
 def user_skills(root: Path) -> list[str]:
     """Every SKILL.md under ~/.agents/skills, as found and as its link leads: Codex reads them from
     your home whatever CODEX_HOME says, and a rule for their folder does not turn them off."""
-    found = set()
+    found, seen = set(), set()
     for dirpath, dirs, files in os.walk(root, followlinks=True):
-        if len(Path(dirpath).relative_to(root).parts) >= 4:
+        real = os.path.realpath(dirpath)
+        if real in seen:
             dirs[:] = []
+            continue
+        seen.add(real)
         if "SKILL.md" in files:
             p = Path(dirpath) / "SKILL.md"
             found |= {str(p), str(p.resolve())}
@@ -128,7 +127,7 @@ def codex(argv: list[str], at: int, env: dict[str, str], home: Path) -> None:
     text = CODEX + "".join(f'\n[projects.{proxy.toml_str(r)}]\ntrust_level = "trusted"\n' for r in repo_roots(os.getcwd()))
     text += "".join(f"\n[[skills.config]]\npath = {proxy.toml_str(p)}\nenabled = false\n"
                     for p in user_skills(owner_home() / ".agents" / "skills"))  # fmt: skip
-    (mine / "config.toml").write_text(text)
+    proxy.put(mine / "config.toml", text)
     env["CODEX_HOME"] = str(mine)
 
 
@@ -145,7 +144,7 @@ def agy(argv: list[str], at: int, env: dict[str, str], home: Path) -> None:
     if (owner / ".gemini" / "antigravity-cli").is_dir():
         link(gemini / "antigravity-cli", owner / ".gemini" / "antigravity-cli")
     mcp = {"mcpServers": {"linear": {"serverUrl": LINEAR}}}
-    (gemini / "config" / "mcp_config.json").write_text(json.dumps(mcp) + "\n")
+    proxy.put(gemini / "config" / "mcp_config.json", json.dumps(mcp) + "\n")
     env |= {"HOME": str(home), OWNER: str(owner)}
 
 
@@ -198,9 +197,7 @@ def grok(argv: list[str], at: int, env: dict[str, str], home: Path) -> None:
             f"\n[plugins]\nenabled = {toml_list([NAME])}\ndisabled = {toml_list(claude_plugins(owner))}\n")  # fmt: skip
     # in the home's own plugins/, which outranks the copy your Claude settings name
     link(mine / "plugins" / NAME, PLUGIN)
-    new = mine / "config.toml.new"
-    new.write_text(models + GROK + lean)
-    new.replace(config)
+    proxy.put(config, models + GROK + lean)
     if not proxied:  # never mcp-auth.json: Grok writes a file over that link
         for name in ("auth.json", "agent-host/projects", "agent-host/sessions"):
             if (own / name).exists():
@@ -224,8 +221,8 @@ def pi(argv: list[str], at: int, env: dict[str, str], home: Path) -> None:
     mine.mkdir(parents=True, exist_ok=True)
     compaction = proxy.own_json(own / "settings.json").get("compaction")
     lean = LEAN_PI | ({"compaction": compaction} if compaction is not None else {})
-    (mine / "settings.json").write_text(json.dumps(lean, indent=2) + "\n")
-    (mine / "mcp.json").write_text(json.dumps({"mcpServers": {"linear": {"url": LINEAR}}}, indent=2) + "\n")
+    proxy.put(mine / "settings.json", json.dumps(lean, indent=2) + "\n")
+    proxy.put(mine / "mcp.json", json.dumps({"mcpServers": {"linear": {"url": LINEAR}}}, indent=2) + "\n")
     link(mine / "mcp-auth.json", own / "mcp-auth.json")
     if not proxied:
         for name in ("auth.json", "models.json"):
