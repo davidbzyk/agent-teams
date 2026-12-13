@@ -1916,6 +1916,17 @@ def test_left_holds_a_done_ticket_whose_pr_is_not_closed(run, monkeypatch, capsy
     assert f"PR 12 (T1) {says}" in capsys.readouterr().out
 
 
+def test_left_lets_a_split_ticket_nobody_took_end_once_its_pr_merged(run, monkeypatch, capsys):
+    # a seat builds a ticket split off the one it holds, never taking it; the orchestrator closes it
+    monkeypatch.setattr(board, "pr_state", lambda run, t: "MERGED")
+    b(run, "add", "PR 1 of 2, split off", "--seat", "user")
+    b(run, "note", "T1", "PR 1 open", "--pr", "12", "--seat", "agent1")
+    b(run, "done", "T1", "PR 12 merged", "--seat", "user")
+    capsys.readouterr()
+    assert b(run, "left") == 0  # nobody put it back, so there is no attempt to grade
+    assert b(run, "outcome", "T1", "--seat", "user") == 1  # still the case: no seat to credit
+
+
 def test_left_end_closes_the_board_to_changes_only_when_nothing_is_left(run, capsys):
     b(run, "add", "in hand", "--seat", "user")
     b(run, "take", "T1", "--seat", "agent1")
