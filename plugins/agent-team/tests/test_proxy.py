@@ -18,7 +18,8 @@ import orchestra
 
 KEY = "test-proxy-key"
 SEEN = ("ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN",
-        "LANE_PROXY_KEY", "GOOGLE_GEMINI_BASE_URL", "GEMINI_API_KEY", "GROK_HOME")  # fmt: skip
+        "LANE_PROXY_KEY", "GOOGLE_GEMINI_BASE_URL", "GEMINI_API_KEY", "GROK_HOME",
+        "PI_CODING_AGENT_DIR", "PI_CODING_AGENT_SESSION_DIR")  # fmt: skip
 FAKE = f"""#!{sys.executable}
 import json, os, sys
 print(json.dumps({{"argv": sys.argv[1:], "env": {{k: os.environ[k] for k in {SEEN!r} if k in os.environ}}}}))
@@ -134,8 +135,9 @@ def test_pi_gets_its_provider_in_its_own_home_and_keeps_its_sessions_in_yours(se
     (seat["home"] / ".pi/agent").mkdir(parents=True)
     (seat["home"] / ".pi/agent/settings.json").write_text('{"quietStartup": true}\n')
     got, _ = started(seat, "pi", "-e", "hooks/pi.ts", "--model", "deepseek/deepseek-flash")
-    a = got["argv"]
-    agent = Path(a[a.index("--agent-dir") + 1])
+    # its folders go in the env, which every pi reads: a pi before 1.8 has no --agent-dir
+    assert got["argv"] == ["-e", "hooks/pi.ts", "--model", "deepseek/deepseek-flash"]
+    agent = Path(got["env"]["PI_CODING_AGENT_DIR"])
     assert agent == seat["tmp"] / ".homes/run/agent1/.pi/agent"
     models = json.loads((agent / "models.json").read_text())
     # the key stays out of the run folder, which a file-run board serves: pi reads it from the env
@@ -143,8 +145,7 @@ def test_pi_gets_its_provider_in_its_own_home_and_keeps_its_sessions_in_yours(se
     assert got["env"]["LANE_PROXY_KEY"] == KEY
     assert (agent / "settings.json").read_text() == '{"quietStartup": true}\n'
     work = str(seat["work"].resolve()).lstrip("/").replace("/", "-")
-    assert a[a.index("--session-dir") + 1] == str(seat["home"] / ".pi/agent/sessions" / f"--{work}--")
-    assert a[-4:] == ["-e", "hooks/pi.ts", "--model", "deepseek/deepseek-flash"]
+    assert got["env"]["PI_CODING_AGENT_SESSION_DIR"] == str(seat["home"] / ".pi/agent/sessions" / f"--{work}--")
 
 
 def test_pi_keeps_your_providers_models_and_none_of_its_keys(seat, proxy):
@@ -157,8 +158,7 @@ def test_pi_keeps_your_providers_models_and_none_of_its_keys(seat, proxy):
                            "other": {"apiKey": "other-key"}}}  # fmt: skip
     (seat["home"] / ".pi/agent/models.json").write_text(json.dumps(yours))
     got, _ = started(seat, "pi", "--model", "deepseek/deepseek-mine")
-    a = got["argv"]
-    models = json.loads((Path(a[a.index("--agent-dir") + 1]) / "models.json").read_text())
+    models = json.loads((Path(got["env"]["PI_CODING_AGENT_DIR"]) / "models.json").read_text())
     # a model's own baseUrl would win over the proxy's, so it goes, as its headers do
     assert models == {"providers": {"deepseek": {"api": "openai-completions",
                                                  "models": [{"id": "deepseek-mine"}, {"id": "deepseek-own-url"}],
