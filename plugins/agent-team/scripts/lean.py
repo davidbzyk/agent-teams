@@ -143,8 +143,9 @@ def agy(argv: list[str], at: int, env: dict[str, str], home: Path) -> None:
     for p in owner.iterdir():
         if p.name not in (".agents", ".gemini") and not os.path.lexists(home / p.name):
             (home / p.name).symlink_to(p)
-    if (owner / ".gemini" / "antigravity-cli").is_dir():
-        link(gemini / "antigravity-cli", owner / ".gemini" / "antigravity-cli")
+    # made if agy never ran as you, as agy makes it: its session logs are found there (ending.log_of)
+    (owner / ".gemini" / "antigravity-cli").mkdir(parents=True, exist_ok=True)
+    link(gemini / "antigravity-cli", owner / ".gemini" / "antigravity-cli")
     mcp = {"mcpServers": {"linear": {"serverUrl": LINEAR}}}
     proxy.put(gemini / "config" / "mcp_config.json", json.dumps(mcp) + "\n")
     env |= {"HOME": str(home), OWNER: str(owner)}

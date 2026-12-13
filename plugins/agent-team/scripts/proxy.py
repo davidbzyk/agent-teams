@@ -88,7 +88,9 @@ def put(path: Path, text: str, mode: int = 0o644) -> None:
 
 
 def toml_str(s: str) -> str:
-    return json.dumps(s)  # a JSON string is a TOML basic string
+    # a JSON string is a TOML basic string, but for the \uD83D surrogate pairs JSON writes past U+FFFF
+    # and a raw DEL, which TOML refuses
+    return json.dumps(s, ensure_ascii=False).replace("\x7f", "\\u007f")
 
 
 def grok_config(model: str, proxy: dict[str, str]) -> str:

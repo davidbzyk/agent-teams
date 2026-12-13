@@ -173,6 +173,24 @@ def test_codex_trusts_a_worktree_and_its_checkout_whose_path_holds_a_space(seat)
     assert {Path(p).resolve() for p in config["projects"]} == {seat["work"].resolve(), main.resolve()}
 
 
+def test_antigravity_logs_go_to_yours_before_agy_ever_ran_as_you(seat):
+    yours = seat["home"] / ".gemini"
+    (yours / "antigravity-cli").rmdir()
+    started(seat, "agy", "--model", "gemini-4-neon-high")
+    assert (yours / "antigravity-cli").is_dir()
+    assert links_to(seat["mine"] / "agy/.gemini/antigravity-cli", yours / "antigravity-cli")
+
+
+def test_codex_config_reads_back_from_a_checkout_named_past_the_basic_plane(seat):
+    main = seat["tmp"] / "repo-\U0001f680"
+    main.mkdir()
+    git("-C", str(main), "init", "-q")
+    seat["work"] = main
+    started(seat, "codex", "--model", "gpt-x")
+    config = tomllib.loads((seat["mine"] / ".codex/config.toml").read_text())
+    assert Path(next(iter(config["projects"]))).resolve() == main.resolve()
+
+
 def grok_config(seat) -> dict:
     return tomllib.loads((seat["mine"] / ".grok/config.toml").read_text())
 
