@@ -115,3 +115,10 @@ def no_real_saved_runs(monkeypatch, tmp_path_factory):
 def no_named_person(monkeypatch):
     """The person is `user` in every test unless the test names them (human.py)."""
     monkeypatch.delenv("AGENT_TEAM_HUMAN", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def no_cli_api_proxy(monkeypatch):
+    """Seats start as their roster says unless the test sets your proxy: your shell's own setting
+    (AGENT_TEAM_PROXY_ENV) would put bin/proxied before every seat command."""
+    monkeypatch.delenv("AGENT_TEAM_PROXY_ENV", raising=False)

@@ -172,7 +172,8 @@ def pi(argv: list[str], at: int, env: dict[str, str], proxy: dict[str, str]) -> 
     (agent / "models.json").write_text(json.dumps({"providers": {provider: entry}}) + "\n")
     env["LANE_PROXY_KEY"] = proxy["key"]
     sessions = own / "sessions" / ("--" + os.getcwd().lstrip("/").replace("/", "-") + "--")
-    argv[at + 1 : at + 1] = ["--agent-dir", str(agent), "--session-dir", str(sessions)]
+    # in the env, which every pi reads, where a pi before 1.8 has no --agent-dir
+    env.update(PI_CODING_AGENT_DIR=str(agent), PI_CODING_AGENT_SESSION_DIR=str(sessions))
     return None
 
 
