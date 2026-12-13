@@ -192,6 +192,16 @@ def test_a_server_lineups_own_templates_replace_the_shared_ones(tmp_path, pg_dsn
     assert (run / "team.toml").is_file()
 
 
+def test_a_server_launch_makes_its_teams_folder_of_saved_runs(tmp_path, pg_dsn, monkeypatch):
+    import teamrun
+
+    monkeypatch.setattr(teamrun, "STATE", tmp_path / "state")
+    monkeypatch.setattr(teamrun, "tailnet", lambda: "no tailnet")
+    monkeypatch.setenv("AGENT_TEAM_SAVED", str(tmp_path / "saved"))
+    teamrun.start(tmp_path / "l.json", {"lineup": "server-b", "store": pg_dsn}, json.dumps({"lineup": "server-b"}).encode())
+    assert (tmp_path / "saved" / "server-b").is_dir()
+
+
 def test_a_file_roster_saved_with_a_bom_is_read(tmp_path):
     roster = {"dir": "/repo", "agents": {"lead": {"role": "orchestrator"}}}
     (tmp_path / "agents.json").write_bytes(b"\xef\xbb\xbf" + json.dumps(roster).encode())

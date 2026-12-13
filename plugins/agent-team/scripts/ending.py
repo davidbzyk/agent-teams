@@ -48,6 +48,7 @@ import orchestra
 import pg
 import store
 import team
+from teamrun import saved_root, saved_team
 
 HERE = Path(__file__).resolve().parent
 HELPERS = ("board.py", "minder.py", "pr_queue.py", "board_server.py", "checker.py", "wake.py")
@@ -67,11 +68,6 @@ SCRATCH = "scratch"
 
 class Kept(Exception):
     """The run was not saved; the reason says why."""
-
-
-def saved_root() -> Path:
-    """Where saved runs go, as a whole path: AGENT_TEAM_AFTER_SAVE runs from / and is given it."""
-    return Path(os.environ.get("AGENT_TEAM_SAVED") or Path.home() / ".local/share/agent-team-runs").expanduser().absolute()
 
 
 def say(run: Path, text: str) -> None:
@@ -464,12 +460,7 @@ def keep(run: Path, st: Any, data: Any, left: list[str]) -> Path:
         if missing:
             (part / "missing-sessions").write_text("".join(f"{m}\n" for m in missing))
             sums["missing-sessions"] = hashlib.sha256((part / "missing-sessions").read_bytes()).hexdigest()
-        try:
-            lineup = json.loads((run / "lineup.json").read_text())
-        except (OSError, ValueError):
-            lineup = {}
-        lineup = lineup if isinstance(lineup, dict) else {}
-        name = str(lineup.get("lineup") or getattr(st, "team", "") or run.parent.parent.name)
+        name = saved_team(run, st)
         at = datetime.now().astimezone()
         leaf = f"{at:%Y-%m-%d-%H%M%S}-{lead[:8] if lead else run.name[-8:]}"
         for piece in (name, leaf):  # each one folder under the root, never a way out of it

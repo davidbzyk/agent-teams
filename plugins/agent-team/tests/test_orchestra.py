@@ -1121,3 +1121,23 @@ def test_a_new_run_is_named_after_its_lineup(tmp_path):
     first.mkdir()
     assert orchestra.pick_run(tmp_path, None, None, team_name="mac-b").name == f"{today}-mac-b-2"
     assert orchestra.pick_run(tmp_path, None, None, team_name="mac").name == f"{today}-mac"
+
+
+def test_a_launch_makes_its_teams_folder_of_saved_runs_owner_only(tmp_path, monkeypatch):
+    # the Mac and issue lanes start a run here; trace-to-skill can list the team before its first save
+    saved = tmp_path / "saved"
+    monkeypatch.setenv("AGENT_TEAM_SAVED", str(saved))
+    run = tmp_path / "state" / "mac-b" / "runs" / "r1"
+    orchestra.prepare_run(run, json.dumps({"lineup": "mac-b"}).encode())
+    assert (saved / "mac-b").is_dir() and not list((saved / "mac-b").iterdir())
+    assert stat.S_IMODE((saved / "mac-b").stat().st_mode) == 0o700
+    orchestra.prepare_run(run, json.dumps({"lineup": "mac-b"}).encode())  # a relaunch leaves it be
+    assert (saved / "mac-b").is_dir()
+
+
+def test_a_lineup_name_that_is_no_single_folder_makes_nothing_and_still_launches(tmp_path, monkeypatch):
+    saved = tmp_path / "saved"
+    monkeypatch.setenv("AGENT_TEAM_SAVED", str(saved))
+    run = tmp_path / "state" / "x" / "runs" / "r1"
+    orchestra.prepare_run(run, json.dumps({"lineup": "../out"}).encode())
+    assert (run / "lineup.json").is_file() and not saved.exists()

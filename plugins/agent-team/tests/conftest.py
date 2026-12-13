@@ -105,6 +105,13 @@ def pg_psql(pg_cluster) -> str:
 
 
 @pytest.fixture(autouse=True)
+def no_real_saved_runs(monkeypatch, tmp_path_factory):
+    """A run's launch makes its team's folder of saved runs, and its end saves there: never in the
+    real ~/.local/share/agent-team-runs. A test that wants its own root sets AGENT_TEAM_SAVED."""
+    monkeypatch.setenv("AGENT_TEAM_SAVED", str(tmp_path_factory.mktemp("saved")))
+
+
+@pytest.fixture(autouse=True)
 def no_named_person(monkeypatch):
     """The person is `user` in every test unless the test names them (human.py)."""
     monkeypatch.delenv("AGENT_TEAM_HUMAN", raising=False)

@@ -14,6 +14,7 @@ import fcntl
 import json
 import os
 import subprocess
+import sys
 from datetime import datetime
 from itertools import chain
 from pathlib import Path
@@ -35,6 +36,38 @@ def new_run_id(runs: Path, now: datetime | None = None, taken: set[str] = frozen
         if not (runs / name).exists() and name not in taken:
             return name
     raise RuntimeError(f"no free run id for {base} in {runs}")
+
+
+def saved_root() -> Path:
+    """Where saved runs go, as a whole path: AGENT_TEAM_AFTER_SAVE runs from / and is given it."""
+    return Path(os.environ.get("AGENT_TEAM_SAVED") or Path.home() / ".local/share/agent-team-runs").expanduser().absolute()
+
+
+def saved_team(run: Path, st: Any) -> str:
+    """The name of `run`'s folder of saved runs: its lineup's name, else its record's team, else the
+    folder its runs folder is in."""
+    try:
+        lineup = json.loads((run / "lineup.json").read_text())
+    except (OSError, ValueError):
+        lineup = {}
+    lineup = lineup if isinstance(lineup, dict) else {}
+    return str(lineup.get("lineup") or getattr(st, "team", "") or run.parent.parent.name)
+
+
+def make_saved(run: Path, st: Any) -> None:
+    """At launch, the team's folder of saved runs, owner-only as the save makes it, so a reader of
+    saved runs (trace-to-skill) can list the team before its first run ends. A name that is not one
+    folder is left for the save to refuse, and a folder that cannot be made does not stop the launch."""
+    name = saved_team(run, st)
+    if not name or Path(name).name != name or name in (".", ".."):
+        return
+    old = os.umask(0o077)
+    try:
+        (saved_root() / name).mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        print(f"warning: the folder of saved runs was not made ({e}); the first save makes it", file=sys.stderr)
+    finally:
+        os.umask(old)
 
 
 def templates_dir(lineup_path: Path, lineup: dict[str, Any]) -> Path | None:
@@ -67,6 +100,7 @@ def start(lineup_path: Path, lineup: dict[str, Any], seats_json: bytes) -> store
         st = store.new_run(runs / rid, dsn, team, rid, STATE / team / "board.lock",
                            {"transport": "tmux", "tmux_socket": "default", "run": rid})
     (st.run / "lineup.json").write_bytes(seats_json)
+    make_saved(st.run, st)
     write_templates(st.run)
     src = templates_dir(lineup_path, lineup)
     if src and src.is_dir():

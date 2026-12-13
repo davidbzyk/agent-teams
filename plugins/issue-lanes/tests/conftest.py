@@ -27,6 +27,7 @@ _shared = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_shared)
 no_real_postgres, pg_cluster = _shared.no_real_postgres, _shared.pg_cluster
 pg_dsn, pg_psql = _shared.pg_dsn, _shared.pg_psql
+no_real_saved_runs = _shared.no_real_saved_runs
 
 FAKE_GH = """#!{python}
 import json, sys

@@ -411,6 +411,8 @@ Anything step 2 could not close does not stop the save. The notification gives h
 
 It runs on the machine the team runs on: a Mac team saves on that Mac, a Linux server team on the server. A Postgres team needs the `sessions` table (schema 005): run `launch/mac --setup-db` or `launch/server --setup-db` once after updating the plugin. If the save fails you get a notification, and `<run folder>/locks/end.log` says why. The logs are still where the CLIs wrote them, so `team end` (with `TEAM_RUN` set or `--run <run folder>`, from a shell that is not a seat) tries again. The same command ends a team whose orchestrator is gone, and saves an old run whose seats a later run has taken over (it closes nothing of theirs). A launch after `team done` never picks the ended run up again: it starts a new run.
 
+Each launch makes the team's folder of saved runs (`~/.local/share/agent-team-runs/<team>/`, or under `AGENT_TEAM_SAVED`), owner-only and empty until the first save, so a reader of saved runs such as trace-to-skill can list the team before any run of it ends.
+
 A saved run holds:
 
 | Path | What |
