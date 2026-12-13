@@ -1862,6 +1862,22 @@ def test_left_names_what_stops_the_team_ending_until_each_is_done(run, monkeypat
     assert "nothing left" in capsys.readouterr().out
 
 
+def test_left_lets_an_open_pr_handed_off_to_the_next_run_be_carried_over(run, capsys):
+    b(run, "add", "pr in review", "--seat", "user")
+    b(run, "take", "T1", "--seat", "agent1")
+    b(run, "put", "T1", "--pr", "12", "--seat", "agent1")
+    capsys.readouterr()
+    assert b(run, "left") == 1
+    assert "PR 12 (T1) has no merge recorded" in capsys.readouterr().out  # with no handoff, it is left
+    b(run, "handoff", "T1", "in review; two findings open; fix and push", "--seat", "agent1")
+    capsys.readouterr()
+    assert b(run, "left") == 0  # handed off: the next run picks it up, so it is not closed to end this one
+    assert b(run, "reassign", "T1", "agent4", "agent1 is out of turns", "--seat", "orchestrator") == 0
+    capsys.readouterr()
+    assert b(run, "left") == 1  # taken again, the old handoff no longer covers it
+    assert "PR 12 (T1) has no merge recorded" in capsys.readouterr().out
+
+
 def test_left_needs_a_handoff_for_work_reopened_after_its_merge(run, monkeypatch, capsys):
     github(monkeypatch, {10: (True, ["a"], [("src/x.py", 3, 1)])})
     b(run, "add", "merged once", "--seat", "user")
