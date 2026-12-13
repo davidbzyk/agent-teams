@@ -476,3 +476,43 @@ def test_a_run_whose_seats_moved_to_a_later_run_is_still_saved(home, run, tmp_pa
     assert team.main(["--run", str(run), "end"]) == 0
     assert len(saved_runs(tmp_path)) == 1
     assert not (tmp_path / "cmux.log").exists()  # the workspace is the later run's now
+
+
+def test_the_runs_scratch_folder_is_left_out_of_the_save(home, run, tmp_path):
+    (run / "scratch/agent1/uv-cache").mkdir(parents=True)  # a seat's throwaway space: clones, caches, build output
+    (run / "scratch/agent1/uv-cache/wheel.bin").write_bytes(b"\0" * 64)
+    (run / "plans").mkdir()
+    (run / "plans/agent1-T1.md").write_text("the plan\n")
+    assert team.main(["--run", str(run), "end"]) == 0
+    (meta,) = saved_runs(tmp_path)
+    got = {str(p.relative_to(meta.parent)) for p in meta.parent.rglob("*")}
+    assert "run/plans/agent1-T1.md" in got
+    assert not [g for g in got if g.startswith("run/scratch")]
+
+
+def test_convert_turns_each_saved_log_folder_into_atif_before_the_after_save_hook(home, run, tmp_path, monkeypatch):
+    calls = tmp_path / "calls"
+    conv = tmp_path / "convert"
+    conv.write_text(f'#!/bin/sh\necho "convert $*" >>"{calls}"\n')
+    conv.chmod(0o755)
+    after = tmp_path / "after"
+    after.write_text(f'#!/bin/sh\necho "after $*" >>"{calls}"\n')
+    after.chmod(0o755)
+    monkeypatch.setenv("AGENT_TEAM_CONVERT", str(conv))
+    monkeypatch.setenv("AGENT_TEAM_AFTER_SAVE", str(after))
+    assert team.main(["--run", str(run), "end"]) == 0
+    (meta,) = saved_runs(tmp_path)
+    d = meta.parent
+    assert calls.read_text().splitlines() == [
+        f"convert {d}/{logs} --all --out {d}/atif/{out}"
+        for logs, out in ((".claude/projects", "claudeprojects"), (".codex/sessions", "codexsessions"),
+                          (".gemini/antigravity-cli/brain", "geminiantigravity-clibrain"), (".grok/sessions", "groksessions"))
+    ] + [f"after {d}"]  # fmt: skip
+
+
+def test_a_converter_that_fails_leaves_the_save_standing(home, run, tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("AGENT_TEAM_CONVERT", "/no/such/converter")
+    assert team.main(["--run", str(run), "end"]) == 0
+    (meta,) = saved_runs(tmp_path)
+    assert (meta.parent / "DONE").is_file()
+    assert "could not convert" in capsys.readouterr().err
