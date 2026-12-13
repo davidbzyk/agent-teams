@@ -306,6 +306,39 @@ def test_a_grok_session_its_hooks_named_no_file_for_is_found_in_groks_host(home,
         ("ffff", ".grok/agent-host/projects/Users-me-repo/agent-transcripts/ffff/ffff.jsonl")]
 
 
+def grok_session(home: Path, session: str) -> None:
+    talk = home / f".grok/agent-host/projects/Users-me-repo/agent-transcripts/{session}"
+    talk.mkdir(parents=True)
+    (talk / f"{session}.jsonl").write_text('{"role": "user"}\n')
+    (home / f".grok/agent-host/sessions/{session}").mkdir(parents=True)
+    (home / f".grok/agent-host/sessions/{session}/session.sqlite").write_bytes(b"SQLite format 3\x00")
+
+
+def test_a_grok_session_in_a_seats_own_home_is_saved_where_groks_sessions_go(home, run, tmp_path):
+    # a seat sent to the proxy keeps Grok's home in the run (bin/proxied), never saved as it is
+    grok_session(run / "scratch/homes/agent1", "ffff")
+    store.FileStore(run).add_session("agent1", "ffff", "")
+    assert team.main(["--run", str(run), "end"]) == 0
+    (meta,) = saved_runs(tmp_path)
+    got = {str(p.relative_to(meta.parent)) for p in meta.parent.rglob("*") if p.is_file()}
+    assert {".grok/agent-host/projects/Users-me-repo/agent-transcripts/ffff/ffff.jsonl",
+            ".grok/agent-host/sessions/ffff/session.sqlite"} <= got  # fmt: skip
+    assert not any("scratch" in g for g in got)
+    assert "ffff" not in (meta.parent / "missing-sessions").read_text()
+
+
+def test_a_linked_seat_home_takes_nothing_from_where_it_leads(home, run, tmp_path):
+    elsewhere = tmp_path / "elsewhere"
+    grok_session(elsewhere, "ffff")
+    (run / "scratch/homes").mkdir(parents=True)
+    (run / "scratch/homes/agent1").symlink_to(elsewhere)
+    store.FileStore(run).add_session("agent1", "ffff", "")
+    assert team.main(["--run", str(run), "end"]) == 0
+    (meta,) = saved_runs(tmp_path)
+    assert not list(meta.parent.rglob("ffff.jsonl"))
+    assert "ffff" in (meta.parent / "missing-sessions").read_text()
+
+
 def test_a_recorded_link_into_a_session_folder_takes_nothing_from_beside_the_link(home, run, tmp_path):
     elsewhere = tmp_path / "elsewhere"
     (elsewhere / "x").mkdir(parents=True)

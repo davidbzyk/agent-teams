@@ -270,18 +270,26 @@ def copy_tree(src: Path, dst: Path, sums: dict[str, str], rel: str) -> None:
             copy_file(p, dst / r, sums, f"{rel}/{r}")
 
 
-def under_home(path: Path) -> Path | None:
-    home = Path.home().resolve()
+def under_home(path: Path, home: Path | None = None) -> Path | None:
+    home = (home or Path.home()).resolve()
     try:
         return path.resolve().relative_to(home)
     except ValueError:
         return None
 
 
-def grok_host(session: str) -> Path | None:
-    """The log Grok's unified host keeps of a session, under home, if there is one."""
-    found = sorted((Path.home() / GROK_HOST / "projects").glob(f"*/agent-transcripts/{glob.escape(session)}/*.jsonl"))
-    return under_home(found[0]) if session and found else None
+def grok_host(session: str, run: Path) -> tuple[Path, Path] | None:
+    """(home, log under it) Grok's unified host keeps of a session, if there is one: in your home, or
+    in a seat's own home in the run, which a seat sent to your CLI API proxy has (bin/proxied)."""
+    # a seat's home, or a folder between it and the run, that is a link could lead the copy out of the run
+    homes = run / SCRATCH / "homes"
+    linked = homes.is_symlink() or homes.parent.is_symlink()
+    seats = [] if linked else sorted(h for h in homes.glob("*") if h.is_dir() and not h.is_symlink())
+    for home in (Path.home(), *seats):
+        found = sorted((home / GROK_HOST / "projects").glob(f"*/agent-transcripts/{glob.escape(session)}/*.jsonl"))
+        if session and found and (rel := under_home(found[0], home)):
+            return home.resolve(), rel
+    return None
 
 
 def save(run: Path, part: Path, st: Any) -> tuple[dict[str, str], list[str], str | None, dict[str, list]]:
@@ -296,9 +304,10 @@ def save(run: Path, part: Path, st: Any) -> tuple[dict[str, str], list[str], str
             lead = s["session_id"]
         # Every path below comes from where the recorded one really leads, so no link can take the
         # copy out of the CLI's session folder
-        rel = under_home(Path(s["transcript"])) if s["transcript"] else grok_host(s["session_id"])
+        src, rel = (home, under_home(Path(s["transcript"]))) if s["transcript"] else (
+            grok_host(s["session_id"], run) or (home, None))  # fmt: skip
         logs_root = next((r for r in LOGS if rel and r in rel.parents), None)
-        if rel is None or logs_root is None or not (home / rel).is_file():
+        if rel is None or logs_root is None or not (src / rel).is_file():
             missing.append(f"{s['seat']} {s['session_id']} {s['transcript'] or '(its CLI named no file)'}"
                            + ("" if not s["transcript"] or logs_root else " (not in a CLI's session folder)"))  # fmt: skip
             continue
@@ -306,13 +315,13 @@ def save(run: Path, part: Path, st: Any) -> tuple[dict[str, str], list[str], str
         # name, the log inside it; Claude keeps the log beside one, holding its subagents
         own = next((a for a in rel.parents if a.name == s["session_id"] and logs_root in a.parents), None)
         if own is not None:
-            copy_tree(home / own, part / own, sums, str(own))
+            copy_tree(src / own, part / own, sums, str(own))
             if logs_root == GROK_HOST:
                 rest = GROK_HOST / "sessions" / s["session_id"]
-                copy_tree(home / rest, part / rest, sums, str(rest))
+                copy_tree(src / rest, part / rest, sums, str(rest))
         else:
-            copy_file(home / rel, part / rel, sums, str(rel))
-            copy_tree(home / rel.with_suffix(""), part / rel.with_suffix(""), sums, str(rel.with_suffix("")))
+            copy_file(src / rel, part / rel, sums, str(rel))
+            copy_tree(src / rel.with_suffix(""), part / rel.with_suffix(""), sums, str(rel.with_suffix("")))
         logs.setdefault(s["seat"], []).append({"id": s["session_id"], "file": str(rel), "sha256": sums[str(rel)]})
     rel = under_home(run) or Path("run")
     for p in sorted(run.iterdir()):

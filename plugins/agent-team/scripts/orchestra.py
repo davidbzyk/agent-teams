@@ -552,9 +552,16 @@ def with_env(command: str, env: dict[str, str] | None) -> str:
     return f"env {' '.join(shlex.quote(f'{k}={v}') for k, v in env.items())} {command}"
 
 
+def proxied(command: str) -> str:
+    """`command` through your own CLI API proxy (bin/proxied) when AGENT_TEAM_PROXY_ENV is set."""
+    if not os.environ.get("AGENT_TEAM_PROXY_ENV"):
+        return command
+    return f"{shlex.quote(str(Path(__file__).resolve().parents[1] / 'bin' / 'proxied'))} {command}"
+
+
 def seat_command(command: str, run: str, tab: str, env: dict[str, str] | None = None) -> str:
     """A seat's command as a team run starts it."""
-    return with_env(guarded(named(command, run, tab)), env)
+    return with_env(proxied(guarded(named(command, run, tab))), env)
 
 
 def seat_env(tab: str, run: Path) -> str:

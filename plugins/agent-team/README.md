@@ -397,6 +397,22 @@ On a Mac, the launcher makes a new workspace with the orchestrator's tab only, t
 
 A restarted seat is a fresh CLI with an empty conversation. Tell the orchestrator `pick up where we left off`; it reads the board and reassigns. `board.py recover --repo <repo> --since <date>` lists worktrees a dead session left with unfinished work, so a seat can take one over. To resume a conversation instead, use the CLI's own picker (`claude --resume`, `codex resume`). Avoid `claude --continue`: every seat starts in the same directory, so the most recent conversation there is usually another seat's. The orchestrator's conversation is the one most worth resuming, since it holds the plan.
 
+## Your own CLI API proxy
+
+Set `AGENT_TEAM_PROXY_ENV` to a file holding `LANE_PROXY` (the proxy's address, by its full name on your network) and `LANE_PROXY_KEY` (its key), as a Rex lanes' `.env` holds them, and every seat on every setup starts through that proxy, as a Rex lane's do. The team then spends the proxy's tokens, not your logins' limits.
+
+Each seat's command starts with `bin/proxied`, which reads the file as the seat starts, so the key is never typed into a tab. It sends the CLI to the proxy for that process alone and leaves your own CLI settings as they are:
+
+| CLI | How it reaches the proxy |
+|---|---|
+| Claude | `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN`, with `ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN` dropped |
+| Codex | a model provider given with `-c` on its command line, its key in `LANE_PROXY_KEY` |
+| Antigravity | `--settings '{"modelProvider": "gemini"}'`, `GOOGLE_GEMINI_BASE_URL` and `GEMINI_API_KEY`, its model as `gemini-api://<model>` |
+| Grok (`cursor-agent`) | its own `GROK_HOME` in the run, `scratch/homes/<seat>/.grok`: your `config.toml` with one model table for the seat's model and effort |
+| pi | its own `--agent-dir` in the run, `scratch/homes/<seat>/.pi/agent`: your `settings.json` and a `models.json` (owner-only) naming the proxy for the model's provider. Its sessions stay in `~/.pi/agent/sessions/` |
+
+The seat homes are under the run's `scratch/`, which is never saved, and the save finds a Grok seat's sessions there and keeps them at `.grok/agent-host/…`, as anywhere else. When the file names no proxy or the proxy does not list its models within 5 seconds, the seat starts on your own login. Either way its first line says which (`proxied: your CLI API proxy`, or `proxied: your own login: <why>`).
+
 ## How a team ends, and what is saved
 
 **Usually you do nothing.** At the end of its wind-down the orchestrator runs `team done`, the local twin of a cloud lane's `lane-done`. It takes no arguments and only the orchestrator may run it. It runs `board left --end` first. That lists every PR not merged (or merged with no `board outcome`, unless no seat ever took its ticket, such as one split off the ticket a seat held) whose ticket is taken or has no handoff for its latest attempt (an open PR that is handed off is carried over to the next run), every ticket still taken, and every started ticket with no handoff, and refuses while any is left. When nothing is, it closes the run's board to changes and starts `team end` on its own, which:
@@ -438,6 +454,7 @@ To stop a team yourself: close the `Mac Orchestra` workspace. For the lanes, clo
 | `lineups/` | the lineups and rosters above |
 | `scripts/orchestra.py` | starts a lineup as cmux tabs (`up`); rereads tab ids (`roster`) |
 | `bin/board`, `bin/team`, `scripts/with-python` | `board.py` and `team.py` on Python 3.14 or newer |
+| `bin/proxied`, `scripts/proxy.py` | a seat's CLI through your own CLI API proxy, when `AGENT_TEAM_PROXY_ENV` is set |
 | `scripts/board.py` | the board: watch, add, import-epic, scope, take, note, put, drop, block, done, reopen, ran, norun, hold, release, answer, wrong, round, handoff, left, comment, comments, outcome, regression, backfill, grade, finding, ruling, reassign, size, ready, show, cards, render, recover |
 | `scripts/review.py` | the one local review of a ticket's diff before its first push (built-in Sonnet with only Read, Grep and Glob and no MCP server, outside the team's hooks; or the run's `review_command` or `review_commands`) |
 | `scripts/issue_images.py` | a GitHub issue's attached images for Stop 0, saved to a private temp folder: it reads the issue with `gh` and fetches only GitHub's own attachments, so no link from an issue is typed into a shell |

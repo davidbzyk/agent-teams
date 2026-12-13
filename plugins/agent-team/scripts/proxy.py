@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+"""Start a seat's CLI through your own CLI API proxy, as a Rex lane's lane-proxy sends every agent:
+  proxy.py COMMAND...   (bin/proxied, which a team run puts in front of each seat's command)
+
+AGENT_TEAM_PROXY_ENV names a file holding LANE_PROXY (the proxy's address) and LANE_PROXY_KEY (its
+one key), as a Rex lanes' .env holds them. They are read here, as the seat starts, so the key is
+never typed into a tab. Each CLI is sent there for this process alone, never through your own CLI
+settings. When the file names no proxy, or the proxy does not answer, the CLI starts on your own
+login, and says which."""
+
+import http.client
+import json
+import os
+import shutil
+import sys
+import urllib.request
+from pathlib import Path
+
+# The CLIs a roster's command can start with (orchestra.lineup_seats checks the first word is one)
+CLIS = ("claude", "codex", "agy", "cursor-agent", "pi")
+# Grok knows a model by its name and effort together, as grok-4.7-high
+EFFORTS = ("low", "medium", "high", "xhigh")
+# What a Claude seat drops when it goes through the proxy, as lane-proxy does: either would win over it
+LOGINS = ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN")
+
+
+def settings(path: Path) -> dict[str, str] | None:
+    """{"address", "key"} from the file, or None when either is missing."""
+    try:
+        text = path.read_text()
+    except OSError:
+        return None
+    found = {}
+    for line in text.splitlines():
+        name, sep, value = line.strip().removeprefix("export ").partition("=")
+        if sep and name in ("LANE_PROXY", "LANE_PROXY_KEY"):
+            found[name] = value.strip().strip("'\"")
+    if not found.get("LANE_PROXY") or not found.get("LANE_PROXY_KEY"):
+        return None
+    return {"address": found["LANE_PROXY"].rstrip("/"), "key": found["LANE_PROXY_KEY"]}
+
+
+def answers(proxy: dict[str, str], timeout: float = 5) -> bool:
+    """Whether the proxy lists its models for this key."""
+    request = urllib.request.Request(
+        proxy["address"] + "/v1/models", headers={"Authorization": f"Bearer {proxy['key']}"}
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            listed = json.load(response)
+            return response.status == 200 and isinstance(listed, dict) and bool(listed.get("data"))
+    except (OSError, ValueError, http.client.HTTPException):
+        return False
+
+
+def option(argv: list[str], names: tuple[str, ...]) -> tuple[int, str] | None:
+    """(index of its value, value) of the first of `names` in argv, as `--model X` or `--model=X`."""
+    for i, word in enumerate(argv):
+        if word in names and i + 1 < len(argv):
+            return i + 1, argv[i + 1]
+        for n in names:
+            if n.startswith("--") and word.startswith(n + "="):
+                return i, word.split("=", 1)[1]
+    return None
+
+
+def set_option(argv: list[str], at: int, value: str) -> None:
+    argv[at] = f"{argv[at].split('=', 1)[0]}={value}" if argv[at].startswith("--") and "=" in argv[at] else value
+
+
+def seat_home() -> Path | None:
+    """The seat's own home in the run, mirroring yours (.grok, .pi/agent): scratch, never saved."""
+    run, seat = os.environ.get("TEAM_RUN"), os.environ.get("TEAM_SEAT")
+    return Path(run) / "scratch" / "homes" / seat if run and seat else None
+
+
+def toml_str(s: str) -> str:
+    return json.dumps(s)  # a JSON string is a TOML basic string
+
+
+def grok_config(own: Path, model: str, proxy: dict[str, str]) -> str:
+    """Your Grok settings with one model table for this seat's model and effort, as lane-proxy writes
+    them, in place of any table of that name already there: TOML refuses one named twice."""
+    base, _, effort = model.rpartition("-")
+    if effort not in EFFORTS or not base:
+        base, effort = model, ""
+    header = f"[model.{toml_str(model)}]"
+    kept, skip = [], False
+    try:
+        lines = own.read_text().splitlines()
+    except OSError:
+        lines = []
+    for line in lines:
+        if line.strip().startswith("["):
+            skip = "".join(line.split()) == "".join(header.split())
+        if not skip:
+            kept.append(line)
+    table = [header, f"model = {toml_str(base)}", f"base_url = {toml_str(proxy['address'] + '/v1')}",
+             'env_key = "LANE_PROXY_KEY"', *([f"reasoning_effort = {toml_str(effort)}"] if effort else [])]  # fmt: skip
+    return "\n".join([*kept, "", *table]) + "\n"
+
+
+def through(argv: list[str], env: dict[str, str], proxy: dict[str, str]) -> str | None:
+    """Send the CLI in argv to the proxy, changing argv and env in place, or say why it cannot be."""
+    at = next((i for i, w in enumerate(argv) if Path(w).name in CLIS), None)
+    if at is None:
+        return "no agent CLI in the command"
+    cli = Path(argv[at]).name
+    if cli == "claude":
+        for name in LOGINS:
+            env.pop(name, None)
+        env |= {"ANTHROPIC_BASE_URL": proxy["address"], "ANTHROPIC_AUTH_TOKEN": proxy["key"]}
+        return None
+    if cli == "codex":  # a provider on the command line: Codex's own config.toml stays as it is
+        provider = "model_providers.agent-team-proxy"
+        argv[at + 1 : at + 1] = [
+            "-c", 'model_provider="agent-team-proxy"',
+            "-c", f'{provider}.name="agent-team-proxy"',
+            "-c", f"{provider}.base_url={toml_str(proxy['address'] + '/v1')}",
+            "-c", f'{provider}.env_key="LANE_PROXY_KEY"',
+            "-c", f'{provider}.wire_api="responses"',
+        ]  # fmt: skip
+        env["LANE_PROXY_KEY"] = proxy["key"]
+        return None
+    if cli == "agy":  # it calls the proxy as the Gemini API, which knows a model by its gemini-api:// name
+        found = option(argv, ("--model", "-m"))
+        if found and not found[1].startswith("gemini-api://"):
+            set_option(argv, found[0], "gemini-api://" + found[1])
+        argv[at + 1 : at + 1] = ["--settings", '{"modelProvider": "gemini"}']
+        env |= {"GOOGLE_GEMINI_BASE_URL": proxy["address"], "GEMINI_API_KEY": proxy["key"]}
+        return None
+    home = seat_home()
+    if home is None:
+        return "TEAM_RUN or TEAM_SEAT is not set, so the seat has no home in the run"
+    found = option(argv, ("--model", "-m"))
+    if found is None:
+        return "its command names no --model"
+    model = found[1]
+    if cli == "cursor-agent":  # Grok reads its model tables from its home alone
+        grok = home / ".grok"
+        grok.mkdir(parents=True, exist_ok=True)
+        own = Path(env.get("GROK_HOME") or Path.home() / ".grok") / "config.toml"
+        (grok / "config.toml").write_text(grok_config(own, model, proxy))
+        env |= {"GROK_HOME": str(grok), "LANE_PROXY_KEY": proxy["key"]}
+        return None
+    # pi reads its providers from its agent folder alone; its sessions stay in yours, by the folder
+    # name pi gives the working directory, where the save and trace-to-skill look for them
+    provider, sep, _ = model.partition("/")
+    if not sep:
+        return f"its model {model!r} names no provider (provider/model)"
+    own = Path(env.get("PI_CODING_AGENT_DIR") or Path.home() / ".pi" / "agent")
+    agent = home / ".pi" / "agent"
+    agent.mkdir(parents=True, exist_ok=True)
+    if (own / "settings.json").is_file():
+        shutil.copyfile(own / "settings.json", agent / "settings.json")
+    old = os.umask(0o077)
+    try:
+        models = {"providers": {provider: {"baseUrl": proxy["address"] + "/v1", "apiKey": proxy["key"]}}}
+        (agent / "models.json").write_text(json.dumps(models) + "\n")
+    finally:
+        os.umask(old)
+    sessions = own / "sessions" / ("--" + os.getcwd().lstrip("/").replace("/", "-") + "--")
+    argv[at + 1 : at + 1] = ["--agent-dir", str(agent), "--session-dir", str(sessions)]
+    return None
+
+
+def main(argv: list[str]) -> None:
+    if not argv:
+        sys.exit("usage: proxied COMMAND...")
+    cmd, env = list(argv), dict(os.environ)
+    named = env.get("AGENT_TEAM_PROXY_ENV")
+    proxy = settings(Path(named).expanduser()) if named else None
+    if proxy is None:
+        why = f"no LANE_PROXY and LANE_PROXY_KEY in {named}" if named else "AGENT_TEAM_PROXY_ENV is not set"
+    elif not answers(proxy):
+        why = "the proxy did not answer"
+    else:
+        why = through(cmd, env, proxy)
+    print(f"proxied: {'your own login: ' + why if why else 'your CLI API proxy'}", file=sys.stderr)
+    if why:
+        cmd, env = list(argv), dict(os.environ)
+    os.execvpe(cmd[0], cmd, env)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

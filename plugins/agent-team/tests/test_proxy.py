@@ -1,0 +1,166 @@
+"""bin/proxied: each seat's CLI sent to your own CLI API proxy for its own process alone, or on your
+own login when the proxy is not set up or does not answer."""
+
+import http.server
+import json
+import os
+import stat
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+import pytest
+
+PLUGIN = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PLUGIN / "scripts"))
+import orchestra
+
+KEY = "test-proxy-key"
+SEEN = ("ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN",
+        "LANE_PROXY_KEY", "GOOGLE_GEMINI_BASE_URL", "GEMINI_API_KEY", "GROK_HOME")  # fmt: skip
+FAKE = f"""#!{sys.executable}
+import json, os, sys
+print(json.dumps({{"argv": sys.argv[1:], "env": {{k: os.environ[k] for k in {SEEN!r} if k in os.environ}}}}))
+"""
+
+
+class Models(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        ok = self.path == "/v1/models" and self.headers.get("Authorization") == f"Bearer {KEY}"
+        body = json.dumps({"data": [{"id": "m"}]} if ok else {}).encode()
+        self.send_response(200 if ok else 401)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *a):
+        pass
+
+
+@pytest.fixture
+def proxy():
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Models)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_port}"
+    server.shutdown()
+
+
+@pytest.fixture
+def seat(tmp_path, monkeypatch):
+    """A seat's shell: fake CLIs on PATH, its own HOME, and the run and seat the launch exports."""
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    for cli in ("claude", "codex", "agy", "cursor-agent", "pi"):
+        (bin_ / cli).write_text(FAKE)
+        (bin_ / cli).chmod(0o755)
+    home = tmp_path / "home"
+    home.mkdir()
+    work = tmp_path / "work"
+    work.mkdir()
+    env = {"PATH": f"{bin_}:{os.environ['PATH']}", "HOME": str(home), "TEAM_RUN": str(tmp_path / "run"),
+           "TEAM_SEAT": "agent1", "ANTHROPIC_API_KEY": "own-key", "CLAUDE_CODE_OAUTH_TOKEN": "own-login"}  # fmt: skip
+    return {"tmp": tmp_path, "home": home, "work": work, "run": tmp_path / "run", "env": env}
+
+
+def settings(seat, address: str) -> None:
+    (seat["tmp"] / "proxy.env").write_text(f"LANE_PROXY={address}/\nexport LANE_PROXY_KEY='{KEY}'\n")
+    seat["env"]["AGENT_TEAM_PROXY_ENV"] = str(seat["tmp"] / "proxy.env")
+
+
+def started(seat, *argv: str) -> tuple[dict, str]:
+    out = subprocess.run([str(PLUGIN / "bin/proxied"), *argv], cwd=seat["work"], env=seat["env"],
+                         capture_output=True, text=True, check=True)  # fmt: skip
+    return json.loads(out.stdout), out.stderr
+
+
+def test_claude_goes_to_the_proxy_with_its_own_login_dropped(seat, proxy):
+    settings(seat, proxy)
+    got, err = started(seat, "claude", "--model", "opus")
+    assert got["argv"] == ["--model", "opus"]
+    assert got["env"] == {"ANTHROPIC_BASE_URL": proxy, "ANTHROPIC_AUTH_TOKEN": KEY}
+    assert "your CLI API proxy" in err and KEY not in err
+
+
+def test_codex_gets_the_proxy_as_its_provider_on_the_command_line(seat, proxy):
+    settings(seat, proxy)
+    got, _ = started(seat, "codex", "--model", "gpt-x", "-c", "hooks.Stop=[]")
+    a = got["argv"]
+    assert 'model_provider="agent-team-proxy"' in a
+    assert f'model_providers.agent-team-proxy.base_url="{proxy}/v1"' in a
+    assert 'model_providers.agent-team-proxy.env_key="LANE_PROXY_KEY"' in a
+    assert a[-4:] == ["--model", "gpt-x", "-c", "hooks.Stop=[]"]  # the seat's own words, after
+    assert got["env"]["LANE_PROXY_KEY"] == KEY
+    assert not (seat["home"] / ".codex").exists()  # your own Codex settings are not touched
+
+
+def test_codex_behind_its_hook_wrapper_is_still_found(seat, proxy):
+    settings(seat, proxy)
+    hooks = seat["tmp"] / "hooks-codex"
+    hooks.write_text('#!/usr/bin/env bash\nexec "$@"\n')
+    hooks.chmod(0o755)
+    got, _ = started(seat, str(hooks), "codex", "--model", "gpt-x")
+    assert 'model_provider="agent-team-proxy"' in got["argv"]
+
+
+def test_antigravity_calls_the_proxy_as_the_gemini_api(seat, proxy):
+    settings(seat, proxy)
+    got, _ = started(seat, "agy", "--dangerously-skip-permissions", "--model", "gemini-4-neon-high")
+    a = got["argv"]
+    assert a[a.index("--model") + 1] == "gemini-api://gemini-4-neon-high"
+    assert json.loads(a[a.index("--settings") + 1]) == {"modelProvider": "gemini"}
+    assert (got["env"]["GOOGLE_GEMINI_BASE_URL"], got["env"]["GEMINI_API_KEY"]) == (proxy, KEY)
+
+
+def test_grok_gets_a_home_in_the_run_with_your_settings_and_one_table_for_its_model(seat, proxy):
+    settings(seat, proxy)
+    (seat["home"] / ".grok").mkdir()
+    own = '[cli]\nauto_update = false\n\n[model."grok-4.7-high"]\nmodel = "old"\n\n[model."other"]\nmodel = "x"\n'
+    (seat["home"] / ".grok/config.toml").write_text(own)
+    got, _ = started(seat, "cursor-agent", "--yolo", "--model", "grok-4.7-high")
+    grok = seat["run"] / "scratch/homes/agent1/.grok"
+    assert got["env"]["GROK_HOME"] == str(grok) and got["env"]["LANE_PROXY_KEY"] == KEY
+    config = (grok / "config.toml").read_text()
+    assert "auto_update = false" in config and '[model."other"]' in config
+    assert config.count('[model."grok-4.7-high"]') == 1 and 'model = "old"' not in config
+    assert f'base_url = "{proxy}/v1"' in config and 'reasoning_effort = "high"' in config
+    assert 'model = "grok-4.7"' in config and KEY not in config
+    assert (seat["home"] / ".grok/config.toml").read_text() == own  # yours is as it was
+
+
+def test_pi_gets_its_provider_in_the_run_and_keeps_its_sessions_in_yours(seat, proxy):
+    settings(seat, proxy)
+    (seat["home"] / ".pi/agent").mkdir(parents=True)
+    (seat["home"] / ".pi/agent/settings.json").write_text('{"quietStartup": true}\n')
+    got, _ = started(seat, "pi", "-e", "hooks/pi.ts", "--model", "deepseek/deepseek-flash")
+    a = got["argv"]
+    agent = Path(a[a.index("--agent-dir") + 1])
+    assert agent == seat["run"] / "scratch/homes/agent1/.pi/agent"
+    models = json.loads((agent / "models.json").read_text())
+    assert models == {"providers": {"deepseek": {"baseUrl": f"{proxy}/v1", "apiKey": KEY}}}
+    assert stat.S_IMODE((agent / "models.json").stat().st_mode) == 0o600
+    assert (agent / "settings.json").read_text() == '{"quietStartup": true}\n'
+    work = str(seat["work"].resolve()).lstrip("/").replace("/", "-")
+    assert a[a.index("--session-dir") + 1] == str(seat["home"] / ".pi/agent/sessions" / f"--{work}--")
+    assert a[-4:] == ["-e", "hooks/pi.ts", "--model", "deepseek/deepseek-flash"]
+
+
+@pytest.mark.parametrize("why", ["unset", "no key", "no answer"])
+def test_a_proxy_not_set_up_or_not_answering_leaves_the_cli_on_your_login(seat, proxy, why):
+    if why == "no key":
+        (seat["tmp"] / "proxy.env").write_text(f"LANE_PROXY={proxy}\n")
+        seat["env"]["AGENT_TEAM_PROXY_ENV"] = str(seat["tmp"] / "proxy.env")
+    elif why == "no answer":
+        settings(seat, "http://127.0.0.1:9")
+    got, err = started(seat, "claude", "--model", "opus")
+    assert got == {"argv": ["--model", "opus"],
+                   "env": {"ANTHROPIC_API_KEY": "own-key", "CLAUDE_CODE_OAUTH_TOKEN": "own-login"}}  # fmt: skip
+    assert "your own login" in err
+
+
+def test_a_team_runs_seats_through_the_proxy_only_when_it_is_set(monkeypatch):
+    monkeypatch.delenv("AGENT_TEAM_PROXY_ENV", raising=False)
+    assert not orchestra.seat_command("codex --model m", "r", "agent1").startswith(str(PLUGIN / "bin/proxied"))
+    monkeypatch.setenv("AGENT_TEAM_PROXY_ENV", "~/proxy.env")
+    line = orchestra.seat_command("codex --model m", "r", "agent1", {"X": "1"})
+    assert line.startswith(f"env X=1 {PLUGIN / 'bin/proxied'} {PLUGIN / 'hooks/codex'} codex --model m")
