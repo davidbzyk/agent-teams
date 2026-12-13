@@ -93,13 +93,16 @@ def test_codex_gets_the_proxy_as_its_provider_on_the_command_line(seat, proxy):
     assert not (seat["home"] / ".codex").exists()  # your own Codex settings are not touched
 
 
-def test_codex_behind_its_hook_wrapper_is_still_found(seat, proxy):
+def test_a_codex_seat_started_as_a_team_starts_it_reaches_the_proxy(seat, proxy, monkeypatch):
+    # the real seat command: hooks/codex, named codex too, passes the CLI's words on to the CLI
     settings(seat, proxy)
-    hooks = seat["tmp"] / "hooks-codex"
-    hooks.write_text('#!/usr/bin/env bash\nexec "$@"\n')
-    hooks.chmod(0o755)
-    got, _ = started(seat, str(hooks), "codex", "--model", "gpt-x")
-    assert 'model_provider="agent-team-proxy"' in got["argv"]
+    monkeypatch.setenv("AGENT_TEAM_PROXY_ENV", seat["env"]["AGENT_TEAM_PROXY_ENV"])
+    line = orchestra.seat_command("codex --model gpt-x", "r", "agent1")
+    out = subprocess.run(["/bin/sh", "-c", line], cwd=seat["work"], env=seat["env"],
+                         capture_output=True, text=True, check=True)  # fmt: skip
+    got = json.loads(out.stdout)
+    assert got["argv"][:2] == ["-c", 'model_provider="agent-team-proxy"']
+    assert got["env"]["LANE_PROXY_KEY"] == KEY
 
 
 def test_antigravity_calls_the_proxy_as_the_gemini_api(seat, proxy):
@@ -143,6 +146,20 @@ def test_pi_gets_its_provider_in_the_run_and_keeps_its_sessions_in_yours(seat, p
     work = str(seat["work"].resolve()).lstrip("/").replace("/", "-")
     assert a[a.index("--session-dir") + 1] == str(seat["home"] / ".pi/agent/sessions" / f"--{work}--")
     assert a[-4:] == ["-e", "hooks/pi.ts", "--model", "deepseek/deepseek-flash"]
+
+
+def test_pi_keeps_your_providers_models_and_none_of_its_keys(seat, proxy):
+    settings(seat, proxy)
+    (seat["home"] / ".pi/agent").mkdir(parents=True)
+    yours = {"providers": {"deepseek": {"api": "openai-completions", "apiKey": "own-key", "headers": {"X-Own": "own-key"},
+                                        "models": [{"id": "deepseek-mine"}]},
+                           "other": {"apiKey": "other-key"}}}  # fmt: skip
+    (seat["home"] / ".pi/agent/models.json").write_text(json.dumps(yours))
+    got, _ = started(seat, "pi", "--model", "deepseek/deepseek-mine")
+    a = got["argv"]
+    models = json.loads((Path(a[a.index("--agent-dir") + 1]) / "models.json").read_text())
+    assert models == {"providers": {"deepseek": {"api": "openai-completions", "models": [{"id": "deepseek-mine"}],
+                                                 "baseUrl": f"{proxy}/v1", "apiKey": "$LANE_PROXY_KEY"}}}  # fmt: skip
 
 
 @pytest.mark.parametrize("why", ["unset", "no key", "no answer"])
