@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# A seat's CLI through your own CLI API proxy (scripts/proxy.py), on a new enough Python.
+plugin=$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/.." && pwd -P)
+exec "$plugin/scripts/with-python" "$plugin/scripts/proxy.py" "$@"

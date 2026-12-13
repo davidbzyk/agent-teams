@@ -4,6 +4,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- agent-team and issue-lanes: with `AGENT_TEAM_PROXY_ENV` set to a file holding `LANE_PROXY` and `LANE_PROXY_KEY`, every seat's CLI (Claude, Codex, Antigravity, Grok and pi) goes through your own CLI API proxy, as a Rex lane's do, for its own process alone; a proxy not set up or not answering leaves the seat on its own login.
 - agent-team and issue-lanes: a team's launch makes its folder of saved runs (`~/.local/share/agent-team-runs/<team>/`), owner-only, so trace-to-skill can be set up with the team before its first run is saved.
 - agent-team: `team done` ends a run that carries open PRs over to the next one. An unmerged PR whose ticket is not taken and has a handoff for its latest attempt is no longer left, so a team need not close it to end.
 - agent-team: `team done` no longer refuses forever over a merged PR on a ticket no seat took (one split off the ticket a seat held). `board left` asked for `board outcome`, which refuses a ticket nobody put back; with no attempt to grade, the merge is enough.
