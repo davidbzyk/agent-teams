@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 import threading
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -114,19 +115,17 @@ def test_antigravity_calls_the_proxy_as_the_gemini_api(seat, proxy):
     assert (got["env"]["GOOGLE_GEMINI_BASE_URL"], got["env"]["GEMINI_API_KEY"]) == (proxy, KEY)
 
 
-def test_grok_gets_a_home_in_the_run_with_your_settings_and_one_table_for_its_model(seat, proxy):
+def test_grok_gets_a_home_in_the_run_holding_only_its_models_table(seat, proxy):
+    # your Grok config can hold keys (api_key, extra_headers) and the run folder can be served: none of it goes
     settings(seat, proxy)
     (seat["home"] / ".grok").mkdir()
-    own = '[cli]\nauto_update = false\n\n[model."grok-4.7-high"]\nmodel = "old"\n\n[model."other"]\nmodel = "x"\n'
+    own = '[cli]\nauto_update = false\n\n[model."other"]\nmodel = "x"\napi_key = "own-secret"\n'
     (seat["home"] / ".grok/config.toml").write_text(own)
     got, _ = started(seat, "cursor-agent", "--yolo", "--model", "grok-4.7-high")
     grok = seat["run"] / "scratch/homes/agent1/.grok"
     assert got["env"]["GROK_HOME"] == str(grok) and got["env"]["LANE_PROXY_KEY"] == KEY
-    config = (grok / "config.toml").read_text()
-    assert "auto_update = false" in config and '[model."other"]' in config
-    assert config.count('[model."grok-4.7-high"]') == 1 and 'model = "old"' not in config
-    assert f'base_url = "{proxy}/v1"' in config and 'reasoning_effort = "high"' in config
-    assert 'model = "grok-4.7"' in config and KEY not in config
+    assert tomllib.loads((grok / "config.toml").read_text()) == {"model": {"grok-4.7-high": {
+        "model": "grok-4.7", "base_url": f"{proxy}/v1", "env_key": "LANE_PROXY_KEY", "reasoning_effort": "high"}}}
     assert (seat["home"] / ".grok/config.toml").read_text() == own  # yours is as it was
 
 
@@ -166,22 +165,36 @@ def test_pi_keeps_your_providers_models_and_none_of_its_keys(seat, proxy):
                                                  "baseUrl": f"{proxy}/v1", "apiKey": "$LANE_PROXY_KEY"}}}  # fmt: skip
 
 
-@pytest.mark.parametrize("why", ["unset", "no key", "no answer"])
+@pytest.mark.parametrize("why", ["unset", "no key", "no answer", "no scheme"])
 def test_a_proxy_not_set_up_or_not_answering_leaves_the_cli_on_your_login(seat, proxy, why):
     if why == "no key":
         (seat["tmp"] / "proxy.env").write_text(f"LANE_PROXY={proxy}\n")
         seat["env"]["AGENT_TEAM_PROXY_ENV"] = str(seat["tmp"] / "proxy.env")
     elif why == "no answer":
         settings(seat, "http://127.0.0.1:9")
+    elif why == "no scheme":  # an address written without http:// is no URL at all
+        settings(seat, "proxy.example")
     got, err = started(seat, "claude", "--model", "opus")
     assert got == {"argv": ["--model", "opus"],
                    "env": {"ANTHROPIC_API_KEY": "own-key", "CLAUDE_CODE_OAUTH_TOKEN": "own-login"}}  # fmt: skip
     assert "your own login" in err
 
 
+def test_a_seat_whose_home_cannot_be_made_starts_on_your_login(seat, proxy):
+    settings(seat, proxy)
+    seat["run"].mkdir()
+    seat["run"].chmod(0o500)  # no scratch/ can be made in it
+    try:
+        got, err = started(seat, "pi", "--model", "deepseek/deepseek-flash")
+    finally:
+        seat["run"].chmod(0o700)
+    assert got["argv"] == ["--model", "deepseek/deepseek-flash"] and "LANE_PROXY_KEY" not in got["env"]
+    assert "your own login" in err
+
+
 def test_a_team_runs_seats_through_the_proxy_only_when_it_is_set(monkeypatch):
     monkeypatch.delenv("AGENT_TEAM_PROXY_ENV", raising=False)
-    assert not orchestra.seat_command("codex --model m", "r", "agent1").startswith(str(PLUGIN / "bin/proxied"))
+    assert orchestra.seat_command("codex --model m", "r", "agent1") == f"{PLUGIN / 'hooks/codex'} codex --model m"
     monkeypatch.setenv("AGENT_TEAM_PROXY_ENV", "~/proxy.env")
     line = orchestra.seat_command("codex --model m", "r", "agent1", {"X": "1"})
     assert f"{PLUGIN / 'bin/proxied'} {PLUGIN / 'hooks/codex'} codex --model m" in line

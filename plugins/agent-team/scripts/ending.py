@@ -322,7 +322,8 @@ def save(run: Path, part: Path, st: Any) -> tuple[dict[str, str], list[str], str
             copy_tree(src / own, part / own, sums, str(own))
             if logs_root == GROK_HOST:
                 rest = GROK_HOST / "sessions" / s["session_id"]
-                copy_tree(src / rest, part / rest, sums, str(rest))
+                if under_home(src / rest, src) == rest:  # no link on the way, as from a seat's own home
+                    copy_tree(src / rest, part / rest, sums, str(rest))
         else:
             copy_file(src / rel, part / rel, sums, str(rel))
             copy_tree(src / rel.with_suffix(""), part / rel.with_suffix(""), sums, str(rel.with_suffix("")))

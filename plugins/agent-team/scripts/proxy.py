@@ -40,10 +40,10 @@ def settings(path: Path) -> dict[str, str] | None:
 
 def answers(proxy: dict[str, str], timeout: float = 5) -> bool:
     """Whether the proxy lists its models for this key."""
-    request = urllib.request.Request(
-        proxy["address"] + "/v1/models", headers={"Authorization": f"Bearer {proxy['key']}"}
-    )
-    try:
+    try:  # an address written without http:// is refused here, as no URL
+        request = urllib.request.Request(
+            proxy["address"] + "/v1/models", headers={"Authorization": f"Bearer {proxy['key']}"}
+        )
         with urllib.request.urlopen(request, timeout=timeout) as response:
             listed = json.load(response)
             return response.status == 200 and isinstance(listed, dict) and bool(listed.get("data"))
@@ -76,26 +76,16 @@ def toml_str(s: str) -> str:
     return json.dumps(s)  # a JSON string is a TOML basic string
 
 
-def grok_config(own: Path, model: str, proxy: dict[str, str]) -> str:
-    """Your Grok settings with one model table for this seat's model and effort, as lane-proxy writes
-    them, in place of any table of that name already there: TOML refuses one named twice."""
+def grok_config(model: str, proxy: dict[str, str]) -> str:
+    """The seat's whole Grok config: one model table for its model and effort, as lane-proxy writes it.
+    Nothing of yours is copied: your config can hold keys (api_key, extra_headers), and the run folder
+    can be served."""
     base, _, effort = model.rpartition("-")
     if effort not in EFFORTS or not base:
         base, effort = model, ""
-    header = f"[model.{toml_str(model)}]"
-    kept, skip = [], False
-    try:
-        lines = own.read_text().splitlines()
-    except OSError:
-        lines = []
-    for line in lines:
-        if line.strip().startswith("["):
-            skip = "".join(line.split()) == "".join(header.split())
-        if not skip:
-            kept.append(line)
-    table = [header, f"model = {toml_str(base)}", f"base_url = {toml_str(proxy['address'] + '/v1')}",
+    table = [f"[model.{toml_str(model)}]", f"model = {toml_str(base)}", f"base_url = {toml_str(proxy['address'] + '/v1')}",
              'env_key = "LANE_PROXY_KEY"', *([f"reasoning_effort = {toml_str(effort)}"] if effort else [])]  # fmt: skip
-    return "\n".join([*kept, "", *table]) + "\n"
+    return "\n".join(table) + "\n"
 
 
 def own_json(path: Path) -> dict:
@@ -139,13 +129,12 @@ def agy(argv: list[str], at: int, env: dict[str, str], proxy: dict[str, str]) ->
 
 
 def grok(argv: list[str], at: int, env: dict[str, str], proxy: dict[str, str]) -> str | None:
-    """Grok reads its model tables from its home alone: one in the run, your settings with this seat's table."""
+    """Grok reads its model tables from its home alone: one in the run, holding this seat's table only."""
     home, found = seat_home(), option(argv, ("--model", "-m"))
     if home is None or found is None:
         return "TEAM_RUN or TEAM_SEAT is not set" if home is None else "its command names no --model"
     (home / ".grok").mkdir(parents=True, exist_ok=True)
-    own = Path(env.get("GROK_HOME") or Path.home() / ".grok") / "config.toml"
-    (home / ".grok" / "config.toml").write_text(grok_config(own, found[1], proxy))
+    (home / ".grok" / "config.toml").write_text(grok_config(found[1], proxy))
     env |= {"GROK_HOME": str(home / ".grok"), "LANE_PROXY_KEY": proxy["key"]}
     return None
 
@@ -206,7 +195,10 @@ def main(argv: list[str]) -> None:
     elif not answers(proxy):
         why = "the proxy did not answer"
     else:
-        why = through(cmd, env, proxy)
+        try:  # a seat whose home cannot be made still starts, on your login
+            why = through(cmd, env, proxy)
+        except OSError as e:
+            why = f"its home in the run could not be made: {e}"
     print(f"proxied: {'your own login: ' + why if why else 'your CLI API proxy'}", file=sys.stderr)
     if why:
         cmd, env = list(argv), dict(os.environ)

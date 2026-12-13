@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -336,6 +337,21 @@ def test_a_grok_transcript_named_in_a_seats_own_home_is_saved_where_groks_sessio
     (meta,) = saved_runs(tmp_path)
     assert (meta.parent / ".grok/sessions/Users-me-repo/ffff/chat_history.jsonl").is_file()
     assert "ffff" not in (meta.parent / "missing-sessions").read_text()
+
+
+def test_a_link_inside_a_seat_home_takes_nothing_from_where_it_leads(home, run, tmp_path):
+    seat = run / "scratch/homes/agent1"
+    grok_session(seat, "ffff")
+    elsewhere = tmp_path / "elsewhere"
+    (elsewhere / "ffff").mkdir(parents=True)
+    (elsewhere / "ffff/not-a-session.txt").write_text("from outside the seat's home\n")
+    shutil.rmtree(seat / ".grok/agent-host/sessions")
+    (seat / ".grok/agent-host/sessions").symlink_to(elsewhere)
+    store.FileStore(run).add_session("agent1", "ffff", "")
+    assert team.main(["--run", str(run), "end"]) == 0
+    (meta,) = saved_runs(tmp_path)
+    assert (meta.parent / ".grok/agent-host/projects/Users-me-repo/agent-transcripts/ffff/ffff.jsonl").is_file()
+    assert not list(meta.parent.rglob("not-a-session.txt"))
 
 
 def test_a_linked_seat_home_takes_nothing_from_where_it_leads(home, run, tmp_path):
