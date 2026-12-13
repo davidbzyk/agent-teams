@@ -235,6 +235,13 @@ def test_one_tab_per_seat_named_after_it_and_no_blank_tab(env, capsys):
     assert tabs(env) == ALL
 
 
+def test_a_lanes_launch_makes_its_teams_folder_of_saved_runs(env):
+    assert up(env) == 0
+    saved = Path(os.environ["AGENT_TEAM_SAVED"]) / "lanes"
+    assert saved.is_dir() and not any(saved.iterdir())
+    assert stat.S_IMODE(saved.stat().st_mode) == 0o700
+
+
 def test_every_lineup_started_here_keeps_its_record_in_postgres():
     for lineup in (lanes_up.LINEUP, TRIAGE):
         assert json.loads(lineup.read_text())["store"] == "postgresql:///agent_team"

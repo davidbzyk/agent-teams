@@ -4,6 +4,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- agent-team and issue-lanes: a team's launch makes its folder of saved runs (`~/.local/share/agent-team-runs/<team>/`), owner-only, so trace-to-skill can be set up with the team before its first run is saved.
 - agent-team: `team done` ends a run that carries open PRs over to the next one. An unmerged PR whose ticket is not taken and has a handoff for its latest attempt is no longer left, so a team need not close it to end.
 - agent-team: `team done` no longer refuses forever over a merged PR on a ticket no seat took (one split off the ticket a seat held). `board left` asked for `board outcome`, which refuses a ticket nobody put back; with no attempt to grade, the merge is enough.
 - agent-team: `team end` no longer saves the run folder's `scratch/`, the seats' throwaway space (a server run's save was 16 GB, nearly all of it scratch), and `AGENT_TEAM_CONVERT`, when set, turns each CLI's saved logs into ATIF under `atif/`, as a Rex lane's `LANE_CONVERT` does.

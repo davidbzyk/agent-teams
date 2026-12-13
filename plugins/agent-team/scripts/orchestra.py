@@ -585,6 +585,7 @@ def prepare_run(
             run / f"lineup.{team.utc_stamp()}.json"
         )  # the lineup this run had before
     old.write_bytes(raw_lineup)
+    teamrun.make_saved(run, store.store_for(run))
     team.write_templates(run, templates, paths)
     if not on_pg:
         refresh_board(run)
