@@ -74,7 +74,7 @@ A ticket is open, taken, review, blocked, waiting (a question for the person) or
           ticket it prints the text for the project's "Pick up here" issue and names the started
           tickets with no line; with --seat, that seat's history in this run.
   left    what stops the team from ending: a PR not merged (or its merge not recorded with
-          `outcome`), a ticket still taken, a started ticket with no handoff line. It exits 1 while
+          `outcome`, unless no seat ever took its ticket), a ticket still taken, a started ticket with no handoff line. It exits 1 while
           any is left, so `team done` refuses to end the team. A handoff written before
           the ticket was last taken does not count, nor a done ticket whose PR GitHub still shows open.
           --end, run by `team done`, checks under the board lock and, when nothing is left, closes the
@@ -2546,7 +2546,8 @@ def run_attempts(events: list[dict[str, Any]], run_id: str | None) -> tuple[set[
 
 def left_open(run: Path, events: list[dict[str, Any]]) -> list[str]:
     """What stops the team from ending, one line each, among this run's tickets: an unmerged PR on
-    a ticket not done, a done ticket whose PR GitHub still shows open (or cannot show), a ticket
+    a ticket not done, a done ticket whose PR GitHub still shows open (or cannot show) or merged
+    with no outcome (one a seat put back: one nobody took has no attempt to grade), a ticket
     still taken, and a started ticket that is neither done nor merged and has no handoff for its
     latest attempt. A ticket reopened after its merge is not merged work: only one in review with
     its PR merged is."""
@@ -2555,8 +2556,11 @@ def left_open(run: Path, events: list[dict[str, Any]]) -> list[str]:
     out = []
     for t in sorted((tickets[tid] for tid in mine if tid in tickets), key=lambda t: t["order"]):
         if t["state"] == "done":
-            # only a PR closed unmerged needs no outcome; a merged one is graded by `board outcome`
-            if t["pr"] and not merged_pr(t) and (state := pr_state(run, t)) != "CLOSED":
+            # only a PR closed unmerged needs no outcome; a merged one is graded by `board outcome`,
+            # unless no seat ever took the ticket (one split off the ticket a seat held): no attempt
+            # to grade, so its merge is enough
+            ended = ("CLOSED", "MERGED") if not t["owner"] else ("CLOSED",)
+            if t["pr"] and not merged_pr(t) and (state := pr_state(run, t)) not in ended:
                 why = {
                     "OPEN": "is still open though the ticket is done: close it or merge it",
                     "MERGED": f"merged with no outcome recorded: `board outcome {t['id']}`",
