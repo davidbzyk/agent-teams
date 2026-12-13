@@ -10,16 +10,19 @@ The team is closed first so its logs stop changing; they stay where the CLIs wro
 that fails loses nothing and `team end` can run again.
 
 Then it copies each CLI session the run recorded (store `sessions`, written by the SessionStart hook),
-at its path under $HOME, with a Claude session's own folder (its subagents), the run folder, and, for a
-run on Postgres, the team's board rows (board/<table>.jsonl). Every file is hashed as it is read and
-again in the copy, and files.sha256 lists them. The copy becomes
+at its path under $HOME, with a Claude session's own folder (its subagents), the run folder (all but
+its scratch/, the seats' throwaway space), and, for a run on Postgres, the team's board rows
+(board/<table>.jsonl). Every file is hashed as it is read and again in the copy, and files.sha256
+lists them. The copy becomes
 
     $AGENT_TEAM_SAVED (default ~/.local/share/agent-team-runs)/<team>/<YYYY-MM-DD-HHMMSS>-<id>/
 
 where <id> is the first 8 characters of the orchestrator's newest session id (the run's name, when
 none was recorded), with run.json: {lane, session, host, run, saved_at}. That is a Rex lane's layout,
-so a reader of saved lanes reads these too. Last, AGENT_TEAM_AFTER_SAVE, when set, runs with the
-saved folder as its last argument. A failure notifies, and the run's locks/end.log says why.
+so a reader of saved lanes reads these too. Then AGENT_TEAM_CONVERT, when set, turns each CLI's
+log folder into ATIF under atif/, as a Rex lane's LANE_CONVERT does. Last, AGENT_TEAM_AFTER_SAVE,
+when set, runs with the saved folder as its last argument. A failure notifies, and the run's
+locks/end.log says why.
 """
 
 from __future__ import annotations
@@ -57,6 +60,9 @@ LOGS = tuple(map(Path, (".claude/projects", ".codex/sessions", ".gemini/antigrav
 # Grok 2.0's unified host, whose hooks name no file: the conversation under projects/, the rest of the
 # session (its tool results among it) in sessions/<id>/
 GROK_HOST = Path(".grok/agent-host")
+# The seats' throwaway space in the run folder (clones, caches, build output): never saved. A server-b
+# run's came to 16 GB of its 16.3 GB save on 2026-12-13
+SCRATCH = "scratch"
 
 
 class Kept(Exception):
@@ -313,7 +319,13 @@ def save(run: Path, part: Path, st: Any) -> tuple[dict[str, str], list[str], str
             copy_tree(home / rel.with_suffix(""), part / rel.with_suffix(""), sums, str(rel.with_suffix("")))
         logs.setdefault(s["seat"], []).append({"id": s["session_id"], "file": str(rel), "sha256": sums[str(rel)]})
     rel = under_home(run) or Path("run")
-    copy_tree(run, part / rel, sums, str(rel))
+    for p in sorted(run.iterdir()):
+        if p.name == SCRATCH or p.is_symlink():
+            continue
+        if p.is_file():
+            copy_file(p, part / rel / p.name, sums, f"{rel}/{p.name}")
+        else:
+            copy_tree(p, part / rel / p.name, sums, f"{rel}/{p.name}")
     scrub(part, rel, sums, getattr(st, "dsn", None))
     if getattr(st, "pg", False):
         (part / "board").mkdir()
@@ -396,9 +408,32 @@ def cmd_end(run: Path) -> int:
                  "run `team end` again.")  # fmt: skip
         tell(f"{run.name} could NOT be saved. See {run}/locks/end.log")
         return 1
+    convert(run, dest)
     after_save(run, dest)
     tell(f"{run.name} is saved in {dest}" + (f"; {len(left)} things were not closed" if left else ""))
     return 1 if left else 0
+
+
+def convert(run: Path, dest: Path) -> None:
+    """AGENT_TEAM_CONVERT, when set (as a Rex lane's LANE_CONVERT): a command that turns a folder of
+    session logs into ATIF, run on each CLI's log folder in the saved run, into atif/<that folder's
+    path without dots and slashes>, its output in convert.log. The save stands whatever it does."""
+    conv = os.environ.get("AGENT_TEAM_CONVERT")
+    if not conv:
+        return
+    for logs in LOGS:
+        if not (dest / logs).is_dir():
+            continue
+        out = dest / "atif" / str(logs).replace(".", "").replace("/", "")
+        try:
+            with (dest / "convert.log").open("a") as log:
+                r = subprocess.run([*shlex.split(conv), str(dest / logs), "--all", "--out", str(out)],
+                                   check=False, cwd="/", stdin=subprocess.DEVNULL, stdout=log, stderr=log)  # fmt: skip
+        except (OSError, ValueError) as e:
+            say(run, f"team end: could not convert {logs}: {e}")
+            continue
+        if r.returncode != 0:
+            say(run, f"team end: could not convert {logs} (see convert.log in {dest})")
 
 
 def after_save(run: Path, dest: Path) -> None:

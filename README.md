@@ -167,6 +167,7 @@ Settings are plain environment variables, all optional. [.env.example](.env.exam
 | `TEAM_RUNS_ROOT` | Where run folders go on a Mac (default `~/.local/state/agent-team/mac/runs`) and for issue lanes and alert triage (default `~/.local/state/agent-team/lanes/runs`). |
 | `AGENT_TEAM_STATE` | The Linux server's state folder; its runs go under `<state>/server/runs`. Default: `~/.local/state/agent-team`. |
 | `AGENT_TEAM_SAVED` | Where `team done` saves a finished run. Default: `~/.local/share/agent-team-runs`. |
+| `AGENT_TEAM_CONVERT` | A command that turns a folder of session logs into ATIF, as a Rex lane's `LANE_CONVERT` (trace-to-skill's `convert`). `team done` runs it on each CLI's log folder in the saved run, as `<command> <folder> --all --out <saved run>/atif/<folder without dots and slashes>` (`.gemini/antigravity-cli/brain` goes to `atif/geminiantigravity-clibrain`), before `AGENT_TEAM_AFTER_SAVE`. Unset by default: nothing is converted. |
 | `AGENT_TEAM_AFTER_SAVE` | A command `team done` runs once a run is saved, with the saved folder as its last argument, for example to start a refinement. Unset by default: nothing runs. |
 | `AGENT_TEAM_PYTHON` | A Python 3.14 or newer for the scripts to try first, when a seat's own `python3` is older. |
 | `AGENT_TEAM_PG_PORT` | Linux server only: the port of its `agent_team` Postgres cluster. Default: `5433`. |
