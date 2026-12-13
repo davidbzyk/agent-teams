@@ -278,18 +278,24 @@ def under_home(path: Path, home: Path | None = None) -> Path | None:
         return None
 
 
-def grok_host(session: str, run: Path) -> tuple[Path, Path] | None:
-    """(home, log under it) Grok's unified host keeps of a session, if there is one: in your home, or
-    in a seat's own home in the run, which a seat sent to your CLI API proxy has (bin/proxied)."""
+def log_of(s: dict[str, str], run: Path) -> tuple[Path, Path | None]:
+    """(home, log under it in a CLI's session folder) of a recorded session: in your home, or in a
+    seat's own home in the run, which a seat sent to your CLI API proxy has (bin/proxied). Grok's
+    unified host names no file, so its log is looked for by the session's id."""
     # a seat's home, or a folder between it and the run, that is a link could lead the copy out of the run
     homes = run / SCRATCH / "homes"
     linked = homes.is_symlink() or homes.parent.is_symlink()
     seats = [] if linked else sorted(h for h in homes.glob("*") if h.is_dir() and not h.is_symlink())
     for home in (Path.home(), *seats):
-        found = sorted((home / GROK_HOST / "projects").glob(f"*/agent-transcripts/{glob.escape(session)}/*.jsonl"))
-        if session and found and (rel := under_home(found[0], home)):
+        if s["transcript"]:
+            rel = under_home(Path(s["transcript"]), home)
+        else:
+            pattern = f"*/agent-transcripts/{glob.escape(s['session_id'])}/*.jsonl"
+            found = sorted((home / GROK_HOST / "projects").glob(pattern)) if s["session_id"] else []
+            rel = under_home(found[0], home) if found else None
+        if rel and any(r in rel.parents for r in LOGS):
             return home.resolve(), rel
-    return None
+    return Path.home().resolve(), None
 
 
 def save(run: Path, part: Path, st: Any) -> tuple[dict[str, str], list[str], str | None, dict[str, list]]:
@@ -298,14 +304,12 @@ def save(run: Path, part: Path, st: Any) -> tuple[dict[str, str], list[str], str
     sums: dict[str, str] = {}
     missing, lead = [], None
     logs: dict[str, list[dict[str, str]]] = {}
-    home = Path.home().resolve()
     for s in st.sessions():
         if s["seat"] == "orchestrator":
             lead = s["session_id"]
         # Every path below comes from where the recorded one really leads, so no link can take the
         # copy out of the CLI's session folder
-        src, rel = (home, under_home(Path(s["transcript"]))) if s["transcript"] else (
-            grok_host(s["session_id"], run) or (home, None))  # fmt: skip
+        src, rel = log_of(s, run)
         logs_root = next((r for r in LOGS if rel and r in rel.parents), None)
         if rel is None or logs_root is None or not (src / rel).is_file():
             missing.append(f"{s['seat']} {s['session_id']} {s['transcript'] or '(its CLI named no file)'}"

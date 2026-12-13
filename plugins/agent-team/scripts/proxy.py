@@ -153,12 +153,10 @@ def through(argv: list[str], env: dict[str, str], proxy: dict[str, str]) -> str 
     agent.mkdir(parents=True, exist_ok=True)
     if (own / "settings.json").is_file():
         shutil.copyfile(own / "settings.json", agent / "settings.json")
-    old = os.umask(0o077)
-    try:
-        models = {"providers": {provider: {"baseUrl": proxy["address"] + "/v1", "apiKey": proxy["key"]}}}
-        (agent / "models.json").write_text(json.dumps(models) + "\n")
-    finally:
-        os.umask(old)
+    # the key stays out of the run folder, which a file-run board serves whole: pi reads "$NAME" from the env
+    models = {"providers": {provider: {"baseUrl": proxy["address"] + "/v1", "apiKey": "$LANE_PROXY_KEY"}}}
+    (agent / "models.json").write_text(json.dumps(models) + "\n")
+    env["LANE_PROXY_KEY"] = proxy["key"]
     sessions = own / "sessions" / ("--" + os.getcwd().lstrip("/").replace("/", "-") + "--")
     argv[at + 1 : at + 1] = ["--agent-dir", str(agent), "--session-dir", str(sessions)]
     return None

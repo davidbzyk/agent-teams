@@ -327,6 +327,17 @@ def test_a_grok_session_in_a_seats_own_home_is_saved_where_groks_sessions_go(hom
     assert "ffff" not in (meta.parent / "missing-sessions").read_text()
 
 
+def test_a_grok_transcript_named_in_a_seats_own_home_is_saved_where_groks_sessions_go(home, run, tmp_path):
+    talk = run / "scratch/homes/agent1/.grok/sessions/Users-me-repo/ffff"
+    talk.mkdir(parents=True)
+    (talk / "chat_history.jsonl").write_text('{"kind": "user"}\n')
+    store.FileStore(run).add_session("agent1", "ffff", str(talk / "chat_history.jsonl"))
+    assert team.main(["--run", str(run), "end"]) == 0
+    (meta,) = saved_runs(tmp_path)
+    assert (meta.parent / ".grok/sessions/Users-me-repo/ffff/chat_history.jsonl").is_file()
+    assert "ffff" not in (meta.parent / "missing-sessions").read_text()
+
+
 def test_a_linked_seat_home_takes_nothing_from_where_it_leads(home, run, tmp_path):
     elsewhere = tmp_path / "elsewhere"
     grok_session(elsewhere, "ffff")

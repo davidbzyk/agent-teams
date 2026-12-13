@@ -4,7 +4,6 @@ own login when the proxy is not set up or does not answer."""
 import http.server
 import json
 import os
-import stat
 import subprocess
 import sys
 import threading
@@ -137,8 +136,9 @@ def test_pi_gets_its_provider_in_the_run_and_keeps_its_sessions_in_yours(seat, p
     agent = Path(a[a.index("--agent-dir") + 1])
     assert agent == seat["run"] / "scratch/homes/agent1/.pi/agent"
     models = json.loads((agent / "models.json").read_text())
-    assert models == {"providers": {"deepseek": {"baseUrl": f"{proxy}/v1", "apiKey": KEY}}}
-    assert stat.S_IMODE((agent / "models.json").stat().st_mode) == 0o600
+    # the key stays out of the run folder, which a file-run board serves: pi reads it from the env
+    assert models == {"providers": {"deepseek": {"baseUrl": f"{proxy}/v1", "apiKey": "$LANE_PROXY_KEY"}}}
+    assert got["env"]["LANE_PROXY_KEY"] == KEY
     assert (agent / "settings.json").read_text() == '{"quietStartup": true}\n'
     work = str(seat["work"].resolve()).lstrip("/").replace("/", "-")
     assert a[a.index("--session-dir") + 1] == str(seat["home"] / ".pi/agent/sessions" / f"--{work}--")
@@ -163,4 +163,14 @@ def test_a_team_runs_seats_through_the_proxy_only_when_it_is_set(monkeypatch):
     assert not orchestra.seat_command("codex --model m", "r", "agent1").startswith(str(PLUGIN / "bin/proxied"))
     monkeypatch.setenv("AGENT_TEAM_PROXY_ENV", "~/proxy.env")
     line = orchestra.seat_command("codex --model m", "r", "agent1", {"X": "1"})
-    assert line.startswith(f"env X=1 {PLUGIN / 'bin/proxied'} {PLUGIN / 'hooks/codex'} codex --model m")
+    assert f"{PLUGIN / 'bin/proxied'} {PLUGIN / 'hooks/codex'} codex --model m" in line
+
+
+def test_a_seats_command_carries_the_setting_to_a_shell_that_lacks_it(seat, proxy, monkeypatch):
+    # the launcher's shell has it; the terminal's shell the seat starts in need not
+    settings(seat, proxy)
+    monkeypatch.setenv("AGENT_TEAM_PROXY_ENV", seat["env"].pop("AGENT_TEAM_PROXY_ENV"))
+    line = orchestra.seat_command("claude --model opus", "r", "agent1")
+    out = subprocess.run(["/bin/sh", "-c", line], cwd=seat["work"], env=seat["env"],
+                         capture_output=True, text=True, check=True)  # fmt: skip
+    assert json.loads(out.stdout)["env"]["ANTHROPIC_BASE_URL"] == proxy

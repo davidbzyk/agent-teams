@@ -409,7 +409,7 @@ Each seat's command starts with `bin/proxied`, which reads the file as the seat 
 | Codex | a model provider given with `-c` on its command line, its key in `LANE_PROXY_KEY` |
 | Antigravity | `--settings '{"modelProvider": "gemini"}'`, `GOOGLE_GEMINI_BASE_URL` and `GEMINI_API_KEY`, its model as `gemini-api://<model>` |
 | Grok (`cursor-agent`) | its own `GROK_HOME` in the run, `scratch/homes/<seat>/.grok`: your `config.toml` with one model table for the seat's model and effort |
-| pi | its own `--agent-dir` in the run, `scratch/homes/<seat>/.pi/agent`: your `settings.json` and a `models.json` (owner-only) naming the proxy for the model's provider. Its sessions stay in `~/.pi/agent/sessions/` |
+| pi | its own `--agent-dir` in the run, `scratch/homes/<seat>/.pi/agent`: your `settings.json` and a `models.json` naming the proxy for the model's provider, its key given as `$LANE_PROXY_KEY` for pi to read from the seat's env, so no key is written in the run. Its sessions stay in `~/.pi/agent/sessions/` |
 
 The seat homes are under the run's `scratch/`, which is never saved, and the save finds a Grok seat's sessions there and keeps them at `.grok/agent-host/…`, as anywhere else. When the file names no proxy or the proxy does not list its models within 5 seconds, the seat starts on your own login. Either way its first line says which (`proxied: your CLI API proxy`, or `proxied: your own login: <why>`).
 

@@ -554,9 +554,12 @@ def with_env(command: str, env: dict[str, str] | None) -> str:
 
 def proxied(command: str) -> str:
     """`command` through your own CLI API proxy (bin/proxied) when AGENT_TEAM_PROXY_ENV is set."""
-    if not os.environ.get("AGENT_TEAM_PROXY_ENV"):
+    named = os.environ.get("AGENT_TEAM_PROXY_ENV")
+    if not named:
         return command
-    return f"{shlex.quote(str(Path(__file__).resolve().parents[1] / 'bin' / 'proxied'))} {command}"
+    # named in the command: the terminal's shell the seat starts in need not have your launcher's env
+    wrapper = shlex.quote(str(Path(__file__).resolve().parents[1] / "bin" / "proxied"))
+    return f"env AGENT_TEAM_PROXY_ENV={shlex.quote(named)} {wrapper} {command}"
 
 
 def seat_command(command: str, run: str, tab: str, env: dict[str, str] | None = None) -> str:
