@@ -316,8 +316,8 @@ def grok_session(home: Path, session: str) -> None:
 
 
 def test_a_grok_session_in_a_seats_own_home_is_saved_where_groks_sessions_go(home, run, tmp_path):
-    # a seat sent to the proxy keeps Grok's home in the run (bin/proxied), never saved as it is
-    grok_session(run / "scratch/homes/agent1", "ffff")
+    # a seat sent to the proxy keeps Grok's home beside the run (bin/proxied), never saved as it is
+    grok_session(run.parent / ".homes" / run.name / "agent1", "ffff")
     store.FileStore(run).add_session("agent1", "ffff", "")
     assert team.main(["--run", str(run), "end"]) == 0
     (meta,) = saved_runs(tmp_path)
@@ -329,7 +329,7 @@ def test_a_grok_session_in_a_seats_own_home_is_saved_where_groks_sessions_go(hom
 
 
 def test_a_grok_transcript_named_in_a_seats_own_home_is_saved_where_groks_sessions_go(home, run, tmp_path):
-    talk = run / "scratch/homes/agent1/.grok/sessions/Users-me-repo/ffff"
+    talk = run.parent / ".homes" / run.name / "agent1" / ".grok/sessions/Users-me-repo/ffff"
     talk.mkdir(parents=True)
     (talk / "chat_history.jsonl").write_text('{"kind": "user"}\n')
     store.FileStore(run).add_session("agent1", "ffff", str(talk / "chat_history.jsonl"))
@@ -340,7 +340,7 @@ def test_a_grok_transcript_named_in_a_seats_own_home_is_saved_where_groks_sessio
 
 
 def test_a_link_inside_a_seat_home_takes_nothing_from_where_it_leads(home, run, tmp_path):
-    seat = run / "scratch/homes/agent1"
+    seat = run.parent / ".homes" / run.name / "agent1"
     grok_session(seat, "ffff")
     elsewhere = tmp_path / "elsewhere"
     (elsewhere / "ffff").mkdir(parents=True)
@@ -357,8 +357,8 @@ def test_a_link_inside_a_seat_home_takes_nothing_from_where_it_leads(home, run, 
 def test_a_linked_seat_home_takes_nothing_from_where_it_leads(home, run, tmp_path):
     elsewhere = tmp_path / "elsewhere"
     grok_session(elsewhere, "ffff")
-    (run / "scratch/homes").mkdir(parents=True)
-    (run / "scratch/homes/agent1").symlink_to(elsewhere)
+    (run.parent / ".homes" / run.name / "agent1").parent.mkdir(parents=True)
+    (run.parent / ".homes" / run.name / "agent1").symlink_to(elsewhere)
     store.FileStore(run).add_session("agent1", "ffff", "")
     assert team.main(["--run", str(run), "end"]) == 0
     (meta,) = saved_runs(tmp_path)

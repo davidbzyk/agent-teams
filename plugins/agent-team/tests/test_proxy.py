@@ -115,28 +115,28 @@ def test_antigravity_calls_the_proxy_as_the_gemini_api(seat, proxy):
     assert (got["env"]["GOOGLE_GEMINI_BASE_URL"], got["env"]["GEMINI_API_KEY"]) == (proxy, KEY)
 
 
-def test_grok_gets_a_home_in_the_run_holding_only_its_models_table(seat, proxy):
+def test_grok_gets_a_home_of_its_own_holding_only_its_models_table(seat, proxy):
     # your Grok config can hold keys (api_key, extra_headers) and the run folder can be served: none of it goes
     settings(seat, proxy)
     (seat["home"] / ".grok").mkdir()
     own = '[cli]\nauto_update = false\n\n[model."other"]\nmodel = "x"\napi_key = "own-secret"\n'
     (seat["home"] / ".grok/config.toml").write_text(own)
     got, _ = started(seat, "cursor-agent", "--yolo", "--model", "grok-4.7-high")
-    grok = seat["run"] / "scratch/homes/agent1/.grok"
+    grok = seat["tmp"] / ".homes/run/agent1/.grok"  # beside the run, which lanes may serve whole
     assert got["env"]["GROK_HOME"] == str(grok) and got["env"]["LANE_PROXY_KEY"] == KEY
     assert tomllib.loads((grok / "config.toml").read_text()) == {"model": {"grok-4.7-high": {
         "model": "grok-4.7", "base_url": f"{proxy}/v1", "env_key": "LANE_PROXY_KEY", "reasoning_effort": "high"}}}
     assert (seat["home"] / ".grok/config.toml").read_text() == own  # yours is as it was
 
 
-def test_pi_gets_its_provider_in_the_run_and_keeps_its_sessions_in_yours(seat, proxy):
+def test_pi_gets_its_provider_in_its_own_home_and_keeps_its_sessions_in_yours(seat, proxy):
     settings(seat, proxy)
     (seat["home"] / ".pi/agent").mkdir(parents=True)
     (seat["home"] / ".pi/agent/settings.json").write_text('{"quietStartup": true}\n')
     got, _ = started(seat, "pi", "-e", "hooks/pi.ts", "--model", "deepseek/deepseek-flash")
     a = got["argv"]
     agent = Path(a[a.index("--agent-dir") + 1])
-    assert agent == seat["run"] / "scratch/homes/agent1/.pi/agent"
+    assert agent == seat["tmp"] / ".homes/run/agent1/.pi/agent"
     models = json.loads((agent / "models.json").read_text())
     # the key stays out of the run folder, which a file-run board serves: pi reads it from the env
     assert models == {"providers": {"deepseek": {"baseUrl": f"{proxy}/v1", "apiKey": "$LANE_PROXY_KEY"}}}
@@ -182,14 +182,20 @@ def test_a_proxy_not_set_up_or_not_answering_leaves_the_cli_on_your_login(seat, 
 
 def test_a_seat_whose_home_cannot_be_made_starts_on_your_login(seat, proxy):
     settings(seat, proxy)
-    seat["run"].mkdir()
-    seat["run"].chmod(0o500)  # no scratch/ can be made in it
-    try:
-        got, err = started(seat, "pi", "--model", "deepseek/deepseek-flash")
-    finally:
-        seat["run"].chmod(0o700)
+    (seat["tmp"] / ".homes").write_text("")  # a file where the homes folder goes: none can be made
+    got, err = started(seat, "pi", "--model", "deepseek/deepseek-flash")
     assert got["argv"] == ["--model", "deepseek/deepseek-flash"] and "LANE_PROXY_KEY" not in got["env"]
     assert "your own login" in err
+
+
+def test_no_seat_writes_its_home_in_the_run_folder(seat, proxy):
+    # with store taken out, issue lanes serve the whole run folder: Grok's transcripts and pi's
+    # settings must not be in it
+    settings(seat, proxy)
+    seat["run"].mkdir()
+    started(seat, "cursor-agent", "--model", "grok-4.7-high")
+    started(seat, "pi", "--model", "deepseek/deepseek-flash")
+    assert not list(seat["run"].rglob("*"))
 
 
 def test_a_team_runs_seats_through_the_proxy_only_when_it_is_set(monkeypatch):

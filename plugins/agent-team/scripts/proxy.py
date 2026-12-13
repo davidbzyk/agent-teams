@@ -66,10 +66,16 @@ def set_option(argv: list[str], at: int, value: str) -> None:
     argv[at] = f"{argv[at].split('=', 1)[0]}={value}" if argv[at].startswith("--") and "=" in argv[at] else value
 
 
+def homes_of(run: Path) -> Path:
+    """Where a run's seats keep their own homes: beside the run, never in it, as issue lanes with
+    no store serve the whole run folder, and a seat's home holds its live transcripts."""
+    return run.parent / ".homes" / run.name
+
+
 def seat_home() -> Path | None:
-    """The seat's own home in the run, mirroring yours (.grok, .pi/agent): scratch, never saved."""
+    """The seat's own home, mirroring yours (.grok, .pi/agent): scratch, never saved as it is."""
     run, seat = os.environ.get("TEAM_RUN"), os.environ.get("TEAM_SEAT")
-    return Path(run) / "scratch" / "homes" / seat if run and seat else None
+    return homes_of(Path(run)) / seat if run and seat else None
 
 
 def toml_str(s: str) -> str:
@@ -129,7 +135,7 @@ def agy(argv: list[str], at: int, env: dict[str, str], proxy: dict[str, str]) ->
 
 
 def grok(argv: list[str], at: int, env: dict[str, str], proxy: dict[str, str]) -> str | None:
-    """Grok reads its model tables from its home alone: one in the run, holding this seat's table only."""
+    """Grok reads its model tables from its home alone: the seat's own, holding this seat's table only."""
     home, found = seat_home(), option(argv, ("--model", "-m"))
     if home is None or found is None:
         return "TEAM_RUN or TEAM_SEAT is not set" if home is None else "its command names no --model"
@@ -140,7 +146,7 @@ def grok(argv: list[str], at: int, env: dict[str, str], proxy: dict[str, str]) -
 
 
 def pi(argv: list[str], at: int, env: dict[str, str], proxy: dict[str, str]) -> str | None:
-    """pi reads its providers from its agent folder alone: one in the run, with your settings and your
+    """pi reads its providers from its agent folder alone: the seat's own, with your settings and your
     provider's models; its sessions stay in yours, by the folder name pi gives the working directory,
     where the save and trace-to-skill look for them."""
     home, found = seat_home(), option(argv, ("--model", "-m"))
@@ -198,7 +204,7 @@ def main(argv: list[str]) -> None:
         try:  # a seat whose home cannot be made still starts, on your login
             why = through(cmd, env, proxy)
         except OSError as e:
-            why = f"its home in the run could not be made: {e}"
+            why = f"its home could not be made: {e}"
     print(f"proxied: {'your own login: ' + why if why else 'your CLI API proxy'}", file=sys.stderr)
     if why:
         cmd, env = list(argv), dict(os.environ)

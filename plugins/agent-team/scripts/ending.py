@@ -46,6 +46,7 @@ from typing import Any
 import board
 import orchestra
 import pg
+import proxy
 import store
 import team
 from teamrun import saved_root, saved_team
@@ -280,10 +281,10 @@ def under_home(path: Path, home: Path | None = None) -> Path | None:
 
 def log_of(s: dict[str, str], run: Path) -> tuple[Path, Path | None]:
     """(home, log under it in a CLI's session folder) of a recorded session: in your home, or in a
-    seat's own home in the run, which a seat sent to your CLI API proxy has (bin/proxied). Grok's
+    seat's own home beside the run (proxy.homes_of), which a seat sent to your CLI API proxy has (bin/proxied). Grok's
     unified host names no file, so its log is looked for by the session's id."""
-    # a seat's home, or a folder between it and the run, that is a link could lead the copy out of the run
-    homes = run / SCRATCH / "homes"
+    # a seat's home, or the folder holding the run's homes, that is a link could lead the copy elsewhere
+    homes = proxy.homes_of(run)
     linked = homes.is_symlink() or homes.parent.is_symlink()
     seats = [] if linked else sorted(h for h in homes.glob("*") if h.is_dir() and not h.is_symlink())
     for home in (Path.home(), *seats):
