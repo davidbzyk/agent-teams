@@ -152,13 +152,17 @@ def test_pi_keeps_your_providers_models_and_none_of_its_keys(seat, proxy):
     settings(seat, proxy)
     (seat["home"] / ".pi/agent").mkdir(parents=True)
     yours = {"providers": {"deepseek": {"api": "openai-completions", "apiKey": "own-key", "headers": {"X-Own": "own-key"},
-                                        "models": [{"id": "deepseek-mine"}]},
+                                        "models": [{"id": "deepseek-mine"},
+                                                   {"id": "deepseek-own-url", "baseUrl": "https://own.example/v1",
+                                                    "headers": {"X-Own": "own-key"}}]},
                            "other": {"apiKey": "other-key"}}}  # fmt: skip
     (seat["home"] / ".pi/agent/models.json").write_text(json.dumps(yours))
     got, _ = started(seat, "pi", "--model", "deepseek/deepseek-mine")
     a = got["argv"]
     models = json.loads((Path(a[a.index("--agent-dir") + 1]) / "models.json").read_text())
-    assert models == {"providers": {"deepseek": {"api": "openai-completions", "models": [{"id": "deepseek-mine"}],
+    # a model's own baseUrl would win over the proxy's, so it goes, as its headers do
+    assert models == {"providers": {"deepseek": {"api": "openai-completions",
+                                                 "models": [{"id": "deepseek-mine"}, {"id": "deepseek-own-url"}],
                                                  "baseUrl": f"{proxy}/v1", "apiKey": "$LANE_PROXY_KEY"}}}  # fmt: skip
 
 

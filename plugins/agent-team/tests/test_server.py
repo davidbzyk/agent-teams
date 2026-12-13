@@ -317,3 +317,11 @@ def test_a_server_seat_types_board_and_team_by_name(env, reconnect):
     r = subprocess.run(["/bin/sh", "-c", f"{export}; command -v board; command -v team"], capture_output=True,
                        text=True, env={"PATH": "/usr/bin:/bin"}, check=True)  # fmt: skip
     assert r.stdout.splitlines() == [str(PLUGIN / "bin" / "board"), str(PLUGIN / "bin" / "team")]
+
+
+def test_with_your_proxy_set_every_seat_starts_through_it_without_a_store_too(env, monkeypatch):
+    monkeypatch.setenv("AGENT_TEAM_PROXY_ENV", "~/proxy.env")
+    r = start(env, str(env["work"]))
+    assert r.returncode == 0, r.stderr
+    proxied = f"env AGENT_TEAM_PROXY_ENV='~/proxy.env' {PLUGIN / 'bin' / 'proxied'} "
+    assert {s: proxied in v["argv"][-1] for s, v in state(env)["sessions"].items()} == dict.fromkeys(SEATS, True)

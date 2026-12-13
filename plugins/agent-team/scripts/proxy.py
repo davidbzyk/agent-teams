@@ -170,6 +170,9 @@ def pi(argv: list[str], at: int, env: dict[str, str], proxy: dict[str, str]) -> 
     yours = own_json(own / "models.json").get("providers", {})
     yours = yours.get(provider) if isinstance(yours, dict) else None
     kept = {k: v for k, v in yours.items() if k in ("api", "models")} if isinstance(yours, dict) else {}
+    if isinstance(kept.get("models"), list):  # a model's own baseUrl wins over the provider's: it goes too
+        kept["models"] = [{k: v for k, v in m.items() if k not in ("baseUrl", "apiKey", "headers")}
+                          if isinstance(m, dict) else m for m in kept["models"]]  # fmt: skip
     entry = {**kept, "baseUrl": proxy["address"] + "/v1", "apiKey": "$LANE_PROXY_KEY"}
     (agent / "models.json").write_text(json.dumps({"providers": {provider: entry}}) + "\n")
     env["LANE_PROXY_KEY"] = proxy["key"]
