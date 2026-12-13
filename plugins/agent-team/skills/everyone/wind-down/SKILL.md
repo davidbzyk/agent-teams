@@ -60,7 +60,8 @@ or not built. One written only when the user asks is a deduction on your own car
    the seat's last `board handoff` line for that ticket, quoted. Each round count is the `outcome`
    row's `rounds`. None comes from memory.
 8. **End the team with `team done`**, in the same turn as step 7, once every branch is pushed and
-   `board left` names nothing (no PR unmerged, no ticket taken, every started ticket handed off). It
+   `board left` names nothing (no PR unmerged unless it is handed off to the next run, no ticket taken,
+   every started ticket handed off). It
    refuses and lists what is left until then. It closes every seat's tab or session and the run's
    helpers, then saves every seat's session logs, the run folder and the board as one run under
    `~/.local/share/agent-team-runs/<team>/`, where the skill-refinement loop reads it. Stop after it.
