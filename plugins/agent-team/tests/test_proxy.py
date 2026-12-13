@@ -143,7 +143,7 @@ def test_pi_gets_its_provider_in_its_own_home_and_keeps_its_sessions_in_yours(se
     # the key stays out of the run folder, which a file-run board serves: pi reads it from the env
     assert models == {"providers": {"deepseek": {"baseUrl": f"{proxy}/v1", "apiKey": "$LANE_PROXY_KEY"}}}
     assert got["env"]["LANE_PROXY_KEY"] == KEY
-    assert (agent / "settings.json").read_text() == '{"quietStartup": true}\n'
+    assert not (agent / "settings.json").exists()  # bin/lean writes it: your packages would load
     work = str(seat["work"].resolve()).lstrip("/").replace("/", "-")
     assert got["env"]["PI_CODING_AGENT_SESSION_DIR"] == str(seat["home"] / ".pi/agent/sessions" / f"--{work}--")
 
@@ -200,10 +200,10 @@ def test_no_seat_writes_its_home_in_the_run_folder(seat, proxy):
 
 def test_a_team_runs_seats_through_the_proxy_only_when_it_is_set(monkeypatch):
     monkeypatch.delenv("AGENT_TEAM_PROXY_ENV", raising=False)
-    assert orchestra.seat_command("codex --model m", "r", "agent1") == f"{PLUGIN / 'hooks/codex'} codex --model m"
+    assert orchestra.seat_command("codex --model m", "r", "agent1") == f"{PLUGIN / 'bin/lean'} {PLUGIN / 'hooks/codex'} codex --model m"
     monkeypatch.setenv("AGENT_TEAM_PROXY_ENV", "~/proxy.env")
     line = orchestra.seat_command("codex --model m", "r", "agent1", {"X": "1"})
-    assert f"{PLUGIN / 'bin/proxied'} {PLUGIN / 'hooks/codex'} codex --model m" in line
+    assert f"{PLUGIN / 'bin/proxied'} {PLUGIN / 'bin/lean'} {PLUGIN / 'hooks/codex'} codex --model m" in line
 
 
 def test_a_seats_command_carries_the_setting_to_a_shell_that_lacks_it(seat, proxy, monkeypatch):

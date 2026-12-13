@@ -1,0 +1,260 @@
+#!/usr/bin/env python3
+"""Start a seat's CLI lean, as a Rex lane starts every agent in a fresh home:
+  lean.py COMMAND...   (bin/lean, which a team run puts in front of each seat's command)
+
+A lean seat loads the agent-team plugin, the Linear MCP server and the repo's own instruction files and
+skills: none of your other plugins, skills, hooks, memory, instruction files or MCP servers. It keeps
+the CLI's own system prompt, your login (linked to yours, never copied: a copied refresh token can sign
+you out when either side refreshes it), its session logs where they are written today, and every word
+of the seat's command. Each CLI's files are made at each start in the seat's own home beside the run
+(proxy.homes_of), never in it. bin/proxied, when it runs first, made Grok's and pi's homes: they are
+kept. With no TEAM_RUN or TEAM_SEAT, or a home that cannot be made, the command starts as it is."""
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import proxy
+
+LINEAR = "https://mcp.linear.app/mcp"
+PLUGIN = Path(__file__).resolve().parents[1]
+NAME = "agent-team"
+# An agy seat's HOME is its seat home, so the team's code finds your own home here (owner_home)
+OWNER = "TEAM_OWNER_HOME"
+
+
+def owner_home() -> Path:
+    """Your own home, which an agy seat's HOME is not: its HOME mirrors yours by links."""
+    return Path(os.environ.get(OWNER) or Path.home())
+
+
+def link(at: Path, to: Path) -> None:
+    """`at` a link to your `to`; a file in its place (a CLI can write its login over the link) goes."""
+    if at.is_dir() and not at.is_symlink():
+        return
+    at.parent.mkdir(parents=True, exist_ok=True)
+    at.unlink(missing_ok=True)
+    at.symlink_to(to)
+
+
+def toml_list(items: list[str]) -> str:
+    return "[" + ", ".join(proxy.toml_str(i) for i in items) + "]"
+
+
+# Settings of yours that change what a seat keeps and how it writes, not what it loads. Without
+# cleanupPeriodDays, an older Claude Code could delete transcripts older than 30 days.
+CLAUDE_KEPT = ("env", "attribution", "includeCoAuthoredBy", "cleanupPeriodDays", "autoCompactWindow")
+
+
+def claude(argv: list[str], at: int, env: dict[str, str], home: Path) -> None:
+    """Your project settings alone, the team plugin and Linear by flags; your Keychain login and your
+    ~/.claude/projects logs as they are. Appended here, not on the launch line, which macOS cuts at
+    1,024 typed characters."""
+    yours = Path(env.get("CLAUDE_CONFIG_DIR") or owner_home() / ".claude")
+    own = proxy.own_json(yours / "settings.json")
+    kept = {k: own[k] for k in CLAUDE_KEPT if k in own}
+    # skipDangerousModePermissionPrompt: without it an interactive start stops on the bypass warning.
+    # claudeMdExcludes: in a repo under your home, Claude Code still reads your CLAUDE.md, whatever
+    # --setting-sources says
+    lean = {"skipDangerousModePermissionPrompt": True, "autoMemoryEnabled": False,
+            "claudeMdExcludes": [str(yours / "CLAUDE.md"), str(yours / "rules" / "**")],
+            "env": {**(kept.get("env") if isinstance(kept.get("env"), dict) else {}),
+                    "ENABLE_CLAUDEAI_MCP_SERVERS": "false"}}  # fmt: skip
+    home.mkdir(parents=True, exist_ok=True)
+    settings, mcp = home / "claude-settings.json", home / "claude-mcp.json"
+    # only you can read it: your env can hold keys
+    fd = os.open(settings, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.fchmod(fd, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(json.dumps(kept | lean) + "\n")
+    # named linear as yours is, so your Linear sign-in is the one used
+    mcp.write_text(json.dumps({"mcpServers": {"linear": {"type": "http", "url": LINEAR}}}) + "\n")
+    # --mcp-config takes every word after it: it goes last
+    argv += ["--setting-sources", "project", "--settings", str(settings), "--plugin-dir", str(PLUGIN),
+             "--strict-mcp-config", "--mcp-config", str(mcp)]  # fmt: skip
+
+
+CODEX = f"""check_for_update_on_startup = false
+
+[features]
+apps = false
+plugins = false
+memories = false
+
+[notice]
+hide_full_access_warning = true
+
+[mcp_servers.linear]
+url = {proxy.toml_str(LINEAR)}
+"""
+
+
+def repo_roots(cwd: str) -> list[str]:
+    """The worktree the seat starts in and the checkout that owns it, which Codex asks to trust."""
+    try:
+        out = subprocess.run(["git", "-C", cwd, "rev-parse", "--show-toplevel", "--path-format=absolute",
+                              "--git-common-dir"], capture_output=True, text=True, timeout=10).stdout.split()  # fmt: skip
+    except (OSError, subprocess.SubprocessError):
+        out = []
+    if len(out) != 2:
+        return [cwd]
+    common = Path(out[1])
+    return [out[0], *([str(common.parent)] if common.name == ".git" and str(common.parent) != out[0] else [])]
+
+
+def user_skills(root: Path) -> list[str]:
+    """Every SKILL.md under ~/.agents/skills, as found and as its link leads: Codex reads them from
+    your home whatever CODEX_HOME says, and a rule for their folder does not turn them off."""
+    found = set()
+    for dirpath, dirs, files in os.walk(root, followlinks=True):
+        if len(Path(dirpath).relative_to(root).parts) >= 4:
+            dirs[:] = []
+        if "SKILL.md" in files:
+            p = Path(dirpath) / "SKILL.md"
+            found |= {str(p), str(p.resolve())}
+    return sorted(found)
+
+
+def codex(argv: list[str], at: int, env: dict[str, str], home: Path) -> None:
+    """Its own CODEX_HOME: the lean config, and links to your login and your sessions folder."""
+    own = Path(env.get("CODEX_HOME") or owner_home() / ".codex")
+    mine = home / ".codex"
+    mine.mkdir(parents=True, exist_ok=True)
+    for name in ("auth.json", "auth.json.lock", "auth.lock", ".credentials.json", "sessions"):
+        if (own / name).exists():
+            link(mine / name, own / name)
+    text = CODEX + "".join(f'\n[projects.{proxy.toml_str(r)}]\ntrust_level = "trusted"\n' for r in repo_roots(os.getcwd()))
+    text += "".join(f"\n[[skills.config]]\npath = {proxy.toml_str(p)}\nenabled = false\n"
+                    for p in user_skills(owner_home() / ".agents" / "skills"))  # fmt: skip
+    (mine / "config.toml").write_text(text)
+    env["CODEX_HOME"] = str(mine)
+
+
+def agy(argv: list[str], at: int, env: dict[str, str], home: Path) -> None:
+    """agy has no flag or variable for its config folder, so its HOME is the seat home: a mirror of
+    yours made of links, but for .agents (your skills) and .gemini, which holds a link to your
+    antigravity-cli folder (login, Linear sign-in, settings, session logs) and Linear alone."""
+    owner = owner_home()
+    gemini = home / ".gemini"
+    (gemini / "config").mkdir(parents=True, exist_ok=True)
+    for p in owner.iterdir():
+        if p.name not in (".agents", ".gemini") and not os.path.lexists(home / p.name):
+            (home / p.name).symlink_to(p)
+    if (owner / ".gemini" / "antigravity-cli").is_dir():
+        link(gemini / "antigravity-cli", owner / ".gemini" / "antigravity-cli")
+    mcp = {"mcpServers": {"linear": {"serverUrl": LINEAR}}}
+    (gemini / "config" / "mcp_config.json").write_text(json.dumps(mcp) + "\n")
+    env |= {"HOME": str(home), OWNER: str(owner)}
+
+
+GROK = f"""[cli]
+auto_update = false
+
+[workflows]
+enabled = false
+
+[subagents]
+enabled = false
+{"".join(f'''
+[compat.{c}]
+skills = false
+mcps = false
+hooks = false
+agents = false
+rules = false
+''' for c in ("claude", "cursor"))}
+[mcp_servers.linear]
+url = {proxy.toml_str(LINEAR)}
+"""
+
+
+def claude_plugins(owner: Path) -> list[str]:
+    """The plugins your Claude settings turn on but the team's: Grok loads them from ~/.claude/plugins
+    whatever its compat cells say."""
+    names = set()
+    for f in ("settings.json", "settings.local.json"):
+        on = proxy.own_json(owner / ".claude" / f).get("enabledPlugins")
+        names |= {k.split("@", 1)[0] for k, v in on.items() if v is True} if isinstance(on, dict) else set()
+    return sorted(names - {NAME})
+
+
+def grok(argv: list[str], at: int, env: dict[str, str], home: Path) -> None:
+    """Its own GROK_HOME: the proxy's model table when it wrote one, then the lean settings, your skill
+    folders ignored, and the team plugin alone. Off the proxy, your login and session folders are links."""
+    owner = owner_home()
+    mine = home / ".grok"
+    proxied = env.get("GROK_HOME") == str(mine)
+    own = owner / ".grok" if proxied else Path(env.get("GROK_HOME") or owner / ".grok")
+    mine.mkdir(parents=True, exist_ok=True)
+    config = mine / "config.toml"
+    models = config.read_text() + "\n" if proxied and config.is_file() else ""
+    ignore = [str(owner / d / s) for d in (".agents", ".claude", ".cursor") for s in ("skills", "commands")]
+    for d in (owner / ".agents" / "skills", owner / ".agents" / "commands"):
+        # Grok matches an ignore by the path a skill resolves to: each link's target too
+        ignore += [str(p.resolve()) for p in sorted(d.iterdir()) if p.is_symlink()] if d.is_dir() else []
+    lean = (f"\n[skills]\nignore = {toml_list(ignore)}\n"
+            f"\n[plugins]\nenabled = {toml_list([NAME])}\ndisabled = {toml_list(claude_plugins(owner))}\n")  # fmt: skip
+    # in the home's own plugins/, which outranks the copy your Claude settings name
+    link(mine / "plugins" / NAME, PLUGIN)
+    new = mine / "config.toml.new"
+    new.write_text(models + GROK + lean)
+    new.replace(config)
+    if not proxied:  # never mcp-auth.json: Grok writes a file over that link
+        for name in ("auth.json", "agent-host/projects", "agent-host/sessions"):
+            if (own / name).exists():
+                link(mine / name, own / name)
+        env["GROK_HOME"] = str(mine)
+
+
+# A Rex lane's home/.pi/agent/settings.json, less its compaction, which comes from yours. "!**" drops
+# your skills (~/.agents/skills) and keeps the repo's; --no-skills would drop both
+LEAN_PI = {"defaultProjectTrust": "always", "quietStartup": True, "skills": ["!**"]}
+
+
+def pi(argv: list[str], at: int, env: dict[str, str], home: Path) -> None:
+    """Its agent folder (the one the proxy made, else the seat's own): the lean settings, Linear, and
+    a link to your Linear sign-in even before you have one, so one sign-in serves every seat. Off
+    the proxy, your login and models are links, and its sessions stay in yours."""
+    yours = owner_home() / ".pi" / "agent"
+    mine = home / ".pi" / "agent"
+    proxied = env.get("PI_CODING_AGENT_DIR") == str(mine)
+    own = yours if proxied else Path(env.get("PI_CODING_AGENT_DIR") or yours)
+    mine.mkdir(parents=True, exist_ok=True)
+    compaction = proxy.own_json(own / "settings.json").get("compaction")
+    lean = LEAN_PI | ({"compaction": compaction} if compaction is not None else {})
+    (mine / "settings.json").write_text(json.dumps(lean, indent=2) + "\n")
+    (mine / "mcp.json").write_text(json.dumps({"mcpServers": {"linear": {"url": LINEAR}}}, indent=2) + "\n")
+    link(mine / "mcp-auth.json", own / "mcp-auth.json")
+    if not proxied:
+        for name in ("auth.json", "models.json"):
+            if (own / name).exists():
+                link(mine / name, own / name)
+        env.update(proxy.pi_dirs(own, mine))
+
+
+# How each CLI a roster can start goes lean: each changes argv and env in place
+ROUTES = {"claude": claude, "codex": codex, "agy": agy, "cursor-agent": grok, "pi": pi}
+
+
+def main(argv: list[str]) -> None:
+    if not argv:
+        sys.exit("usage: lean COMMAND...")
+    cmd, env = list(argv), dict(os.environ)
+    home, at = proxy.seat_home(), proxy.cli_at(cmd)
+    if home is None or at is None:
+        why = "TEAM_RUN or TEAM_SEAT is not set" if home is None else "no agent CLI in the command"
+    else:
+        try:  # a seat whose home cannot be made still starts, as it is
+            why = ROUTES[Path(cmd[at]).name](cmd, at, env, home)
+        except OSError as e:
+            why = f"its home could not be made: {e}"
+    print(f"lean: {'your own setup: ' + why if why else 'the team plugin and Linear alone'}", file=sys.stderr)
+    if why:
+        cmd, env = list(argv), dict(os.environ)
+    os.execvpe(cmd[0], cmd, env)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

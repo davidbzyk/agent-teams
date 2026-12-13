@@ -49,6 +49,7 @@ import pg
 import proxy
 import store
 import team
+from lean import owner_home
 from teamrun import saved_root, saved_team
 
 HERE = Path(__file__).resolve().parent
@@ -272,7 +273,7 @@ def copy_tree(src: Path, dst: Path, sums: dict[str, str], rel: str) -> None:
 
 
 def under_home(path: Path, home: Path | None = None) -> Path | None:
-    home = (home or Path.home()).resolve()
+    home = (home or owner_home()).resolve()
     try:
         return path.resolve().relative_to(home)
     except ValueError:
@@ -287,7 +288,7 @@ def log_of(s: dict[str, str], run: Path) -> tuple[Path, Path | None]:
     homes = proxy.homes_of(run)
     linked = homes.is_symlink() or homes.parent.is_symlink()
     seats = [] if linked else sorted(h for h in homes.glob("*") if h.is_dir() and not h.is_symlink())
-    for home in (Path.home(), *seats):
+    for home in (owner_home(), *seats):
         if s["transcript"]:
             rel = under_home(Path(s["transcript"]), home)
         else:
@@ -296,7 +297,7 @@ def log_of(s: dict[str, str], run: Path) -> tuple[Path, Path | None]:
             rel = under_home(found[0], home) if found else None
         if rel and any(r in rel.parents for r in LOGS):
             return home.resolve(), rel
-    return Path.home().resolve(), None
+    return owner_home().resolve(), None
 
 
 def save(run: Path, part: Path, st: Any) -> tuple[dict[str, str], list[str], str | None, dict[str, list]]:

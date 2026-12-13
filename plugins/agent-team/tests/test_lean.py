@@ -1,0 +1,254 @@
+"""bin/lean: each seat's CLI starts with the team plugin, Linear and the repo's own files alone, on your
+own login and with its logs where they are written today, as a Rex lane's agent starts."""
+
+import json
+import os
+import stat
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+import pytest
+
+PLUGIN = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PLUGIN / "scripts"))
+import ending
+import orchestra
+from test_proxy import KEY, proxy, settings  # noqa: F401  (proxy is a fixture)
+
+LINEAR = "https://mcp.linear.app/mcp"
+SEEN = ("HOME", "TEAM_OWNER_HOME", "CODEX_HOME", "GROK_HOME", "PI_CODING_AGENT_DIR", "PI_CODING_AGENT_SESSION_DIR",
+        "LANE_PROXY_KEY", "TEAM_CLI")  # fmt: skip
+FAKE = f"""#!{sys.executable}
+import json, os, sys
+print(json.dumps({{"argv": sys.argv[1:], "env": {{k: os.environ[k] for k in {SEEN!r} if k in os.environ}}}}))
+"""
+CLIS = ("claude", "codex", "agy", "cursor-agent", "pi")
+
+
+def git(*args: str) -> None:
+    subprocess.run(["git", *args], check=True, capture_output=True)
+
+
+@pytest.fixture
+def seat(tmp_path):
+    """A seat's shell in a worktree of a repo: fake CLIs on PATH, and a home holding your own setup for
+    each CLI, as each writes it."""
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    for cli in CLIS:
+        (bin_ / cli).write_text(FAKE)
+        (bin_ / cli).chmod(0o755)
+    home = tmp_path / "home"
+    claude = {"env": {"BASH_DEFAULT_TIMEOUT_MS": "600000", "ENABLE_CLAUDEAI_MCP_SERVERS": "true"},
+              "attribution": {"commit": "", "pr": ""}, "cleanupPeriodDays": 99999, "autoCompactWindow": 400000,
+              "enabledPlugins": {"other@market": True, "agent-team@agent-teams": True, "off@market": False},
+              "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "own-hook"}]}]}, "theme": "dark"}  # fmt: skip
+    (home / ".claude").mkdir(parents=True)
+    (home / ".claude/settings.json").write_text(json.dumps(claude))
+    (home / ".claude/settings.local.json").write_text(json.dumps({"enabledPlugins": {"local@market": True}}))
+    (home / ".codex/sessions").mkdir(parents=True)
+    (home / ".codex/auth.json").write_text("{}")
+    (home / ".codex/config.toml").write_text('[mcp_servers.own]\nurl = "https://own.example"\n')
+    (home / ".agents/skills/own-skill").mkdir(parents=True)
+    (home / ".agents/skills/own-skill/SKILL.md").write_text("---\nname: own-skill\n---\n")
+    (tmp_path / "elsewhere/linked-skill").mkdir(parents=True)
+    (tmp_path / "elsewhere/linked-skill/SKILL.md").write_text("---\nname: linked-skill\n---\n")
+    (home / ".agents/skills/linked-skill").symlink_to(tmp_path / "elsewhere/linked-skill")
+    (home / ".gemini/antigravity-cli").mkdir(parents=True)
+    (home / ".gemini/config").mkdir()
+    (home / ".gemini/config/mcp_config.json").write_text('{"mcpServers": {"own": {"serverUrl": "https://own.example"}}}')
+    (home / ".grok/agent-host/projects").mkdir(parents=True)
+    (home / ".grok/agent-host/sessions").mkdir()
+    (home / ".grok/auth.json").write_text("{}")
+    (home / ".pi/agent").mkdir(parents=True)
+    pi = {"packages": ["npm:own-package"], "compaction": {"enabled": True, "reserveTokens": 16384}}
+    (home / ".pi/agent/settings.json").write_text(json.dumps(pi))
+    (home / ".pi/agent/auth.json").write_text("{}")
+    (home / ".pi/agent/models.json").write_text('{"providers": {}}')
+    (home / ".ssh").mkdir()
+    (home / "Projects").mkdir()
+    main = tmp_path / "repo"
+    main.mkdir()
+    git("-C", str(main), "init", "-q")
+    git("-C", str(main), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x")
+    git("-C", str(main), "worktree", "add", "-q", str(main / ".worktrees/wt"))
+    env = {"PATH": f"{bin_}:{os.environ['PATH']}", "HOME": str(home), "TEAM_RUN": str(tmp_path / "run"),
+           "TEAM_SEAT": "agent1"}  # fmt: skip
+    return {"tmp": tmp_path, "home": home, "main": main, "work": main / ".worktrees/wt", "run": tmp_path / "run",
+            "mine": tmp_path / ".homes/run/agent1", "env": env}  # fmt: skip
+
+
+def started(seat, *argv: str, via: str = "lean") -> tuple[dict, str]:
+    out = subprocess.run([str(PLUGIN / "bin" / via), *argv], cwd=seat["work"], env=seat["env"],
+                         capture_output=True, text=True, check=True)  # fmt: skip
+    return json.loads(out.stdout), out.stderr
+
+
+def links_to(path: Path, target: Path) -> bool:
+    return path.is_symlink() and Path(os.readlink(path)) == target
+
+
+@pytest.mark.parametrize("cli", CLIS)
+def test_outside_a_team_run_the_command_starts_as_it_is(seat, cli):
+    del seat["env"]["TEAM_SEAT"]
+    got, err = started(seat, cli, "--model", "m")
+    assert got == {"argv": ["--model", "m"], "env": {"HOME": str(seat["home"])}}
+    assert err.startswith("lean: your own setup: TEAM_RUN or TEAM_SEAT is not set")
+    assert not (seat["tmp"] / ".homes").exists()
+
+
+def test_claude_gets_your_project_settings_alone_the_team_plugin_and_linear(seat):
+    got, err = started(seat, "claude", "--dangerously-skip-permissions", "--model", "opus", "--name", "r-agent1")
+    mine = seat["mine"]
+    assert got["argv"] == ["--dangerously-skip-permissions", "--model", "opus", "--name", "r-agent1",
+                           "--setting-sources", "project", "--settings", str(mine / "claude-settings.json"),
+                           "--plugin-dir", str(PLUGIN), "--strict-mcp-config", "--mcp-config", str(mine / "claude-mcp.json")]  # fmt: skip
+    assert got["env"] == {"HOME": str(seat["home"])}  # your login and ~/.claude/projects as they are
+    # what changes what a seat keeps and how it writes, and nothing that loads: no plugins, hooks or theme
+    assert json.loads((mine / "claude-settings.json").read_text()) == {
+        "env": {"BASH_DEFAULT_TIMEOUT_MS": "600000", "ENABLE_CLAUDEAI_MCP_SERVERS": "false"},
+        "attribution": {"commit": "", "pr": ""}, "cleanupPeriodDays": 99999, "autoCompactWindow": 400000,
+        "skipDangerousModePermissionPrompt": True, "autoMemoryEnabled": False,
+        # read from a repo under your home whatever --setting-sources says
+        "claudeMdExcludes": [str(seat["home"] / ".claude/CLAUDE.md"), str(seat["home"] / ".claude/rules/**")]}  # fmt: skip
+    assert stat.S_IMODE((mine / "claude-settings.json").stat().st_mode) == 0o600  # your env can hold keys
+    assert json.loads((mine / "claude-mcp.json").read_text()) == {"mcpServers": {"linear": {"type": "http", "url": LINEAR}}}
+    assert err.startswith("lean: the team plugin and Linear alone")
+
+
+def test_codex_gets_a_home_of_its_own_linked_to_your_login_and_sessions(seat):
+    got, _ = started(seat, str(PLUGIN / "hooks/codex"), "codex", "--model", "gpt-x")
+    codex = seat["mine"] / ".codex"
+    assert got["env"]["CODEX_HOME"] == str(codex) and got["env"]["TEAM_CLI"] == "codex"  # found past hooks/codex
+    assert got["argv"][:2] == ["--model", "gpt-x"] and got["argv"][-1] == "--dangerously-bypass-hook-trust"
+    assert links_to(codex / "auth.json", seat["home"] / ".codex/auth.json")
+    assert links_to(codex / "sessions", seat["home"] / ".codex/sessions")
+    config = tomllib.loads((codex / "config.toml").read_text())
+    assert config["features"] == {"apps": False, "plugins": False, "memories": False}
+    assert config["mcp_servers"] == {"linear": {"url": LINEAR}}
+    assert config["check_for_update_on_startup"] is False and config["notice"]["hide_full_access_warning"] is True
+    # the worktree it starts in and the checkout that owns it: an interactive start asks to trust each
+    trusted = {Path(p).resolve() for p, v in config["projects"].items() if v == {"trust_level": "trusted"}}
+    assert trusted == {seat["work"].resolve(), seat["main"].resolve()}
+    skills = seat["home"] / ".agents/skills"
+    off = {Path(r["path"]) for r in config["skills"]["config"] if r["enabled"] is False}
+    assert off == {skills / "own-skill/SKILL.md", skills / "linked-skill/SKILL.md",
+                   (seat["tmp"] / "elsewhere/linked-skill/SKILL.md").resolve()}  # fmt: skip
+    assert (seat["home"] / ".codex/config.toml").read_text() == '[mcp_servers.own]\nurl = "https://own.example"\n'
+
+
+def test_antigravity_runs_in_a_mirror_of_your_home_without_your_skills_or_config(seat):
+    got, _ = started(seat, "agy", "--dangerously-skip-permissions", "--model", "gemini-4-neon-high")
+    mine, home = seat["mine"], seat["home"]
+    assert got["env"] == {"HOME": str(mine), "TEAM_OWNER_HOME": str(home)}
+    assert got["argv"] == ["--dangerously-skip-permissions", "--model", "gemini-4-neon-high"]
+    for name in (".claude", ".codex", ".grok", ".pi", ".ssh", "Projects"):
+        assert links_to(mine / name, home / name)
+    assert not os.path.lexists(mine / ".agents")
+    assert (mine / ".gemini").is_dir() and not (mine / ".gemini").is_symlink()
+    assert links_to(mine / ".gemini/antigravity-cli", home / ".gemini/antigravity-cli")  # login, logs
+    assert json.loads((mine / ".gemini/config/mcp_config.json").read_text()) == {"mcpServers": {"linear": {"serverUrl": LINEAR}}}
+
+
+def grok_config(seat) -> dict:
+    return tomllib.loads((seat["mine"] / ".grok/config.toml").read_text())
+
+
+def test_grok_gets_a_home_with_the_team_plugin_alone_and_your_login_linked(seat):
+    got, _ = started(seat, "cursor-agent", "--yolo", "--model", "grok-4.7-high")
+    grok, home = seat["mine"] / ".grok", seat["home"]
+    assert got["env"]["GROK_HOME"] == str(grok)
+    config = grok_config(seat)
+    assert config["cli"] == {"auto_update": False} and config["subagents"] == {"enabled": False}
+    off = dict.fromkeys(("skills", "mcps", "hooks", "agents", "rules"), False)
+    assert config["compat"] == {"claude": off, "cursor": off}
+    assert config["mcp_servers"] == {"linear": {"url": LINEAR}}
+    # your Claude plugins it would load whatever compat says: every one on, but the team's
+    assert config["plugins"] == {"enabled": ["agent-team"], "disabled": ["local", "other"]}
+    assert links_to(grok / "plugins/agent-team", PLUGIN)
+    ignored = set(config["skills"]["ignore"])
+    assert {str(home / ".agents/skills"), str(home / ".claude/skills"), str(home / ".cursor/commands")} <= ignored
+    assert str((seat["tmp"] / "elsewhere/linked-skill").resolve()) in ignored  # matched by where it leads
+    for name in ("auth.json", "agent-host/projects", "agent-host/sessions"):
+        assert links_to(grok / name, home / ".grok" / name)
+    assert not os.path.lexists(grok / "agent-host/grok-mcp/mcp-auth.json")
+
+
+def test_grok_through_the_proxy_keeps_its_model_table_and_its_own_key(seat, proxy):
+    settings(seat, proxy)
+    got, err = started(seat, str(PLUGIN / "bin/lean"), "cursor-agent", "--model", "grok-4.7-high", via="proxied")
+    grok = seat["mine"] / ".grok"
+    assert got["env"]["GROK_HOME"] == str(grok) and got["env"]["LANE_PROXY_KEY"] == KEY
+    config = grok_config(seat)
+    assert config["model"]["grok-4.7-high"]["base_url"] == f"{proxy}/v1"  # the proxy's, kept
+    assert config["plugins"]["enabled"] == ["agent-team"] and config["mcp_servers"] == {"linear": {"url": LINEAR}}
+    assert not os.path.lexists(grok / "auth.json")  # the proxy has its own key
+    assert "proxied: your CLI API proxy" in err and "lean: the team plugin and Linear alone" in err
+
+
+def test_pi_gets_lean_settings_linear_and_your_sign_ins_linked(seat):
+    got, _ = started(seat, "pi", "-e", "hooks/pi.ts", "--model", "deepseek/deepseek-flash")
+    agent, yours = seat["mine"] / ".pi/agent", seat["home"] / ".pi/agent"
+    assert got["argv"] == ["-e", "hooks/pi.ts", "--model", "deepseek/deepseek-flash"]
+    assert got["env"]["PI_CODING_AGENT_DIR"] == str(agent)
+    work = str(seat["work"].resolve()).lstrip("/").replace("/", "-")
+    assert got["env"]["PI_CODING_AGENT_SESSION_DIR"] == str(yours / "sessions" / f"--{work}--")
+    # no packages of yours; your compaction
+    assert json.loads((agent / "settings.json").read_text()) == {
+        "defaultProjectTrust": "always", "quietStartup": True, "skills": ["!**"],
+        "compaction": {"enabled": True, "reserveTokens": 16384}}  # fmt: skip
+    assert json.loads((agent / "mcp.json").read_text()) == {"mcpServers": {"linear": {"url": LINEAR}}}
+    assert links_to(agent / "mcp-auth.json", yours / "mcp-auth.json")  # before your first Linear sign-in too
+    assert links_to(agent / "auth.json", yours / "auth.json") and links_to(agent / "models.json", yours / "models.json")
+
+
+def test_pi_through_the_proxy_keeps_its_models_and_writes_its_settings(seat, proxy):
+    settings(seat, proxy)
+    got, _ = started(seat, str(PLUGIN / "bin/lean"), "pi", "--model", "deepseek/deepseek-flash", via="proxied")
+    agent = seat["mine"] / ".pi/agent"
+    assert got["env"]["PI_CODING_AGENT_DIR"] == str(agent) and got["env"]["LANE_PROXY_KEY"] == KEY
+    models = agent / "models.json"
+    assert not models.is_symlink() and json.loads(models.read_text())["providers"]["deepseek"]["baseUrl"] == f"{proxy}/v1"
+    assert json.loads((agent / "settings.json").read_text())["skills"] == ["!**"]
+    assert not os.path.lexists(agent / "auth.json")
+
+
+@pytest.mark.parametrize("cli", CLIS)
+def test_no_seat_writes_in_the_run_folder(seat, cli):
+    seat["run"].mkdir()
+    started(seat, cli, "--model", "deepseek/m")
+    assert (seat["tmp"] / ".homes").is_dir() and not list(seat["run"].rglob("*"))
+
+
+def test_a_seat_whose_home_cannot_be_made_starts_as_it_is(seat):
+    (seat["tmp"] / ".homes").write_text("")
+    got, err = started(seat, "codex", "--model", "m")
+    assert got == {"argv": ["--model", "m"], "env": {"HOME": str(seat["home"])}}
+    assert err.startswith("lean: your own setup: its home could not be made")
+
+
+def test_a_team_starts_every_seat_lean_inside_the_proxy(seat, proxy, monkeypatch):
+    settings(seat, proxy)
+    monkeypatch.setenv("AGENT_TEAM_PROXY_ENV", seat["env"]["AGENT_TEAM_PROXY_ENV"])
+    line = orchestra.seat_command("codex --model gpt-x", "r", "agent1")
+    assert f"{PLUGIN / 'bin/proxied'} {PLUGIN / 'bin/lean'} {PLUGIN / 'hooks/codex'} codex" in line
+    out = subprocess.run(["/bin/sh", "-c", line], cwd=seat["work"], env=seat["env"],
+                         capture_output=True, text=True, check=True)  # fmt: skip
+    got = json.loads(out.stdout)
+    assert got["argv"][:2] == ["-c", 'model_provider="agent-team-proxy"']  # the proxy found codex past bin/lean
+    assert got["env"]["CODEX_HOME"] == str(seat["mine"] / ".codex")
+    monkeypatch.delenv("AGENT_TEAM_PROXY_ENV")
+    assert orchestra.seat_command("claude", "r", "agent1") == f"{PLUGIN / 'bin/lean'} claude --name r-agent1"
+
+
+def test_the_save_finds_your_logs_from_a_seat_whose_home_is_not_yours(seat, monkeypatch):
+    log = seat["home"] / ".gemini/antigravity-cli/brain/dddd/.system_generated/logs/transcript.jsonl"
+    log.parent.mkdir(parents=True)
+    log.write_text("{}\n")
+    started(seat, "agy", "--model", "m")
+    monkeypatch.setenv("HOME", str(seat["mine"]))  # an agy seat's, as the hooks it runs see it
+    monkeypatch.setenv("TEAM_OWNER_HOME", str(seat["home"]))
+    s = {"transcript": str(seat["mine"] / log.relative_to(seat["home"])), "session_id": "dddd"}
+    assert ending.log_of(s, seat["run"]) == (seat["home"].resolve(), log.relative_to(seat["home"]))
