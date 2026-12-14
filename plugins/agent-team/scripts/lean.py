@@ -21,12 +21,17 @@ import proxy
 LINEAR = "https://mcp.linear.app/mcp"
 PLUGIN = Path(__file__).resolve().parents[1]
 NAME = "agent-team"
-# An agy or Codex seat's HOME is a mirror of yours, so the team's code finds your own home here (owner_home)
+# A Codex, agy, Grok or pi seat's HOME is a mirror of yours (seat_home), so the team's code finds your
+# own home here (owner_home)
 OWNER = "TEAM_OWNER_HOME"
+# The seat HOME's own .zshenv: the shell a seat's CLI runs commands in gets your HOME back, as every tool
+# reads ~ from it (git's includeIf "gitdir:~/..."), then reads your .zshenv. pi's bash gets its first line.
+TO_YOUR_HOME = 'export HOME="${TEAM_OWNER_HOME:-$HOME}"'
+ZSHENV = f'{TO_YOUR_HOME}\n[ ! -r "$HOME/.zshenv" ] || . "$HOME/.zshenv"\n'
 
 
 def owner_home() -> Path:
-    """Your own home, which an agy or Codex seat's HOME is not: its HOME mirrors yours by links."""
+    """Your own home, which a Codex, agy, Grok or pi seat's HOME is not: its HOME mirrors yours by links."""
     return Path(os.environ.get(OWNER) or Path.home())
 
 
@@ -53,9 +58,27 @@ def mirror(at: Path, kept_out: tuple[str, ...]) -> Path:
     return at
 
 
+def seat_home(env: dict[str, str], home: Path, cli: str, own: tuple[str, ...] = ()) -> Path:
+    """HOME for a seat's CLI that reads ~/.agents/skills (Codex, agy, Grok, pi), as a Rex lane's image
+    makes it: a mirror of yours but for .agents, whose skills/ holds the team's skills alone, for its
+    own .zshenv, and for `own`, the folders lean makes there for that CLI."""
+    at = mirror(home / cli, (".agents", ".zshenv", *own))
+    team_skills(at / ".agents" / "skills")
+    proxy.put(at / ".zshenv", ZSHENV)
+    env |= {"HOME": str(at), OWNER: str(owner_home())}
+    return at
+
+
+def unlink_all(folder: Path) -> None:
+    """The links an older lean made in `folder` to the team's skills, now in the seat's HOME (seat_home)."""
+    for old in folder.glob("*"):
+        if old.is_symlink():
+            old.unlink()
+
+
 def team_skills(into: Path) -> None:
     """A link in `into` to each of the team plugin's skill folders, as a Rex lane's image makes in
-    ~/.agents/skills: Codex, agy and pi load no Claude plugin, so this is how they get its skills."""
+    ~/.agents/skills."""
     for d in (into.parent, into):  # the seat's own folders, never a link into yours, whose links would go
         if d.is_symlink():
             d.unlink()
@@ -130,10 +153,9 @@ def repo_roots(cwd: str) -> list[str]:
 
 
 def codex(argv: list[str], at: int, env: dict[str, str], home: Path) -> None:
-    """Its own CODEX_HOME: the lean config, the team's skills, and links to your login and your sessions
-    folder. Its own HOME is a mirror of yours without .agents: Codex reads your ~/.agents/skills whatever
-    its config says, and a scan of a large one stops at Codex's limit with the team's skills unread.
-    The commands it runs get your HOME."""
+    """Its own CODEX_HOME: the lean config and links to your login and your sessions folder. Its HOME
+    holds the team's skills (seat_home): Codex reads your ~/.agents/skills whatever its config says, and
+    a scan of a large one stops at Codex's limit with the team's skills unread."""
     own = Path(env.get("CODEX_HOME") or owner_home() / ".codex")
     mine = home / ".codex"
     mine.mkdir(parents=True, exist_ok=True)
@@ -141,27 +163,23 @@ def codex(argv: list[str], at: int, env: dict[str, str], home: Path) -> None:
         if (own / name).exists():
             link(mine / name, own / name)
     text = CODEX + "".join(f'\n[projects.{proxy.toml_str(r)}]\ntrust_level = "trusted"\n' for r in repo_roots(os.getcwd()))
-    # what it runs gets your HOME back: git reads ~ in an includeIf "gitdir:~/..." from HOME, as every tool does
-    text += f"\n[shell_environment_policy.set]\nHOME = {proxy.toml_str(str(owner_home()))}\n"
     proxy.put(mine / "config.toml", text)
-    team_skills(mine / "skills")
-    env |= {"CODEX_HOME": str(mine), OWNER: str(owner_home()), "HOME": str(mirror(home / "codex", (".agents",)))}
+    unlink_all(mine / "skills")
+    seat_home(env, home, "codex")
+    env["CODEX_HOME"] = str(mine)
 
 
 def agy(argv: list[str], at: int, env: dict[str, str], home: Path) -> None:
-    """agy has no flag or variable for its config folder, so its HOME is a mirror of yours, but for
-    .agents, whose skills/ holds the team's skills alone, and .gemini, which holds a link to your
-    antigravity-cli folder (login, Linear sign-in, settings, session logs) and Linear alone."""
-    owner, home = owner_home(), mirror(home / "agy", (".agents", ".gemini"))
-    gemini = home / ".gemini"
+    """agy has no flag or variable for its config folder either: its HOME (seat_home) holds .gemini too,
+    with a link to your antigravity-cli folder (login, Linear sign-in, settings, session logs) and
+    Linear alone."""
+    owner, gemini = owner_home(), seat_home(env, home, "agy", (".gemini",)) / ".gemini"
     (gemini / "config").mkdir(parents=True, exist_ok=True)
     # made if agy never ran as you, as agy makes it: its session logs are found there (ending.log_of)
     (owner / ".gemini" / "antigravity-cli").mkdir(parents=True, exist_ok=True)
     link(gemini / "antigravity-cli", owner / ".gemini" / "antigravity-cli")
-    team_skills(home / ".agents" / "skills")
     mcp = {"mcpServers": {"linear": {"serverUrl": LINEAR}}}
     proxy.put(gemini / "config" / "mcp_config.json", json.dumps(mcp) + "\n")
-    env |= {"HOME": str(home), OWNER: str(owner)}
 
 
 GROK = f"""[cli]
@@ -185,19 +203,11 @@ url = {proxy.toml_str(LINEAR)}
 """
 
 
-def claude_plugins(owner: Path) -> list[str]:
-    """The plugins your Claude settings turn on but the team's: Grok loads them from ~/.claude/plugins
-    whatever its compat cells say."""
-    names = set()
-    for f in ("settings.json", "settings.local.json"):
-        on = proxy.own_json(owner / ".claude" / f).get("enabledPlugins")
-        names |= {k.split("@", 1)[0] for k, v in on.items() if v is True} if isinstance(on, dict) else set()
-    return sorted(names - {NAME})
-
-
 def grok(argv: list[str], at: int, env: dict[str, str], home: Path) -> None:
-    """Its own GROK_HOME: the proxy's model table when it wrote one, then the lean settings, your skill
-    folders ignored, and the team plugin alone. Off the proxy, your login and session folders are links."""
+    """Its own GROK_HOME: the proxy's model table when it wrote one, then the lean settings and the team
+    plugin alone. Its HOME (seat_home) holds none of your .claude or .cursor either: Grok loads your Claude
+    plugins and skills from there whatever its compat cells say. Off the proxy, your login and session
+    folders are links."""
     owner = owner_home()
     mine = home / ".grok"
     proxied = env.get("GROK_HOME") == str(mine)
@@ -205,15 +215,10 @@ def grok(argv: list[str], at: int, env: dict[str, str], home: Path) -> None:
     mine.mkdir(parents=True, exist_ok=True)
     config = mine / "config.toml"
     models = config.read_text() + "\n" if proxied and config.is_file() else ""
-    ignore = [str(owner / d / s) for d in (".agents", ".claude", ".cursor") for s in ("skills", "commands")]
-    for d in (owner / ".agents" / "skills", owner / ".agents" / "commands"):
-        # Grok matches an ignore by the path a skill resolves to: each link's target too
-        ignore += [str(p.resolve()) for p in sorted(d.iterdir()) if p.is_symlink()] if d.is_dir() else []
-    lean = (f"\n[skills]\nignore = {toml_list(ignore)}\n"
-            f"\n[plugins]\nenabled = {toml_list([NAME])}\ndisabled = {toml_list(claude_plugins(owner))}\n")  # fmt: skip
-    # in the home's own plugins/, which outranks the copy your Claude settings name
+    # in the home's own plugins/: the one plugin it loads
     link(mine / "plugins" / NAME, PLUGIN)
-    proxy.put(config, models + GROK + lean)
+    proxy.put(config, models + GROK + f"\n[plugins]\nenabled = {toml_list([NAME])}\n")
+    seat_home(env, home, "grok", (".claude", ".cursor"))
     if not proxied:  # never mcp-auth.json: Grok writes a file over that link
         for name in ("auth.json", "agent-host/projects", "agent-host/sessions"):
             if (own / name).exists():
@@ -221,15 +226,16 @@ def grok(argv: list[str], at: int, env: dict[str, str], home: Path) -> None:
         env["GROK_HOME"] = str(mine)
 
 
-# A Rex lane's home/.pi/agent/settings.json, less its compaction, which comes from yours. "!**" drops
-# your skills (~/.agents/skills) and keeps the repo's; --no-skills would drop both
-LEAN_PI = {"defaultProjectTrust": "always", "quietStartup": True, "skills": ["!**"]}
+# A Rex lane's home/.pi/agent/settings.json, less its compaction, which comes from yours. pi runs commands
+# in bash, which reads no .zshenv: its prefix gives them your HOME back (seat_home)
+LEAN_PI = {"defaultProjectTrust": "always", "quietStartup": True, "shellCommandPrefix": TO_YOUR_HOME}
 
 
 def pi(argv: list[str], at: int, env: dict[str, str], home: Path) -> None:
     """Its agent folder (the one the proxy made, else the seat's own): the lean settings, Linear, and
     a link to your Linear sign-in even before you have one, so one sign-in serves every seat. Off
-    the proxy, your login and models are links, and its sessions stay in yours."""
+    the proxy, your login and models are links, and its sessions stay in yours. Its HOME holds the
+    team's skills (seat_home)."""
     yours = owner_home() / ".pi" / "agent"
     mine = home / ".pi" / "agent"
     proxied = env.get("PI_CODING_AGENT_DIR") == str(mine)
@@ -239,10 +245,8 @@ def pi(argv: list[str], at: int, env: dict[str, str], home: Path) -> None:
         own = Path(sessions).parents[1] if sessions else yours
     mine.mkdir(parents=True, exist_ok=True)
     compaction = proxy.own_json(own / "settings.json").get("compaction")
-    team_skills(mine / "skills")
-    # "!**" drops the skills folder too: each team skill is put back by its exact path
-    skills = ["!**", *(f"+{d}" for d in sorted((mine / "skills").iterdir()))]
-    lean = LEAN_PI | {"skills": skills} | ({"compaction": compaction} if compaction is not None else {})
+    unlink_all(mine / "skills")
+    lean = LEAN_PI | ({"compaction": compaction} if compaction is not None else {})
     proxy.put(mine / "settings.json", json.dumps(lean, indent=2) + "\n")
     proxy.put(mine / "mcp.json", json.dumps({"mcpServers": {"linear": {"url": LINEAR}}}, indent=2) + "\n")
     link(mine / "mcp-auth.json", own / "mcp-auth.json")
@@ -251,6 +255,7 @@ def pi(argv: list[str], at: int, env: dict[str, str], home: Path) -> None:
             if (own / name).exists():
                 link(mine / name, own / name)
         env.update(proxy.pi_dirs(own, mine))
+    seat_home(env, home, "pi")
 
 
 # How each CLI a roster can start goes lean: each changes argv and env in place

@@ -3,6 +3,7 @@ own login and with its logs where they are written today, as a Rex lane's agent 
 
 import json
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -132,7 +133,7 @@ def test_codex_gets_a_home_of_its_own_linked_to_your_login_and_sessions(seat):
     # the worktree it starts in and the checkout that owns it: an interactive start asks to trust each
     trusted = {Path(p).resolve() for p, v in config["projects"].items() if v == {"trust_level": "trusted"}}
     assert trusted == {seat["work"].resolve(), seat["main"].resolve()}
-    assert "skills" not in config  # your skills are out of its sight (its HOME is a mirror), not listed off
+    assert "skills" not in config and "shell_environment_policy" not in config  # both in its HOME (seat_home)
     assert (seat["home"] / ".codex/config.toml").read_text() == '[mcp_servers.own]\nurl = "https://own.example"\n'
 
 
@@ -150,13 +151,18 @@ def test_antigravity_runs_in_a_mirror_of_your_home_without_your_skills_or_config
     assert json.loads((mine / ".gemini/config/mcp_config.json").read_text()) == {"mcpServers": {"linear": {"serverUrl": LINEAR}}}
 
 
-@pytest.mark.parametrize("cli,skills", [("codex", ".codex/skills"), ("agy", "agy/.agents/skills")])
-def test_codex_and_agy_get_the_team_plugins_skills_as_a_rex_lane_does(seat, cli, skills):
-    # neither loads a Claude plugin: the team's skills are found in the folder each reads skills from
+MIRRORED = {"codex": "codex", "agy": "agy", "cursor-agent": "grok", "pi": "pi"}
+
+
+@pytest.mark.parametrize("cli", MIRRORED)
+def test_every_cli_that_reads_agents_skills_gets_the_team_plugins_skills_as_a_rex_lane_does(seat, cli):
+    # a Rex lane's image links them in ~/.agents/skills, which Codex, agy, Grok and pi all read
+    skills = Path(MIRRORED[cli]) / ".agents/skills"
     gone = seat["mine"] / skills / "a-skill-the-plugin-dropped"
     gone.parent.mkdir(parents=True)
     gone.symlink_to(seat["tmp"])
-    started(seat, *([str(PLUGIN / "hooks/codex"), "codex"] if cli == "codex" else ["agy"]), "--model", "m")
+    got, _ = started(seat, cli, "--model", "m")
+    assert got["env"]["HOME"] == str(seat["mine"] / MIRRORED[cli]) and got["env"]["TEAM_OWNER_HOME"] == str(seat["home"])
     found = seat["mine"] / skills
     assert links_to(found / "seat-basics", PLUGIN / "skills/everyone/seat-basics")
     assert links_to(found / "orchestrator-loop", PLUGIN / "skills/orchestrator/orchestrator-loop")
@@ -236,12 +242,11 @@ def test_grok_gets_a_home_with_the_team_plugin_alone_and_your_login_linked(seat)
     off = dict.fromkeys(("skills", "mcps", "hooks", "agents", "rules"), False)
     assert config["compat"] == {"claude": off, "cursor": off}
     assert config["mcp_servers"] == {"linear": {"url": LINEAR}}
-    # your Claude plugins it would load whatever compat says: every one on, but the team's
-    assert config["plugins"] == {"enabled": ["agent-team"], "disabled": ["local", "other"]}
+    assert config["plugins"] == {"enabled": ["agent-team"]} and "skills" not in config
     assert links_to(grok / "plugins/agent-team", PLUGIN)
-    ignored = set(config["skills"]["ignore"])
-    assert {str(home / ".agents/skills"), str(home / ".claude/skills"), str(home / ".cursor/commands")} <= ignored
-    assert str((seat["tmp"] / "elsewhere/linked-skill").resolve()) in ignored  # matched by where it leads
+    # your Claude plugins and skills it would load whatever compat says: out of its HOME
+    assert got["env"]["HOME"] == str(seat["mine"] / "grok")
+    assert not os.path.lexists(seat["mine"] / "grok/.claude") and links_to(seat["mine"] / "grok/.codex", home / ".codex")
     for name in ("auth.json", "agent-host/projects", "agent-host/sessions"):
         assert links_to(grok / name, home / ".grok" / name)
     assert not os.path.lexists(grok / "agent-host/grok-mcp/mcp-auth.json")
@@ -266,17 +271,23 @@ def test_pi_gets_lean_settings_linear_and_your_sign_ins_linked(seat):
     assert got["env"]["PI_CODING_AGENT_DIR"] == str(agent)
     work = str(seat["work"].resolve()).lstrip("/").replace("/", "-")
     assert got["env"]["PI_CODING_AGENT_SESSION_DIR"] == str(yours / "sessions" / f"--{work}--")
-    # no packages of yours; your compaction; none of your skills, and the team's put back one by one
+    # no packages of yours; your compaction; the team's skills in its HOME (seat_home)
     settings = json.loads((agent / "settings.json").read_text())
-    skills = settings.pop("skills")
+    assert settings.pop("shellCommandPrefix")  # test_what_pi_runs_in_bash_gets_your_home_back
     assert settings == {"defaultProjectTrust": "always", "quietStartup": True,
                         "compaction": {"enabled": True, "reserveTokens": 16384}}  # fmt: skip
-    assert skills[0] == "!**" and f"+{agent / 'skills/seat-basics'}" in skills and f"+{agent / 'skills/server-b'}" in skills
-    assert links_to(agent / "skills/seat-basics", PLUGIN / "skills/everyone/seat-basics")
-    assert all(Path(s[1:]).resolve().is_relative_to(PLUGIN / "skills") for s in skills[1:])
     assert json.loads((agent / "mcp.json").read_text()) == {"mcpServers": {"linear": {"url": LINEAR}}}
     assert links_to(agent / "mcp-auth.json", yours / "mcp-auth.json")  # before your first Linear sign-in too
     assert links_to(agent / "auth.json", yours / "auth.json") and links_to(agent / "models.json", yours / "models.json")
+
+
+@pytest.mark.parametrize("cli,folder", [("codex", ".codex/skills"), ("pi", ".pi/agent/skills")])
+def test_the_team_skills_an_older_lean_linked_in_a_clis_own_folder_go(seat, cli, folder):
+    old = seat["mine"] / folder / "seat-basics"
+    old.parent.mkdir(parents=True)
+    old.symlink_to(PLUGIN / "skills/everyone/seat-basics")
+    started(seat, cli, "--model", "deepseek/m")
+    assert not os.path.lexists(old) and (seat["mine"] / folder).is_dir()
 
 
 def test_pi_through_the_proxy_keeps_its_models_and_writes_its_settings(seat, proxy):
@@ -286,8 +297,8 @@ def test_pi_through_the_proxy_keeps_its_models_and_writes_its_settings(seat, pro
     assert got["env"]["PI_CODING_AGENT_DIR"] == str(agent) and got["env"]["LANE_PROXY_KEY"] == KEY
     models = agent / "models.json"
     assert not models.is_symlink() and json.loads(models.read_text())["providers"]["deepseek"]["baseUrl"] == f"{proxy}/v1"
-    skills = json.loads((agent / "settings.json").read_text())["skills"]
-    assert skills[0] == "!**" and f"+{agent / 'skills/seat-basics'}" in skills  # the team's, in the proxy's folder
+    assert "skills" not in json.loads((agent / "settings.json").read_text())  # the team's are in its HOME
+    assert got["env"]["HOME"] == str(seat["mine"] / "pi")
     assert not os.path.lexists(agent / "auth.json")
 
 
@@ -323,11 +334,30 @@ def test_codex_runs_in_a_mirror_of_your_home_without_your_skills(seat):
     assert got["env"]["CODEX_HOME"] == str(seat["mine"] / ".codex")  # its login and sessions, as before
     for name in (".claude", ".codex", ".ssh", "Projects"):  # gcloud, gh, ssh and the rest as they are
         assert links_to(mirror / name, home / name)
-    assert not os.path.lexists(mirror / ".agents")
-    # what Codex runs gets your HOME back: git reads ~ in an includeIf "gitdir:~/..." from it
-    config = tomllib.loads((seat["mine"] / ".codex/config.toml").read_text())
-    assert config["shell_environment_policy"] == {"set": {"HOME": str(home)}}
+    assert not (mirror / ".agents").is_symlink()
     assert sorted(p.name for p in (home / ".agents/skills").iterdir()) == ["linked-skill", "own-skill"]
+
+
+@pytest.mark.skipif(not shutil.which("zsh"), reason="no zsh")
+@pytest.mark.parametrize("cli", ("codex", "agy", "cursor-agent"))
+def test_what_a_cli_runs_in_zsh_gets_your_home_back_and_your_zshenv(seat, cli):
+    # git reads ~ in an includeIf "gitdir:~/..." from HOME, as every tool does
+    (seat["home"] / ".zshenv").write_text("export YOURS=1\n")
+    (seat["mine"] / MIRRORED[cli]).mkdir(parents=True)
+    (seat["mine"] / MIRRORED[cli] / ".zshenv").symlink_to(seat["home"] / ".zshenv")  # as an older mirror held
+    got, _ = started(seat, cli, "--model", "m")
+    out = subprocess.run(["zsh", "-c", 'print -r -- "$HOME $YOURS"'], env={**seat["env"], **got["env"]},
+                         capture_output=True, text=True, check=True)  # fmt: skip
+    assert out.stdout.split() == [str(seat["home"]), "1"]
+    assert (seat["home"] / ".zshenv").read_text() == "export YOURS=1\n"
+
+
+def test_what_pi_runs_in_bash_gets_your_home_back(seat):
+    got, _ = started(seat, "pi", "--model", "deepseek/deepseek-flash")
+    prefix = json.loads((seat["mine"] / ".pi/agent/settings.json").read_text())["shellCommandPrefix"]
+    out = subprocess.run(["bash", "-c", prefix + '\necho "$HOME"'], env={**seat["env"], **got["env"]},
+                         capture_output=True, text=True, check=True)  # fmt: skip
+    assert out.stdout.strip() == str(seat["home"]) and got["env"]["HOME"] == str(seat["mine"] / "pi")
 
 
 @pytest.mark.parametrize("cli", CLIS)
