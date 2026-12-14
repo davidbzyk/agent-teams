@@ -26,6 +26,7 @@ if [[ -n "${CMUX_SOCKET_PATH:-}" ]]; then
         hooks+=(-c "plugins.$plugin@openai-bundled.enabled=false")
     done
 fi
-hooks+=(--dangerously-bypass-hook-trust)
+# cmux's own codex (a shim in its cmux-cli-shims folder) adds the flag itself, and Codex refuses it twice
+[[ $(command -v "$1") == */cmux-cli-shims/* ]] || hooks+=(--dangerously-bypass-hook-trust)
 export TEAM_CLI=codex
 exec "$@" "${hooks[@]}"

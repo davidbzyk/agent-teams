@@ -152,6 +152,17 @@ def test_antigravity_runs_in_a_mirror_of_your_home_without_your_skills_or_config
     assert json.loads((mine / ".gemini/config/mcp_config.json").read_text()) == {"mcpServers": {"linear": {"serverUrl": LINEAR}}}
 
 
+def test_codex_through_cmuxs_own_codex_gets_the_hook_trust_flag_once(seat):
+    # cmux's codex shim adds --dangerously-bypass-hook-trust itself, and Codex 0.177 refuses it twice
+    shims = seat["tmp"] / "cmux-cli-shims/AB12"
+    shims.mkdir(parents=True)
+    (shims / "codex").write_text(FAKE)
+    (shims / "codex").chmod(0o755)
+    seat["env"]["PATH"] = f"{shims}:{seat['env']['PATH']}"
+    got, _ = started(seat, str(PLUGIN / "hooks/codex"), "codex", "--model", "gpt-x")
+    assert got["argv"][:2] == ["--model", "gpt-x"] and "--dangerously-bypass-hook-trust" not in got["argv"]
+
+
 def test_a_seat_that_ran_agy_then_codex_leaves_your_codex_login_and_config_as_they_are(seat):
     started(seat, "agy", "--model", "gemini-4-neon-high")
     started(seat, str(PLUGIN / "hooks/codex"), "codex", "--model", "gpt-x")
