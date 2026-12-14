@@ -132,10 +132,7 @@ def test_codex_gets_a_home_of_its_own_linked_to_your_login_and_sessions(seat):
     # the worktree it starts in and the checkout that owns it: an interactive start asks to trust each
     trusted = {Path(p).resolve() for p, v in config["projects"].items() if v == {"trust_level": "trusted"}}
     assert trusted == {seat["work"].resolve(), seat["main"].resolve()}
-    skills = seat["home"] / ".agents/skills"
-    off = {Path(r["path"]) for r in config["skills"]["config"] if r["enabled"] is False}
-    assert off == {skills / "own-skill/SKILL.md", skills / "linked-skill/SKILL.md",
-                   (seat["tmp"] / "elsewhere/linked-skill/SKILL.md").resolve()}  # fmt: skip
+    assert "skills" not in config  # your skills are out of its sight (its HOME is a mirror), not listed off
     assert (seat["home"] / ".codex/config.toml").read_text() == '[mcp_servers.own]\nurl = "https://own.example"\n'
 
 
@@ -316,14 +313,21 @@ def test_a_pi_seat_started_off_the_proxy_then_on_it_leaves_your_models_as_they_a
     assert not models.is_symlink() and "$LANE_PROXY_KEY" in models.read_text()
 
 
-def test_codex_turns_off_every_skill_of_yours_however_deep(seat):
-    skills = seat["home"] / ".agents/skills"
-    (skills / "a/b/c/d/e").mkdir(parents=True)
-    (skills / "a/b/c/d/e/SKILL.md").write_text("---\nname: deep\n---\n")
-    (skills / "a/b/up").symlink_to(skills)  # a link back up is walked once
-    started(seat, "codex", "--model", "gpt-x")
+def test_codex_runs_in_a_mirror_of_your_home_without_your_skills(seat):
+    # Codex reads ~/.agents/skills whatever its config says, and stops at its limit in a large one
+    (seat["mine"] / "codex").mkdir(parents=True)
+    (seat["mine"] / "codex/.agents").symlink_to(seat["home"] / ".agents")  # as an older mirror could hold
+    got, _ = started(seat, str(PLUGIN / "hooks/codex"), "codex", "--model", "gpt-x")
+    mirror, home = seat["mine"] / "codex", seat["home"]
+    assert got["env"]["HOME"] == str(mirror) and got["env"]["TEAM_OWNER_HOME"] == str(home)
+    assert got["env"]["CODEX_HOME"] == str(seat["mine"] / ".codex")  # its login and sessions, as before
+    for name in (".claude", ".codex", ".ssh", "Projects"):  # gcloud, gh, ssh and the rest as they are
+        assert links_to(mirror / name, home / name)
+    assert not os.path.lexists(mirror / ".agents")
+    # what Codex runs gets your HOME back: git reads ~ in an includeIf "gitdir:~/..." from it
     config = tomllib.loads((seat["mine"] / ".codex/config.toml").read_text())
-    assert str(skills / "a/b/c/d/e/SKILL.md") in {r["path"] for r in config["skills"]["config"]}
+    assert config["shell_environment_policy"] == {"set": {"HOME": str(home)}}
+    assert sorted(p.name for p in (home / ".agents/skills").iterdir()) == ["linked-skill", "own-skill"]
 
 
 @pytest.mark.parametrize("cli", CLIS)
