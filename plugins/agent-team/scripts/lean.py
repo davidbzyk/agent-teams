@@ -131,8 +131,9 @@ def repo_roots(cwd: str) -> list[str]:
 
 def codex(argv: list[str], at: int, env: dict[str, str], home: Path) -> None:
     """Its own CODEX_HOME: the lean config, the team's skills, and links to your login and your sessions
-    folder. Its HOME is a mirror of yours without .agents: Codex reads your ~/.agents/skills whatever its
-    config says, and a scan of a large one stops at Codex's limit with the team's skills unread."""
+    folder. Its own HOME is a mirror of yours without .agents: Codex reads your ~/.agents/skills whatever
+    its config says, and a scan of a large one stops at Codex's limit with the team's skills unread.
+    The commands it runs get your HOME."""
     own = Path(env.get("CODEX_HOME") or owner_home() / ".codex")
     mine = home / ".codex"
     mine.mkdir(parents=True, exist_ok=True)
@@ -140,6 +141,8 @@ def codex(argv: list[str], at: int, env: dict[str, str], home: Path) -> None:
         if (own / name).exists():
             link(mine / name, own / name)
     text = CODEX + "".join(f'\n[projects.{proxy.toml_str(r)}]\ntrust_level = "trusted"\n' for r in repo_roots(os.getcwd()))
+    # what it runs gets your HOME back: git reads ~ in an includeIf "gitdir:~/..." from HOME, as every tool does
+    text += f"\n[shell_environment_policy.set]\nHOME = {proxy.toml_str(str(owner_home()))}\n"
     proxy.put(mine / "config.toml", text)
     team_skills(mine / "skills")
     env |= {"CODEX_HOME": str(mine), OWNER: str(owner_home()), "HOME": str(mirror(home / "codex", (".agents",)))}

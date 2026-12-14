@@ -324,6 +324,9 @@ def test_codex_runs_in_a_mirror_of_your_home_without_your_skills(seat):
     for name in (".claude", ".codex", ".ssh", "Projects"):  # gcloud, gh, ssh and the rest as they are
         assert links_to(mirror / name, home / name)
     assert not os.path.lexists(mirror / ".agents")
+    # what Codex runs gets your HOME back: git reads ~ in an includeIf "gitdir:~/..." from it
+    config = tomllib.loads((seat["mine"] / ".codex/config.toml").read_text())
+    assert config["shell_environment_policy"] == {"set": {"HOME": str(home)}}
     assert sorted(p.name for p in (home / ".agents/skills").iterdir()) == ["linked-skill", "own-skill"]
 
 
