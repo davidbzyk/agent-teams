@@ -4,6 +4,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- agent-team and issue-lanes: Codex, Antigravity and pi seats get the team plugin's skills as skills of their own, as a Rex lane's agents do. A lean seat had turned off every skill but the repo's, and these three load no Claude plugin, so the team's skills reached them only as file paths in the start message. Each now finds a link to every team skill folder where it reads skills from (`<home>/.codex/skills`, the agy mirror's `.agents/skills`, pi's agent folder `skills/`, put back after `"!**"` by exact path).
 ## agent-team 0.17.0 and issue-lanes 0.5.7
 
 - agent-team and issue-lanes: a Codex seat in cmux starts again. cmux's own `codex` now adds `--dangerously-bypass-hook-trust` itself, `hooks/codex` added it too, and Codex 0.177 refused to start (`cannot be used multiple times`); `hooks/codex` now leaves it to cmux's `codex`.

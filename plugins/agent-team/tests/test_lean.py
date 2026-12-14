@@ -146,10 +146,34 @@ def test_antigravity_runs_in_a_mirror_of_your_home_without_your_skills_or_config
     assert got["argv"] == ["--dangerously-skip-permissions", "--model", "gemini-4-neon-high"]
     for name in (".claude", ".codex", ".grok", ".pi", ".ssh", "Projects"):
         assert links_to(mine / name, home / name)
-    assert not os.path.lexists(mine / ".agents")
+    assert (mine / ".agents").is_dir() and not (mine / ".agents").is_symlink()  # the team's skills alone
+    assert not os.path.lexists(mine / ".agents/skills/own-skill")
     assert (mine / ".gemini").is_dir() and not (mine / ".gemini").is_symlink()
     assert links_to(mine / ".gemini/antigravity-cli", home / ".gemini/antigravity-cli")  # login, logs
     assert json.loads((mine / ".gemini/config/mcp_config.json").read_text()) == {"mcpServers": {"linear": {"serverUrl": LINEAR}}}
+
+
+@pytest.mark.parametrize("cli,skills", [("codex", ".codex/skills"), ("agy", "agy/.agents/skills")])
+def test_codex_and_agy_get_the_team_plugins_skills_as_a_rex_lane_does(seat, cli, skills):
+    # neither loads a Claude plugin: the team's skills are found in the folder each reads skills from
+    gone = seat["mine"] / skills / "a-skill-the-plugin-dropped"
+    gone.parent.mkdir(parents=True)
+    gone.symlink_to(seat["tmp"])
+    started(seat, *([str(PLUGIN / "hooks/codex"), "codex"] if cli == "codex" else ["agy"]), "--model", "m")
+    found = seat["mine"] / skills
+    assert links_to(found / "seat-basics", PLUGIN / "skills/everyone/seat-basics")
+    assert links_to(found / "orchestrator-loop", PLUGIN / "skills/orchestrator/orchestrator-loop")
+    assert links_to(found / "server-b", PLUGIN / "skills/server-b")  # a skill one folder down
+    assert not os.path.lexists(found / "own-skill") and not os.path.lexists(gone)
+
+
+def test_an_agy_mirror_whose_agents_folder_links_to_yours_leaves_your_skills_as_they_are(seat):
+    (seat["mine"] / "agy").mkdir(parents=True)
+    (seat["mine"] / "agy/.agents").symlink_to(seat["home"] / ".agents")
+    started(seat, "agy", "--model", "m")
+    assert sorted(p.name for p in (seat["home"] / ".agents/skills").iterdir()) == ["linked-skill", "own-skill"]
+    assert not os.path.lexists(seat["home"] / ".agents/skills/seat-basics")
+    assert not (seat["mine"] / "agy/.agents").is_symlink()
 
 
 def test_codex_through_cmuxs_own_codex_gets_the_hook_trust_flag_once(seat):
@@ -245,10 +269,14 @@ def test_pi_gets_lean_settings_linear_and_your_sign_ins_linked(seat):
     assert got["env"]["PI_CODING_AGENT_DIR"] == str(agent)
     work = str(seat["work"].resolve()).lstrip("/").replace("/", "-")
     assert got["env"]["PI_CODING_AGENT_SESSION_DIR"] == str(yours / "sessions" / f"--{work}--")
-    # no packages of yours; your compaction
-    assert json.loads((agent / "settings.json").read_text()) == {
-        "defaultProjectTrust": "always", "quietStartup": True, "skills": ["!**"],
-        "compaction": {"enabled": True, "reserveTokens": 16384}}  # fmt: skip
+    # no packages of yours; your compaction; none of your skills, and the team's put back one by one
+    settings = json.loads((agent / "settings.json").read_text())
+    skills = settings.pop("skills")
+    assert settings == {"defaultProjectTrust": "always", "quietStartup": True,
+                        "compaction": {"enabled": True, "reserveTokens": 16384}}  # fmt: skip
+    assert skills[0] == "!**" and f"+{agent / 'skills/seat-basics'}" in skills and f"+{agent / 'skills/server-b'}" in skills
+    assert links_to(agent / "skills/seat-basics", PLUGIN / "skills/everyone/seat-basics")
+    assert all(Path(s[1:]).resolve().is_relative_to(PLUGIN / "skills") for s in skills[1:])
     assert json.loads((agent / "mcp.json").read_text()) == {"mcpServers": {"linear": {"url": LINEAR}}}
     assert links_to(agent / "mcp-auth.json", yours / "mcp-auth.json")  # before your first Linear sign-in too
     assert links_to(agent / "auth.json", yours / "auth.json") and links_to(agent / "models.json", yours / "models.json")
@@ -261,7 +289,8 @@ def test_pi_through_the_proxy_keeps_its_models_and_writes_its_settings(seat, pro
     assert got["env"]["PI_CODING_AGENT_DIR"] == str(agent) and got["env"]["LANE_PROXY_KEY"] == KEY
     models = agent / "models.json"
     assert not models.is_symlink() and json.loads(models.read_text())["providers"]["deepseek"]["baseUrl"] == f"{proxy}/v1"
-    assert json.loads((agent / "settings.json").read_text())["skills"] == ["!**"]
+    skills = json.loads((agent / "settings.json").read_text())["skills"]
+    assert skills[0] == "!**" and f"+{agent / 'skills/seat-basics'}" in skills  # the team's, in the proxy's folder
     assert not os.path.lexists(agent / "auth.json")
 
 
