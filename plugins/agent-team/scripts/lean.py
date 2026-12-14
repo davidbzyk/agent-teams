@@ -21,12 +21,12 @@ import proxy
 LINEAR = "https://mcp.linear.app/mcp"
 PLUGIN = Path(__file__).resolve().parents[1]
 NAME = "agent-team"
-# An agy seat's HOME is its seat home, so the team's code finds your own home here (owner_home)
+# An agy or Codex seat's HOME is a mirror of yours, so the team's code finds your own home here (owner_home)
 OWNER = "TEAM_OWNER_HOME"
 
 
 def owner_home() -> Path:
-    """Your own home, which an agy seat's HOME is not: its HOME mirrors yours by links."""
+    """Your own home, which an agy or Codex seat's HOME is not: its HOME mirrors yours by links."""
     return Path(os.environ.get(OWNER) or Path.home())
 
 
@@ -37,6 +37,20 @@ def link(at: Path, to: Path) -> None:
     at.parent.mkdir(parents=True, exist_ok=True)
     at.unlink(missing_ok=True)
     at.symlink_to(to)
+
+
+def mirror(at: Path, kept_out: tuple[str, ...]) -> Path:
+    """`at`, a mirror of your home made of links but for `kept_out`, as HOME for a CLI that reads there
+    what it has no flag or variable to move. A folder of its own in the seat home: a seat that ran one
+    CLI can run another, whose files would otherwise be made through the mirror's links, in yours."""
+    owner = owner_home()
+    at.mkdir(parents=True, exist_ok=True)
+    for p in owner.iterdir():
+        if p.name in kept_out and (at / p.name).is_symlink():  # linked by an older mirror
+            (at / p.name).unlink()
+        elif p.name not in kept_out and not os.path.lexists(at / p.name):
+            (at / p.name).symlink_to(p)
+    return at
 
 
 def team_skills(into: Path) -> None:
@@ -115,24 +129,10 @@ def repo_roots(cwd: str) -> list[str]:
     return [out[0], *([str(common.parent)] if common.name == ".git" and str(common.parent) != out[0] else [])]
 
 
-def user_skills(root: Path) -> list[str]:
-    """Every SKILL.md under ~/.agents/skills, as found and as its link leads: Codex reads them from
-    your home whatever CODEX_HOME says, and a rule for their folder does not turn them off."""
-    found, seen = set(), set()
-    for dirpath, dirs, files in os.walk(root, followlinks=True):
-        real = os.path.realpath(dirpath)
-        if real in seen:
-            dirs[:] = []
-            continue
-        seen.add(real)
-        if "SKILL.md" in files:
-            p = Path(dirpath) / "SKILL.md"
-            found |= {str(p), str(p.resolve())}
-    return sorted(found)
-
-
 def codex(argv: list[str], at: int, env: dict[str, str], home: Path) -> None:
-    """Its own CODEX_HOME: the lean config, and links to your login and your sessions folder."""
+    """Its own CODEX_HOME: the lean config, the team's skills, and links to your login and your sessions
+    folder. Its HOME is a mirror of yours without .agents: Codex reads your ~/.agents/skills whatever its
+    config says, and a scan of a large one stops at Codex's limit with the team's skills unread."""
     own = Path(env.get("CODEX_HOME") or owner_home() / ".codex")
     mine = home / ".codex"
     mine.mkdir(parents=True, exist_ok=True)
@@ -140,26 +140,18 @@ def codex(argv: list[str], at: int, env: dict[str, str], home: Path) -> None:
         if (own / name).exists():
             link(mine / name, own / name)
     text = CODEX + "".join(f'\n[projects.{proxy.toml_str(r)}]\ntrust_level = "trusted"\n' for r in repo_roots(os.getcwd()))
-    text += "".join(f"\n[[skills.config]]\npath = {proxy.toml_str(p)}\nenabled = false\n"
-                    for p in user_skills(owner_home() / ".agents" / "skills"))  # fmt: skip
     proxy.put(mine / "config.toml", text)
     team_skills(mine / "skills")
-    env["CODEX_HOME"] = str(mine)
+    env |= {"CODEX_HOME": str(mine), OWNER: str(owner_home()), "HOME": str(mirror(home / "codex", (".agents",)))}
 
 
 def agy(argv: list[str], at: int, env: dict[str, str], home: Path) -> None:
-    """agy has no flag or variable for its config folder, so its HOME is a mirror of yours made of
-    links, but for .agents, whose skills/ holds the team's skills alone, and .gemini, which holds a
-    link to your antigravity-cli folder (login, Linear sign-in, settings, session logs) and Linear
-    alone. The mirror is a folder
-    of its own in the seat home: a seat that ran agy can run another CLI, whose files would
-    otherwise be made through the mirror's links, in yours."""
-    owner, home = owner_home(), home / "agy"
+    """agy has no flag or variable for its config folder, so its HOME is a mirror of yours, but for
+    .agents, whose skills/ holds the team's skills alone, and .gemini, which holds a link to your
+    antigravity-cli folder (login, Linear sign-in, settings, session logs) and Linear alone."""
+    owner, home = owner_home(), mirror(home / "agy", (".agents", ".gemini"))
     gemini = home / ".gemini"
     (gemini / "config").mkdir(parents=True, exist_ok=True)
-    for p in owner.iterdir():
-        if p.name not in (".agents", ".gemini") and not os.path.lexists(home / p.name):
-            (home / p.name).symlink_to(p)
     # made if agy never ran as you, as agy makes it: its session logs are found there (ending.log_of)
     (owner / ".gemini" / "antigravity-cli").mkdir(parents=True, exist_ok=True)
     link(gemini / "antigravity-cli", owner / ".gemini" / "antigravity-cli")
