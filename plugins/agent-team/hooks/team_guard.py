@@ -50,6 +50,7 @@ import calls
 import board
 import holds
 import pg
+from lean import owner_home
 from shell_commands import SHELLS, Command, Reader, Scope, expand, followed, program, shell_args, simple_commands
 
 SUBAGENT_TOOLS = {"Agent", "Task", "Workflow"}
@@ -133,7 +134,7 @@ def located(text: str, cwd: str) -> Iterator[tuple[list[str], Path]]:
         if Path(w[0]).name not in ("cd", "pushd"):
             yield w, here[scope]
         elif not to:
-            here[scope] = Path.home()
+            here[scope] = owner_home()
         elif to[0] != "-":
             here[scope] = place(to[0] or "$()", here[scope])  # a substitution's output is not known
 
@@ -162,7 +163,7 @@ def push_dirs(text: str, cwd: str) -> list[str]:
 
 def secret(path: Path) -> bool:
     """Whether a file is a private key or the machine's own credentials."""
-    home, real = Path.home().resolve(), path.resolve()
+    home, real = owner_home().resolve(), path.resolve()
     key = real.parent == (home / ".ssh").resolve() and real.name.startswith("id_") and real.suffix != ".pub"
     held = (".ssh", ".aws", ".aws/credentials", ".claude/.env", ".claude/.credentials.json")  # a folder: all in it
     return key or real in ((home / f).resolve() for f in held)
@@ -303,9 +304,11 @@ def fd_searched(args: list[str], at: Path) -> list[Path]:
 def too_wide(path: Path, copies: bool) -> bool:
     """Whether a search of all of `path` takes in far more than a repo; with `copies`, one that reads the
     worktrees in a checkout too."""
-    home, path = Path.home().resolve(), path.resolve()
-    if home.is_relative_to(path) or (path.parent == home and path.is_dir() and not (path / ".git").exists()):
-        return True
+    path = path.resolve()
+    # yours, and an agy seat's own (bin/lean), a mirror of yours made of links that a search follows
+    for home in {owner_home().resolve(), Path.home().resolve()}:
+        if home.is_relative_to(path) or (path.parent == home and path.is_dir() and not (path / ".git").exists()):
+            return True
     trees = (".worktrees", ".claude/worktrees")
     return copies and any((path / d).is_dir() or path.match(d) for d in trees)
 

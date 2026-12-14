@@ -562,9 +562,14 @@ def proxied(command: str) -> str:
     return f"env AGENT_TEAM_PROXY_ENV={shlex.quote(named)} {wrapper} {command}"
 
 
+def lean(command: str) -> str:
+    """`command` started lean (bin/lean): the team plugin, Linear and the repo's own files alone."""
+    return f"{shlex.quote(str(Path(__file__).resolve().parents[1] / 'bin' / 'lean'))} {command}"
+
+
 def seat_command(command: str, run: str, tab: str, env: dict[str, str] | None = None) -> str:
     """A seat's command as a team run starts it."""
-    return with_env(proxied(guarded(named(command, run, tab))), env)
+    return with_env(proxied(lean(guarded(named(command, run, tab)))), env)
 
 
 def seat_env(tab: str, run: Path) -> str:

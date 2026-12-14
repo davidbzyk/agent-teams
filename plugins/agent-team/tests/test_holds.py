@@ -500,7 +500,7 @@ def test_pi_tells_each_new_session_its_seat_once(tmp_path):
 
 def test_a_seat_whose_cli_loads_no_plugin_gets_the_hooks_on_its_command_line():
     def line(command):
-        return orchestra.seat_command(command, "r", "agent1")
+        return orchestra.seat_command(command, "r", "agent1").removeprefix(f"{PLUGIN}/bin/lean ")  # bin/lean: test_lean.py
 
     assert line("codex --model x") == f"{PLUGIN}/hooks/codex codex --model x"
     assert line('"/a b/codex" --model x') == f'{PLUGIN}/hooks/codex "/a b/codex" --model x'

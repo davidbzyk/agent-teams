@@ -286,7 +286,7 @@ Each CLI gets them its own way, and the launchers do it. Nothing is installed.
 | CLI | How it gets the hooks | What it lacks |
 | --- | --- | --- |
 | Claude Code | with the plugin | hiding secrets in what a failed command printed: it takes a changed result only from a tool that worked |
-| Codex | `hooks/codex` adds them to its launch line | |
+| Codex | `hooks/codex` adds them to its launch line, with `--dangerously-bypass-hook-trust` | |
 | Grok (`cursor-agent`) | it loads the Claude Code plugin, matching its own tools to the plugin's Claude Code names | the message at the start of a session: Grok passes on nothing a start hook says, so the seat gets it with its first tool's result, and not again after a compaction |
 | Antigravity (`agy`) | `--add-dir hooks/antigravity` | |
 | Pi | `-e hooks/pi.ts` | |
@@ -409,9 +409,25 @@ Each seat's command starts with `bin/proxied`, which reads the file as the seat 
 | Codex | a model provider given with `-c` on its command line, its key in `LANE_PROXY_KEY` |
 | Antigravity | `--settings '{"modelProvider": "gemini"}'`, `GOOGLE_GEMINI_BASE_URL` and `GEMINI_API_KEY`, its model as `gemini-api://<model>` |
 | Grok (`cursor-agent`) | its own `GROK_HOME`, `.homes/<run>/<seat>/.grok` beside the run folder: a `config.toml` holding only one model table for the seat's model and effort, so nothing of your own Grok config (its keys among it) is copied. Its sessions are saved with the run when the team ends |
-| pi | its own agent folder (`PI_CODING_AGENT_DIR`, which every pi version reads), `.homes/<run>/<seat>/.pi/agent` beside the run folder: your `settings.json` and a `models.json` naming the proxy for the model's provider, with that provider's `models` and `api` from yours and its key given as `$LANE_PROXY_KEY` for pi to read from the seat's env, so no key is written there. Its sessions stay in `~/.pi/agent/sessions/` |
+| pi | its own agent folder (`PI_CODING_AGENT_DIR`, which every pi version reads), `.homes/<run>/<seat>/.pi/agent` beside the run folder: the lean `settings.json` (see Lean seats) and a `models.json` naming the proxy for the model's provider, with that provider's `models` and `api` from yours and its key given as `$LANE_PROXY_KEY` for pi to read from the seat's env, so no key is written there. Its sessions stay in `~/.pi/agent/sessions/` |
 
 The seat homes are under the run's `scratch/`, which is never saved, and the save finds a Grok seat's sessions there and keeps them at `.grok/agent-host/…`, as anywhere else. When the file names no proxy or the proxy does not list its models within 5 seconds, the seat starts on your own login. Either way its first line says which (`proxied: your CLI API proxy`, or `proxied: your own login: <why>`).
+
+## Lean seats
+
+Every seat on every setup starts lean, as a Rex lane's agent does in its fresh VM home. Its command starts with `bin/lean`, inside `bin/proxied` when the proxy is set, and the seat loads only the agent-team plugin, the Linear MCP server (`https://mcp.linear.app/mcp`) and the repo's own instruction files and skills: none of your other plugins, skills (`~/.agents/skills` above all), hooks, memory, instruction files or MCP servers. It keeps the CLI's own system prompt, your login (linked, never copied), its session logs where they are written today, and every flag of the roster's command. The orchestrator starts lean too.
+
+Each CLI's files are made at every start in the seat's home, `.homes/<run>/<seat>` beside the run folder:
+
+| CLI | How it starts lean |
+|---|---|
+| Claude | `--setting-sources project --settings <home>/claude-settings.json --plugin-dir <plugin> --strict-mcp-config --mcp-config <home>/claude-mcp.json`, added as it starts so the typed launch line stays short. The settings file (only you can read it) holds `skipDangerousModePermissionPrompt`, `autoMemoryEnabled: false`, `ENABLE_CLAUDEAI_MCP_SERVERS=false`, `claudeMdExcludes` for your `~/.claude/CLAUDE.md` and `rules/`, and your own `env`, `attribution`, `includeCoAuthoredBy`, `cleanupPeriodDays` and `autoCompactWindow`. Your Keychain login and `~/.claude/projects` are as they are |
+| Codex | its own `CODEX_HOME`, `<home>/.codex`: a `config.toml` with apps, plugins and memories off, Linear, trust for the worktree and its checkout, and each skill under `~/.agents/skills` turned off; `auth.json` (and its locks) and `sessions` are links to yours. `hooks/codex` adds `--dangerously-bypass-hook-trust`: the new home holds no trust for the team's hooks, and outside cmux Codex would ask. That runs the repo's own Codex hooks without review too, as [SECURITY.md](../../SECURITY.md) says |
+| Antigravity (`agy`) | `HOME` is `<home>/agy`, a mirror of yours made of links but for `.agents` and `.gemini`, whose `antigravity-cli` is a link to yours (login, settings, session logs) and whose `config/mcp_config.json` names Linear alone. `TEAM_OWNER_HOME` tells the team's hooks and scripts your real home |
+| Grok (`cursor-agent`) | its own `GROK_HOME`, `<home>/.grok`: after the proxy's model table, a `config.toml` with Claude and Cursor compatibility, workflows, subagents and updates off, Linear, your skill folders (and where their links lead) ignored, and the team plugin (`plugins/agent-team`, a link) the one plugin on. Off the proxy, `auth.json` and `agent-host/projects` and `sessions` are links to yours. Grok writes a file over a link to its MCP sign-ins, so each Grok seat signs in to Linear on its own |
+| pi | its agent folder (the proxy's, else `<home>/.pi/agent`): `settings.json` with `"skills": ["!**"]` (your skills go, the repo's stay) and your `compaction`, `mcp.json` naming Linear, and `mcp-auth.json`, a link to yours even before your first sign-in. Off the proxy, `auth.json` and `models.json` are links to yours, and its sessions stay in `~/.pi/agent/sessions/` |
+
+Its first line says which way it started (`lean: the team plugin and Linear alone`, or `lean: your own setup: <why>`). Outside a team run (no `TEAM_RUN` or `TEAM_SEAT`), or when the seat's home cannot be made, the command starts as it is.
 
 ## How a team ends, and what is saved
 
@@ -455,6 +471,7 @@ To stop a team yourself: close the `Mac Orchestra` workspace. For the lanes, clo
 | `scripts/orchestra.py` | starts a lineup as cmux tabs (`up`); rereads tab ids (`roster`) |
 | `bin/board`, `bin/team`, `scripts/with-python` | `board.py` and `team.py` on Python 3.14 or newer |
 | `bin/proxied`, `scripts/proxy.py` | a seat's CLI through your own CLI API proxy, when `AGENT_TEAM_PROXY_ENV` is set |
+| `bin/lean`, `scripts/lean.py` | a seat's CLI started lean: the team plugin, Linear and the repo's own files alone (see Lean seats) |
 | `scripts/board.py` | the board: watch, add, import-epic, scope, take, note, put, drop, block, done, reopen, ran, norun, hold, release, answer, wrong, round, handoff, left, comment, comments, outcome, regression, backfill, grade, finding, ruling, reassign, size, ready, show, cards, render, recover |
 | `scripts/review.py` | the one local review of a ticket's diff before its first push (built-in Sonnet with only Read, Grep and Glob and no MCP server, outside the team's hooks; or the run's `review_command` or `review_commands`) |
 | `scripts/issue_images.py` | a GitHub issue's attached images for Stop 0, saved to a private temp folder: it reads the issue with `gh` and fetches only GitHub's own attachments, so no link from an issue is typed into a shell |

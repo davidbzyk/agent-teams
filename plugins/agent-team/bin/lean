@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# A seat's CLI started lean (scripts/lean.py): the team plugin, Linear and the repo's own files alone, on a new enough Python.
+plugin=$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/.." && pwd -P)
+exec "$plugin/scripts/with-python" "$plugin/scripts/lean.py" "$@"

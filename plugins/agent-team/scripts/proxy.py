@@ -11,7 +11,6 @@ login, and says which."""
 import http.client
 import json
 import os
-import shutil
 import sys
 import urllib.request
 from pathlib import Path
@@ -78,8 +77,20 @@ def seat_home() -> Path | None:
     return homes_of(Path(run)) / seat if run and seat else None
 
 
+def put(path: Path, text: str, mode: int = 0o644) -> None:
+    """`text` as the file at `path` in a seat home, replacing a link there, never writing through it:
+    a seat started off the proxy holds links to your own files where the proxy writes its own."""
+    new = path.with_name(path.name + ".new")
+    new.unlink(missing_ok=True)
+    with os.fdopen(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode), "w") as f:
+        f.write(text)
+    new.replace(path)
+
+
 def toml_str(s: str) -> str:
-    return json.dumps(s)  # a JSON string is a TOML basic string
+    # a JSON string is a TOML basic string, but for the \uD83D surrogate pairs JSON writes past U+FFFF
+    # and a raw DEL, which TOML refuses
+    return json.dumps(s, ensure_ascii=False).replace("\x7f", "\\u007f")
 
 
 def grok_config(model: str, proxy: dict[str, str]) -> str:
@@ -140,15 +151,22 @@ def grok(argv: list[str], at: int, env: dict[str, str], proxy: dict[str, str]) -
     if home is None or found is None:
         return "TEAM_RUN or TEAM_SEAT is not set" if home is None else "its command names no --model"
     (home / ".grok").mkdir(parents=True, exist_ok=True)
-    (home / ".grok" / "config.toml").write_text(grok_config(found[1], proxy))
+    put(home / ".grok" / "config.toml", grok_config(found[1], proxy))
     env |= {"GROK_HOME": str(home / ".grok"), "LANE_PROXY_KEY": proxy["key"]}
     return None
 
 
+def pi_dirs(own: Path, agent: Path) -> dict[str, str]:
+    """pi's folders in the env, which every pi reads, where a pi before 1.8 has no --agent-dir: the
+    seat's agent folder, and its sessions in yours (`own`), by the folder name pi gives the working
+    directory, where the save and trace-to-skill look for them."""
+    sessions = own / "sessions" / ("--" + os.getcwd().lstrip("/").replace("/", "-") + "--")
+    return {"PI_CODING_AGENT_DIR": str(agent), "PI_CODING_AGENT_SESSION_DIR": str(sessions)}
+
+
 def pi(argv: list[str], at: int, env: dict[str, str], proxy: dict[str, str]) -> str | None:
-    """pi reads its providers from its agent folder alone: the seat's own, with your settings and your
-    provider's models; its sessions stay in yours, by the folder name pi gives the working directory,
-    where the save and trace-to-skill look for them."""
+    """pi reads its providers from its agent folder alone: the seat's own, with your provider's models
+    (bin/lean writes its settings); its sessions stay in yours."""
     home, found = seat_home(), option(argv, ("--model", "-m"))
     if home is None or found is None:
         return "TEAM_RUN or TEAM_SEAT is not set" if home is None else "its command names no --model"
@@ -158,8 +176,6 @@ def pi(argv: list[str], at: int, env: dict[str, str], proxy: dict[str, str]) -> 
     own = Path(env.get("PI_CODING_AGENT_DIR") or Path.home() / ".pi" / "agent")
     agent = home / ".pi" / "agent"
     agent.mkdir(parents=True, exist_ok=True)
-    if (own / "settings.json").is_file():
-        shutil.copyfile(own / "settings.json", agent / "settings.json")
     # Only your provider's models and API go with it: its keys and headers stay out of the run, which a
     # file-run board serves whole, and pi reads "$NAME" from the env
     yours = own_json(own / "models.json").get("providers", {})
@@ -169,11 +185,9 @@ def pi(argv: list[str], at: int, env: dict[str, str], proxy: dict[str, str]) -> 
         kept["models"] = [{k: v for k, v in m.items() if k not in ("baseUrl", "apiKey", "headers")}
                           if isinstance(m, dict) else m for m in kept["models"]]  # fmt: skip
     entry = {**kept, "baseUrl": proxy["address"] + "/v1", "apiKey": "$LANE_PROXY_KEY"}
-    (agent / "models.json").write_text(json.dumps({"providers": {provider: entry}}) + "\n")
+    put(agent / "models.json", json.dumps({"providers": {provider: entry}}) + "\n")
     env["LANE_PROXY_KEY"] = proxy["key"]
-    sessions = own / "sessions" / ("--" + os.getcwd().lstrip("/").replace("/", "-") + "--")
-    # in the env, which every pi reads, where a pi before 1.8 has no --agent-dir
-    env.update(PI_CODING_AGENT_DIR=str(agent), PI_CODING_AGENT_SESSION_DIR=str(sessions))
+    env.update(pi_dirs(own, agent))
     return None
 
 
@@ -183,9 +197,14 @@ ROUTES = {"claude": claude, "codex": codex, "agy": agy, "cursor-agent": grok, "p
 HOOKS = Path(__file__).resolve().parents[1] / "hooks"
 
 
+def cli_at(argv: list[str]) -> int | None:
+    """Where the agent CLI is in argv, past the team's wrappers (hooks/codex, bin/lean)."""
+    return next((i for i, w in enumerate(argv) if Path(w).name in ROUTES and Path(w).resolve().parent != HOOKS), None)
+
+
 def through(argv: list[str], env: dict[str, str], proxy: dict[str, str]) -> str | None:
     """Send the CLI in argv to the proxy, changing argv and env in place, or say why it cannot be."""
-    at = next((i for i, w in enumerate(argv) if Path(w).name in ROUTES and Path(w).resolve().parent != HOOKS), None)
+    at = cli_at(argv)
     if at is None:
         return "no agent CLI in the command"
     return ROUTES[Path(argv[at]).name](argv, at, env, proxy)

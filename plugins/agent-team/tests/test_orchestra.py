@@ -251,7 +251,7 @@ def test_up_starts_every_seat_and_the_board_and_writes_the_roster(env, capsys):
     assert titles == ["orchestrator", *(f"agent{i}" for i in range(1, 11)), "board"]
     by = {s["title"]: s for s in surfaces(env)}
     assert by["agent4"]["command"] == (
-        f"export TEAM_SEAT=agent4 TEAM_RUN={run} PATH={PLUGIN}/bin:\"$PATH\"; {PLUGIN}/hooks/codex"
+        f"export TEAM_SEAT=agent4 TEAM_RUN={run} PATH={PLUGIN}/bin:\"$PATH\"; {PLUGIN}/bin/lean {PLUGIN}/hooks/codex"
         " codex --dangerously-bypass-approvals-and-sandbox"
         " -c agents.enabled=false --model gpt-6.2-sol -c 'model_reasoning_effort=\"high\"'"
     )
@@ -403,7 +403,7 @@ def test_a_command_is_typed_as_written_and_a_changed_lineup_is_kept(env, capsys)
     one = {"orchestrator": {"cli": "claude", "command": "claude --add-dir ~/x"}}
     assert up(env, "--run", "r1", lineup=write_lineup(env, one)) == 0
     (o,) = [s for s in surfaces(env) if s["title"] == "orchestrator"]
-    assert o["command"].endswith(f"; {one['orchestrator']['command']} --name r1-orchestrator")
+    assert o["command"].endswith(f"; {PLUGIN}/bin/lean {one['orchestrator']['command']} --name r1-orchestrator")
     two = {**one, "agent1": {"cli": "codex", "command": "codex"}}
     assert up(env, "--run", "r1", lineup=write_lineup(env, two)) == 0
     run = env["runs"] / "r1"
@@ -511,7 +511,7 @@ def test_a_lineups_orchestrator_env_reaches_only_the_orchestrator(env, capsys):
     run = Path(capsys.readouterr().out.splitlines()[0])
     by = {s["title"]: s["command"] for s in surfaces(env)}
     lead = by.pop("orchestrator")
-    assert "env AGY_CLI_AUTO_COMPACT_OVERRIDE=800K agy " in lead and " --add-dir " in lead  # its hooks kept
+    assert f"env AGY_CLI_AUTO_COMPACT_OVERRIDE=800K {PLUGIN}/bin/lean agy " in lead and " --add-dir " in lead  # its hooks kept
     assert not [t for t, c in by.items() if "AGY_CLI_AUTO_COMPACT_OVERRIDE" in (c or "")]  # no other seat
     _, seats = orchestra.load_lineup(run / "lineup.json", written=False)  # a relaunch keeps it
     assert seats[0]["env"] == {"AGY_CLI_AUTO_COMPACT_OVERRIDE": "800K"}
@@ -633,7 +633,7 @@ def test_ssh_up_puts_the_seats_and_the_run_folder_on_the_other_mac(ssh_env, caps
         "--command",
         (
             f"cd {env['work']} && export TEAM_SEAT=orchestrator TEAM_RUN={run} PATH={PLUGIN}/bin:\"$PATH\";"
-            f" claude --model claude-opus-5-5 --name {run.name}-orchestrator"
+            f" {PLUGIN}/bin/lean claude --model claude-opus-5-5 --name {run.name}-orchestrator"
         ),
     ]
     by = {s["title"]: s for s in surfaces(env)}
