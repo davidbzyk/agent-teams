@@ -352,6 +352,17 @@ def test_what_a_cli_runs_in_zsh_gets_your_home_back_and_your_zshenv(seat, cli):
     assert (seat["home"] / ".zshenv").read_text() == "export YOURS=1\n"
 
 
+@pytest.mark.parametrize("cli", ("codex", "cursor-agent"))
+def test_what_a_cli_runs_in_a_bash_login_shell_gets_your_home_back_and_your_profile(seat, cli):
+    # Codex and Grok run commands in your shell, bash for some: a login one reads .bash_profile
+    (seat["home"] / ".profile").write_text("export YOURS=1\n")  # bash's third choice, and your only one
+    got, _ = started(seat, cli, "--model", "m")
+    out = subprocess.run(["bash", "-lc", 'echo "$HOME $YOURS"'], env={**seat["env"], **got["env"]},
+                         capture_output=True, text=True, check=True)  # fmt: skip
+    assert out.stdout.split() == [str(seat["home"]), "1"]
+    assert not (seat["home"] / ".bash_profile").exists()
+
+
 def test_what_pi_runs_in_bash_gets_your_home_back(seat):
     got, _ = started(seat, "pi", "--model", "deepseek/deepseek-flash")
     prefix = json.loads((seat["mine"] / ".pi/agent/settings.json").read_text())["shellCommandPrefix"]

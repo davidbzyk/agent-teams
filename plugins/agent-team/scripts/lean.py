@@ -24,10 +24,16 @@ NAME = "agent-team"
 # A Codex, agy, Grok or pi seat's HOME is a mirror of yours (seat_home), so the team's code finds your
 # own home here (owner_home)
 OWNER = "TEAM_OWNER_HOME"
-# The seat HOME's own .zshenv: the shell a seat's CLI runs commands in gets your HOME back, as every tool
-# reads ~ from it (git's includeIf "gitdir:~/..."), then reads your .zshenv. pi's bash gets its first line.
+# The seat HOME's own startup files for the shell a seat's CLI runs commands in: they give it your HOME
+# back, as every tool reads ~ from it (git's includeIf "gitdir:~/..."), then read yours. zsh reads
+# .zshenv in every shell, bash .bash_profile in a login shell; pi's bash, neither, gets the first line.
 TO_YOUR_HOME = 'export HOME="${TEAM_OWNER_HOME:-$HOME}"'
-ZSHENV = f'{TO_YOUR_HOME}\n[ ! -r "$HOME/.zshenv" ] || . "$HOME/.zshenv"\n'
+SHELL_FILES = {
+    ".zshenv": f'{TO_YOUR_HOME}\n[ ! -r "$HOME/.zshenv" ] || . "$HOME/.zshenv"\n',
+    # the first of these bash would read
+    ".bash_profile": f'{TO_YOUR_HOME}\nfor f in .bash_profile .bash_login .profile; do\n'
+                     '  if [ -r "$HOME/$f" ]; then . "$HOME/$f"; break; fi\ndone\nunset f\n',
+}
 
 
 def owner_home() -> Path:
@@ -61,10 +67,11 @@ def mirror(at: Path, kept_out: tuple[str, ...]) -> Path:
 def seat_home(env: dict[str, str], home: Path, cli: str, own: tuple[str, ...] = ()) -> Path:
     """HOME for a seat's CLI that reads ~/.agents/skills (Codex, agy, Grok, pi), as a Rex lane's image
     makes it: a mirror of yours but for .agents, whose skills/ holds the team's skills alone, for its
-    own .zshenv, and for `own`, the folders lean makes there for that CLI."""
-    at = mirror(home / cli, (".agents", ".zshenv", *own))
+    own shell startup files, and for `own`, the folders lean makes there for that CLI."""
+    at = mirror(home / cli, (".agents", *SHELL_FILES, *own))
     team_skills(at / ".agents" / "skills")
-    proxy.put(at / ".zshenv", ZSHENV)
+    for name, text in SHELL_FILES.items():
+        proxy.put(at / name, text)
     env |= {"HOME": str(at), OWNER: str(owner_home())}
     return at
 
