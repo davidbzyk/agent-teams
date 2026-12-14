@@ -39,6 +39,21 @@ def link(at: Path, to: Path) -> None:
     at.symlink_to(to)
 
 
+def team_skills(into: Path) -> None:
+    """A link in `into` to each of the team plugin's skill folders, as a Rex lane's image makes in
+    ~/.agents/skills: Codex, agy and pi load no Claude plugin, so this is how they get its skills."""
+    for d in (into.parent, into):  # the seat's own folders, never a link into yours, whose links would go
+        if d.is_symlink():
+            d.unlink()
+    into.mkdir(parents=True, exist_ok=True)
+    skills = {s.parent.name: s.parent for s in (*PLUGIN.glob("skills/*/SKILL.md"), *PLUGIN.glob("skills/*/*/SKILL.md"))}
+    for old in into.iterdir():  # a skill the plugin no longer has
+        if old.is_symlink() and old.name not in skills:
+            old.unlink()
+    for name, folder in skills.items():
+        link(into / name, folder)
+
+
 def toml_list(items: list[str]) -> str:
     return "[" + ", ".join(proxy.toml_str(i) for i in items) + "]"
 
@@ -128,13 +143,15 @@ def codex(argv: list[str], at: int, env: dict[str, str], home: Path) -> None:
     text += "".join(f"\n[[skills.config]]\npath = {proxy.toml_str(p)}\nenabled = false\n"
                     for p in user_skills(owner_home() / ".agents" / "skills"))  # fmt: skip
     proxy.put(mine / "config.toml", text)
+    team_skills(mine / "skills")
     env["CODEX_HOME"] = str(mine)
 
 
 def agy(argv: list[str], at: int, env: dict[str, str], home: Path) -> None:
     """agy has no flag or variable for its config folder, so its HOME is a mirror of yours made of
-    links, but for .agents (your skills) and .gemini, which holds a link to your antigravity-cli
-    folder (login, Linear sign-in, settings, session logs) and Linear alone. The mirror is a folder
+    links, but for .agents, whose skills/ holds the team's skills alone, and .gemini, which holds a
+    link to your antigravity-cli folder (login, Linear sign-in, settings, session logs) and Linear
+    alone. The mirror is a folder
     of its own in the seat home: a seat that ran agy can run another CLI, whose files would
     otherwise be made through the mirror's links, in yours."""
     owner, home = owner_home(), home / "agy"
@@ -146,6 +163,7 @@ def agy(argv: list[str], at: int, env: dict[str, str], home: Path) -> None:
     # made if agy never ran as you, as agy makes it: its session logs are found there (ending.log_of)
     (owner / ".gemini" / "antigravity-cli").mkdir(parents=True, exist_ok=True)
     link(gemini / "antigravity-cli", owner / ".gemini" / "antigravity-cli")
+    team_skills(home / ".agents" / "skills")
     mcp = {"mcpServers": {"linear": {"serverUrl": LINEAR}}}
     proxy.put(gemini / "config" / "mcp_config.json", json.dumps(mcp) + "\n")
     env |= {"HOME": str(home), OWNER: str(owner)}
@@ -226,7 +244,10 @@ def pi(argv: list[str], at: int, env: dict[str, str], home: Path) -> None:
         own = Path(sessions).parents[1] if sessions else yours
     mine.mkdir(parents=True, exist_ok=True)
     compaction = proxy.own_json(own / "settings.json").get("compaction")
-    lean = LEAN_PI | ({"compaction": compaction} if compaction is not None else {})
+    team_skills(mine / "skills")
+    # "!**" drops the skills folder too: each team skill is put back by its exact path
+    skills = ["!**", *(f"+{d}" for d in sorted((mine / "skills").iterdir()))]
+    lean = LEAN_PI | {"skills": skills} | ({"compaction": compaction} if compaction is not None else {})
     proxy.put(mine / "settings.json", json.dumps(lean, indent=2) + "\n")
     proxy.put(mine / "mcp.json", json.dumps({"mcpServers": {"linear": {"url": LINEAR}}}, indent=2) + "\n")
     link(mine / "mcp-auth.json", own / "mcp-auth.json")
