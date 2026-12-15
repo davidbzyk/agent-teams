@@ -120,11 +120,7 @@ AGENT_TEAM_SERVER_LINEUP=$PWD/lineups/server-b-neon.json launch/server ~/Project
 AGENT_TEAM_SERVER_LINEUP=~/Projects/agent-teams/plugins/agent-team/lineups/server-b-neon.json launch/server-from-mac --directory ~/Projects/datasets-repo
 ```
 
-`agy` has no `/agent-team:start-backlog` (the plugin's [README](../README.md) says why), so give the orchestrator the command's file as its first message, with `<plugin>` as the plugin folder's absolute path on the server:
-
-```
-Read <plugin>/commands/start-backlog.md and follow it as the orchestrator. <plugin> is the plugin folder. My message: <what you would give /agent-team:start-backlog>
-```
+In `agy` the command is `/agent-team:agent-team-cmd-start-backlog`: every `agy` seat gets the plugin installed in its own home (the plugin's [README](../README.md) says how).
 
 The `neon` seat is also a seat of the team (`agent9`), as on server B.
 

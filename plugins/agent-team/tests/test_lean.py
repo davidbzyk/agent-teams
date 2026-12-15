@@ -170,6 +170,31 @@ def test_every_cli_that_reads_agents_skills_gets_the_team_plugins_skills_as_a_re
     assert not os.path.lexists(found / "own-skill") and not os.path.lexists(gone)
 
 
+def test_agy_gets_the_team_plugin_installed_as_its_own_in_the_seats_home_without_its_converted_hooks(seat):
+    # agy's `plugin install` copies the plugin into $HOME/.gemini/config/plugins/<name>, hooks.json among it
+    calls = seat["tmp"] / "agy-calls"
+    (seat["tmp"] / "bin/agy").write_text(f"""#!{sys.executable}
+import json, os, pathlib, sys
+if sys.argv[1:3] == ["plugin", "install"]:
+    with open({str(calls)!r}, "a") as f:
+        f.write(json.dumps({{"argv": sys.argv[1:], "home": os.environ["HOME"]}}) + "\\n")
+    to = pathlib.Path(os.environ["HOME"], ".gemini/config/plugins/agent-team")
+    to.mkdir(parents=True, exist_ok=True)
+    (to / "hooks.json").write_text("{{}}")
+    (to / "plugin.json").write_text("{{}}")
+else:
+    print(json.dumps({{"argv": sys.argv[1:], "env": {{}}}}))
+""")
+    got, _ = started(seat, "agy", "--model", "m")
+    assert got["argv"] == ["--model", "m"]
+    mine = seat["mine"] / "agy"
+    assert [json.loads(line) for line in calls.read_text().splitlines()] == [
+        {"argv": ["plugin", "install", str(PLUGIN)], "home": str(mine)}]  # fmt: skip
+    plugin = mine / ".gemini/config/plugins/agent-team"
+    assert (plugin / "plugin.json").is_file() and not (plugin / "hooks.json").exists()
+    assert not (seat["home"] / ".gemini/config/plugins").exists()  # yours as it was
+
+
 def test_an_agy_mirror_whose_agents_folder_links_to_yours_leaves_your_skills_as_they_are(seat):
     (seat["mine"] / "agy").mkdir(parents=True)
     (seat["mine"] / "agy/.agents").symlink_to(seat["home"] / ".agents")

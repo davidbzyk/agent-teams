@@ -114,11 +114,7 @@ AGENT_TEAM_MAC_LINEUP=lineups/mac-c.json launch/mac --dry-run ~/Projects/my-repo
 AGENT_TEAM_MAC_LINEUP=lineups/mac-c.json launch/mac ~/Projects/my-repo
 ```
 
-`agy` has no `/agent-team:start-team`: the plugin is not installed there, as the root README's Install says, because its hooks come from `--add-dir hooks/antigravity`, as for any `agy` seat, and an installed copy would run them a second time. Give it the command's file as its first message, with `<plugin>` as the plugin folder's absolute path:
-
-```
-Read <plugin>/commands/start-team.md and follow it as the orchestrator. <plugin> is the plugin folder. My message: meet your team
-```
+In `agy` the command is `/agent-team:agent-team-cmd-start-team`: every `agy` seat gets the plugin installed in its own home at each start (`agy plugin install`), each command as a skill, without the hooks `agy` converts from Claude's, since its hooks come from `--add-dir hooks/antigravity`.
 
 The Neon seat on the roster is also a seat of this team (`agent9`); leave it out with `"without": ["neon"]` in the lineup.
 
@@ -425,7 +421,7 @@ Each CLI's files are made at every start in the seat's home, `.homes/<run>/<seat
 |---|---|
 | Claude | `--setting-sources project --settings <home>/claude-settings.json --plugin-dir <plugin> --strict-mcp-config --mcp-config <home>/claude-mcp.json`, added as it starts so the typed launch line stays short. The settings file (only you can read it) holds `skipDangerousModePermissionPrompt`, `autoMemoryEnabled: false`, `ENABLE_CLAUDEAI_MCP_SERVERS=false`, `claudeMdExcludes` for your `~/.claude/CLAUDE.md` and `rules/`, and your own `env`, `attribution`, `includeCoAuthoredBy`, `cleanupPeriodDays` and `autoCompactWindow`. Your Keychain login and `~/.claude/projects` are as they are |
 | Codex | its own `CODEX_HOME`, `<home>/.codex`: a `config.toml` with apps, plugins and memories off, Linear, and trust for the worktree and its checkout; `auth.json` (and its locks) and `sessions` are links to yours. `hooks/codex` adds `--dangerously-bypass-hook-trust` (cmux's own `codex` adds it itself, and Codex refuses it twice): the new home holds no trust for the team's hooks, and outside cmux Codex would ask. That runs the repo's own Codex hooks without review too, as [SECURITY.md](../../SECURITY.md) says |
-| Antigravity (`agy`) | no flag or variable moves its config folder, so its `HOME` holds `.gemini` too: `antigravity-cli` is a link to yours (login, settings, session logs) and `config/mcp_config.json` names Linear alone |
+| Antigravity (`agy`) | no flag or variable moves its config folder, so its `HOME` holds `.gemini` too: `antigravity-cli` is a link to yours (login, settings, session logs), `config/mcp_config.json` names Linear alone, and `config/plugins/agent-team` is the team plugin, installed at each start by `agy plugin install` (its skills, and its commands as skills, in `agy`'s menu), without the `hooks.json` it converts from Claude's |
 | Grok (`cursor-agent`) | its own `GROK_HOME`, `<home>/.grok`: after the proxy's model table, a `config.toml` with Claude and Cursor compatibility, workflows, subagents and updates off, Linear, and the team plugin (`plugins/agent-team`, a link) the one plugin on. Its `HOME` holds none of your `.claude` or `.cursor` either: Grok loads your Claude plugins and skills from there whatever its compatibility settings say. Off the proxy, `auth.json` and `agent-host/projects` and `sessions` are links to yours. Grok writes a file over a link to its MCP sign-ins, so each Grok seat signs in to Linear on its own |
 | pi | its agent folder (the proxy's, else `<home>/.pi/agent`): `settings.json` with Rex's settings, the `shellCommandPrefix` above and your `compaction`, `mcp.json` naming Linear, and `mcp-auth.json`, a link to yours even before your first sign-in. Off the proxy, `auth.json` and `models.json` are links to yours, and its sessions stay in `~/.pi/agent/sessions/` |
 
