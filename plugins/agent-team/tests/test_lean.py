@@ -433,3 +433,15 @@ def test_the_save_finds_your_logs_from_a_seat_whose_home_is_not_yours(seat, monk
     monkeypatch.setenv("TEAM_OWNER_HOME", str(seat["home"]))
     s = {"transcript": str(seat["mine"] / "agy" / log.relative_to(seat["home"])), "session_id": "dddd"}
     assert ending.log_of(s, seat["run"]) == (seat["home"].resolve(), log.relative_to(seat["home"]))
+
+
+def test_an_agy_seat_whose_plugin_install_fails_starts_and_says_what_agy_said(seat):
+    (seat["tmp"] / "bin/agy").write_text(f"""#!{sys.executable}
+import json, sys
+if sys.argv[1:3] == ["plugin", "install"]:
+    sys.exit("plugin.json: no such plugin")
+print(json.dumps({{"argv": sys.argv[1:], "env": {{}}}}))
+""")
+    got, err = started(seat, "agy", "--model", "m")
+    assert got["argv"] == ["--model", "m"]
+    assert "your own setup" in err and "plugin.json: no such plugin" in err

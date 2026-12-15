@@ -286,6 +286,9 @@ def main(argv: list[str]) -> None:
             why = ROUTES[Path(cmd[at]).name](cmd, at, env, home)
         except (OSError, subprocess.SubprocessError) as e:  # agy's plugin install among them
             why = f"its home could not be made: {e}"
+            said = getattr(e, "stderr", None)  # what agy said, when its plugin install failed
+            if said:
+                why += f": {said.decode(errors='replace').strip()}"
     print(f"lean: {'your own setup: ' + why if why else 'the team plugin and Linear alone'}", file=sys.stderr)
     if why:
         cmd, env = list(argv), dict(os.environ)

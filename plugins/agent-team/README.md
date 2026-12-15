@@ -128,7 +128,13 @@ AGENT_TEAM_MAC_LINEUP=lineups/mac-d.json launch/mac --dry-run ~/Projects/my-repo
 AGENT_TEAM_MAC_LINEUP=lineups/mac-d.json launch/mac ~/Projects/my-repo
 ```
 
-`codex` has no plugin installed either, for the same reason (its hooks come from `hooks/codex`), so give it the same first message as MacC's orchestrator. The Astra seat is also a builder seat of this team (`agent5`).
+`codex` has no plugin installed, since its hooks come from `hooks/codex` and an installed copy would run them a second time, so give the orchestrator the command's file as its first message, with `<plugin>` as the plugin folder's absolute path:
+
+```
+Read <plugin>/commands/start-team.md and follow it as the orchestrator. <plugin> is the plugin folder. My message: meet your team
+```
+
+The Astra seat is also a builder seat of this team (`agent5`).
 
 ### Linux server, viewed from the Mac
 

@@ -137,6 +137,8 @@ In the orchestrator seat:
 /agent-team:start-backlog 123                                    # needs handoff_repo in the run's team.toml
 ```
 
+In an `agy` orchestrator, the same arguments go after `/agent-team:agent-team-cmd-start-backlog`.
+
 The command shows the seats, the tickets carried over from earlier runs, what each seat last worked on and the orchestrator's notes, then takes the issue or the brief as the run's work. The brief is `templates/team-run/brief.md`, filled in for the run. It holds the seats' rules and no work; a lineup's `templates` folder replaces it with your own, which can name the work.
 
 ## The board
