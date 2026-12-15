@@ -118,8 +118,8 @@ def no_named_person(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def no_cli_api_proxy(monkeypatch):
+def no_cli_api_proxy(monkeypatch, tmp_path):
     """Seats start as their roster says unless the test sets your proxy: your shell's own setting
-    (AGENT_TEAM_PROXY_ENV) would put bin/proxied before every seat command."""
-    monkeypatch.delenv("AGENT_TEAM_PROXY_ENV", raising=False)
+    (AGENT_TEAM_PROXY_ENV), or the checkout's .env, would put bin/proxied before every seat command."""
+    monkeypatch.setenv("AGENT_TEAM_PROXY_ENV", str(tmp_path / "no-proxy.env"))
     monkeypatch.delenv("TEAM_OWNER_HOME", raising=False)  # set in an agy seat (bin/lean)

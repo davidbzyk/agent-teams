@@ -399,7 +399,7 @@ A restarted seat is a fresh CLI with an empty conversation. Tell the orchestrato
 
 ## Your own CLI API proxy
 
-Set `AGENT_TEAM_PROXY_ENV` to a file holding `LANE_PROXY` (the proxy's address, by its full name on your network) and `LANE_PROXY_KEY` (its key), as a Rex lanes' `.env` holds them, and every seat on every setup starts through that proxy, as a Rex lane's do. The team then spends the proxy's tokens, not your logins' limits.
+Put `LANE_PROXY` (the proxy's address, by its full name on your network) and `LANE_PROXY_KEY` (its key) in the repo's own `.env` (gitignored), as a Rex lanes' `.env` holds them, and every seat on every setup starts through that proxy, as a Rex lane's do. Every launch reads that file, as `./lane` reads a Rex lanes' `.env`, so a launcher's shell that was started before you set it up still sends every seat there. `AGENT_TEAM_PROXY_ENV` names another file in its place. The team then spends the proxy's tokens, not your logins' limits.
 
 Each seat's command starts with `bin/proxied`, which reads the file as the seat starts, so the key is never typed into a tab. It sends the CLI to the proxy for that process alone and leaves your own CLI settings as they are:
 

@@ -4,6 +4,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- agent-team and issue-lanes: every launch reads your CLI API proxy's `LANE_PROXY` and `LANE_PROXY_KEY` from the repo's own `.env` (gitignored), as `./lane` reads a Rex lanes' `.env`; `AGENT_TEAM_PROXY_ENV` names another file in its place. A launcher whose shell predated the setting started every seat on your own logins, with no word of it in any tab.
 - agent-team and issue-lanes: Codex, Antigravity, Grok and pi seats all start in one kind of `HOME`, as a Rex lane's agents do: a mirror of yours made of links but for `.agents`, whose `skills/` holds the team plugin's skills alone. A lean seat had turned off every skill but the repo's, and these load no Claude plugin (Grok aside), so the team's skills reached them only as file paths in the start message; each CLI had its own way to keep yours out (a skill list turned off, a `"!**"` filter, an ignore list), and Codex's startup scan of a large `~/.agents/skills` still stopped at its limit (`skills scan reached its traversal limit`, two warnings on the start screen), sometimes before the team's skills were read. What each runs gets your `HOME` back: the mirror's own `.zshenv` and `.bash_profile` set it and read yours, and pi's bash gets it as its `shellCommandPrefix`.
 ## agent-team 0.17.0 and issue-lanes 0.5.7
 

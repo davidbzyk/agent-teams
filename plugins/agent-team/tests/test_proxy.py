@@ -60,7 +60,8 @@ def seat(tmp_path, monkeypatch):
     work = tmp_path / "work"
     work.mkdir()
     env = {"PATH": f"{bin_}:{os.environ['PATH']}", "HOME": str(home), "TEAM_RUN": str(tmp_path / "run"),
-           "TEAM_SEAT": "agent1", "ANTHROPIC_API_KEY": "own-key", "CLAUDE_CODE_OAUTH_TOKEN": "own-login"}  # fmt: skip
+           "TEAM_SEAT": "agent1", "ANTHROPIC_API_KEY": "own-key", "CLAUDE_CODE_OAUTH_TOKEN": "own-login",
+           "AGENT_TEAM_PROXY_ENV": str(tmp_path / "no-proxy.env")}  # never the checkout's own .env  # fmt: skip
     return {"tmp": tmp_path, "home": home, "work": work, "run": tmp_path / "run", "env": env}
 
 
@@ -198,12 +199,23 @@ def test_no_seat_writes_its_home_in_the_run_folder(seat, proxy):
     assert not list(seat["run"].rglob("*"))
 
 
-def test_a_team_runs_seats_through_the_proxy_only_when_it_is_set(monkeypatch):
-    monkeypatch.delenv("AGENT_TEAM_PROXY_ENV", raising=False)
+def test_a_team_runs_seats_through_the_proxy_only_when_it_is_set(seat, monkeypatch):
     assert orchestra.seat_command("codex --model m", "r", "agent1") == f"{PLUGIN / 'bin/lean'} {PLUGIN / 'hooks/codex'} codex --model m"
-    monkeypatch.setenv("AGENT_TEAM_PROXY_ENV", "~/proxy.env")
+    settings(seat, "http://proxy.example")
+    monkeypatch.setenv("AGENT_TEAM_PROXY_ENV", seat["env"]["AGENT_TEAM_PROXY_ENV"])
     line = orchestra.seat_command("codex --model m", "r", "agent1", {"X": "1"})
     assert f"{PLUGIN / 'bin/proxied'} {PLUGIN / 'bin/lean'} {PLUGIN / 'hooks/codex'} codex --model m" in line
+
+
+def test_a_team_reads_your_proxy_from_the_repos_env_whatever_the_launchers_shell_has(seat, proxy, monkeypatch):
+    # a launcher whose shell predates your setting (a shell or session started before you set it)
+    settings(seat, proxy)
+    monkeypatch.setattr(orchestra.proxy, "OURS", Path(seat["env"].pop("AGENT_TEAM_PROXY_ENV")))
+    monkeypatch.delenv("AGENT_TEAM_PROXY_ENV")
+    line = orchestra.seat_command("claude --model opus", "r", "agent1")
+    out = subprocess.run(["/bin/sh", "-c", line], cwd=seat["work"], env=seat["env"],
+                         capture_output=True, text=True, check=True)  # fmt: skip
+    assert json.loads(out.stdout)["env"]["ANTHROPIC_BASE_URL"] == proxy
 
 
 def test_a_seats_command_carries_the_setting_to_a_shell_that_lacks_it(seat, proxy, monkeypatch):
