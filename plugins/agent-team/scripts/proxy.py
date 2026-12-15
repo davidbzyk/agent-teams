@@ -2,8 +2,9 @@
 """Start a seat's CLI through your own CLI API proxy, as a Rex lane's lane-proxy sends every agent:
   proxy.py COMMAND...   (bin/proxied, which a team run puts in front of each seat's command)
 
-AGENT_TEAM_PROXY_ENV names a file holding LANE_PROXY (the proxy's address) and LANE_PROXY_KEY (its
-one key), as a Rex lanes' .env holds them. They are read here, as the seat starts, so the key is
+The repo's own .env (or the file AGENT_TEAM_PROXY_ENV names) holds LANE_PROXY (the proxy's address)
+and LANE_PROXY_KEY (its one key), as a Rex lanes' .env holds them, read at every launch as ./lane
+reads that one, whatever the launcher's shell was given. They are read here too, as the seat starts, so the key is
 never typed into a tab. Each CLI is sent there for this process alone, never through your own CLI
 settings. When the file names no proxy, or the proxy does not answer, the CLI starts on your own
 login, and says which."""
@@ -25,7 +26,7 @@ def settings(path: Path) -> dict[str, str] | None:
     """{"address", "key"} from the file, or None when either is missing."""
     try:
         text = path.read_text()
-    except OSError:
+    except (OSError, ValueError):  # a file that is not text holds no proxy either
         return None
     found = {}
     for line in text.splitlines():
@@ -35,6 +36,31 @@ def settings(path: Path) -> dict[str, str] | None:
     if not found.get("LANE_PROXY") or not found.get("LANE_PROXY_KEY"):
         return None
     return {"address": found["LANE_PROXY"].rstrip("/"), "key": found["LANE_PROXY_KEY"]}
+
+
+def ours() -> Path:
+    """The repo's own .env, gitignored: the checkout these scripts are in, or, when Claude Code runs them
+    from its plugin cache (<plugins>/cache/<marketplace>/<plugin>/<version>), the marketplace's checkout,
+    which its known_marketplaces.json names."""
+    here = Path(__file__).resolve().parents[3]
+    if here.parent.name == "cache":
+        try:
+            known = json.loads((here.parent.parent / "known_marketplaces.json").read_text())
+            return Path(known[here.name]["installLocation"]) / ".env"
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+    return here / ".env"
+
+
+OURS = ours()
+
+
+def setting(env) -> Path | None:
+    """The file holding your proxy's address and key (the one AGENT_TEAM_PROXY_ENV names, else the
+    repo's .env), or None when it holds none."""
+    named = env.get("AGENT_TEAM_PROXY_ENV")
+    path = Path(named).expanduser().absolute() if named else OURS  # named in seats that start elsewhere
+    return path if settings(path) else None
 
 
 def answers(proxy: dict[str, str], timeout: float = 5) -> bool:
@@ -214,10 +240,10 @@ def main(argv: list[str]) -> None:
     if not argv:
         sys.exit("usage: proxied COMMAND...")
     cmd, env = list(argv), dict(os.environ)
-    named = env.get("AGENT_TEAM_PROXY_ENV")
-    proxy = settings(Path(named).expanduser()) if named else None
+    found = setting(env)
+    proxy = settings(found) if found else None
     if proxy is None:
-        why = f"no LANE_PROXY and LANE_PROXY_KEY in {named}" if named else "AGENT_TEAM_PROXY_ENV is not set"
+        why = f"no LANE_PROXY and LANE_PROXY_KEY in {env.get('AGENT_TEAM_PROXY_ENV') or OURS}"
     elif not answers(proxy):
         why = "the proxy did not answer"
     else:

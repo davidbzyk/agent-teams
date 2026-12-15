@@ -156,7 +156,7 @@ The [agent-team README](plugins/agent-team/README.md) covers the Linux server te
 
 ## Settings
 
-Settings are plain environment variables, all optional. [.env.example](.env.example) lists every one with its default. Nothing reads that file, so copy the lines you want into `~/.zshenv`, which reaches your terminal and every seat.
+Settings are plain environment variables, all optional. [.env.example](.env.example) lists every one with its default. Nothing reads that file, so copy the lines you want into `~/.zshenv`, which reaches your terminal and every seat. The one exception is your CLI API proxy's address and key, which go in the repo's own `.env` (gitignored) and are read at every launch.
 
 | Variable | What it changes |
 |---|---|
@@ -169,7 +169,7 @@ Settings are plain environment variables, all optional. [.env.example](.env.exam
 | `AGENT_TEAM_SAVED` | Where `team done` saves a finished run. Default: `~/.local/share/agent-team-runs`. |
 | `AGENT_TEAM_CONVERT` | A command that turns a folder of session logs into ATIF, as a Rex lane's `LANE_CONVERT` (trace-to-skill's `convert`). `team done` runs it on each CLI's log folder in the saved run, as `<command> <folder> --all --out <saved run>/atif/<folder without dots and slashes>` (`.gemini/antigravity-cli/brain` goes to `atif/geminiantigravity-clibrain`), before `AGENT_TEAM_AFTER_SAVE`. Unset by default: nothing is converted. |
 | `AGENT_TEAM_AFTER_SAVE` | A command `team done` runs once a run is saved, with the saved folder as its last argument, for example to start a refinement. Unset by default: nothing runs. |
-| `AGENT_TEAM_PROXY_ENV` | A file holding `LANE_PROXY` (your own CLI API proxy's address) and `LANE_PROXY_KEY` (its key), as a Rex lanes' `.env` holds them. When it is set, every seat's CLI goes through that proxy for its own process alone, so a team spends the proxy's tokens and none of your logins' limits. See [the proxy](plugins/agent-team/README.md#your-own-cli-api-proxy). Unset by default: each CLI uses its own login. |
+| `AGENT_TEAM_PROXY_ENV` | A file holding `LANE_PROXY` (your own CLI API proxy's address) and `LANE_PROXY_KEY` (its key), as a Rex lanes' `.env` holds them, read in place of the repo's own `.env`. When either holds them and the proxy answers, every seat's CLI goes through that proxy for its own process alone (a seat whose proxy does not answer starts on its own login and says why), so a team spends the proxy's tokens and none of your logins' limits. See [the proxy](plugins/agent-team/README.md#your-own-cli-api-proxy). Unset by default: the repo's `.env` is read, and with no proxy in it each CLI uses its own login. |
 | `AGENT_TEAM_PYTHON` | A Python 3.14 or newer for the scripts to try first, when a seat's own `python3` is older. |
 | `AGENT_TEAM_PG_PORT` | Linux server only: the port of its `agent_team` Postgres cluster. Default: `5433`. |
 | `AGENT_TEAM_PSQL` | The `psql` to run, if Homebrew's `postgresql@18` is not linked onto your `PATH`. Default: `psql`. |

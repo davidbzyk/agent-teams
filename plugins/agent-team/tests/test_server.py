@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import os
 import runpy
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -320,8 +321,10 @@ def test_a_server_seat_types_board_and_team_by_name(env, reconnect):
 
 
 def test_with_your_proxy_set_every_seat_starts_through_it_without_a_store_too(env, monkeypatch):
-    monkeypatch.setenv("AGENT_TEAM_PROXY_ENV", "~/proxy.env")
+    settings = env["work"].parent / "proxy.env"
+    settings.write_text("LANE_PROXY=http://proxy.example\nLANE_PROXY_KEY=k\n")
+    monkeypatch.setenv("AGENT_TEAM_PROXY_ENV", str(settings))
     r = start(env, str(env["work"]))
     assert r.returncode == 0, r.stderr
-    proxied = f"env AGENT_TEAM_PROXY_ENV='~/proxy.env' {PLUGIN / 'bin' / 'proxied'} "
+    proxied = f"env AGENT_TEAM_PROXY_ENV={shlex.quote(str(settings))} {PLUGIN / 'bin' / 'proxied'} "
     assert {s: proxied in v["argv"][-1] for s, v in state(env)["sessions"].items()} == dict.fromkeys(SEATS, True)

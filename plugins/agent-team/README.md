@@ -399,7 +399,7 @@ A restarted seat is a fresh CLI with an empty conversation. Tell the orchestrato
 
 ## Your own CLI API proxy
 
-Set `AGENT_TEAM_PROXY_ENV` to a file holding `LANE_PROXY` (the proxy's address, by its full name on your network) and `LANE_PROXY_KEY` (its key), as a Rex lanes' `.env` holds them, and every seat on every setup starts through that proxy, as a Rex lane's do. The team then spends the proxy's tokens, not your logins' limits.
+Put `LANE_PROXY` (the proxy's address, by its full name on your network) and `LANE_PROXY_KEY` (its key) in the repo's own `.env` (gitignored), as a Rex lanes' `.env` holds them, and every seat on every setup starts through that proxy, as a Rex lane's do. Every launch reads that file, as `./lane` reads a Rex lanes' `.env`, so a launcher's shell that was started before you set it up still sends every seat there. A launch from the plugin Claude Code installed reads the `.env` of the marketplace's own checkout, the clone you added. `AGENT_TEAM_PROXY_ENV` names another file in its place. The team then spends the proxy's tokens, not your logins' limits.
 
 Each seat's command starts with `bin/proxied`, which reads the file as the seat starts, so the key is never typed into a tab. It sends the CLI to the proxy for that process alone and leaves your own CLI settings as they are:
 
@@ -472,7 +472,7 @@ To stop a team yourself: close the `Mac Orchestra` workspace. For the lanes, clo
 | `lineups/` | the lineups and rosters above |
 | `scripts/orchestra.py` | starts a lineup as cmux tabs (`up`); rereads tab ids (`roster`) |
 | `bin/board`, `bin/team`, `scripts/with-python` | `board.py` and `team.py` on Python 3.14 or newer |
-| `bin/proxied`, `scripts/proxy.py` | a seat's CLI through your own CLI API proxy, when `AGENT_TEAM_PROXY_ENV` is set |
+| `bin/proxied`, `scripts/proxy.py` | a seat's CLI through your own CLI API proxy, when the repo's `.env` (or the file `AGENT_TEAM_PROXY_ENV` names) holds it |
 | `bin/lean`, `scripts/lean.py` | a seat's CLI started lean: the team plugin, Linear and the repo's own files alone (see Lean seats) |
 | `scripts/board.py` | the board: watch, add, import-epic, scope, take, note, put, drop, block, done, reopen, ran, norun, hold, release, answer, wrong, round, handoff, left, comment, comments, outcome, regression, backfill, grade, finding, ruling, reassign, size, ready, show, cards, render, recover |
 | `scripts/review.py` | the one local review of a ticket's diff before its first push (built-in Sonnet with only Read, Grep and Glob and no MCP server, outside the team's hooks; or the run's `review_command` or `review_commands`) |

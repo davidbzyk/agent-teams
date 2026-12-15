@@ -395,7 +395,7 @@ def test_a_team_starts_every_seat_lean_inside_the_proxy(seat, proxy, monkeypatch
     got = json.loads(out.stdout)
     assert got["argv"][:2] == ["-c", 'model_provider="agent-team-proxy"']  # the proxy found codex past bin/lean
     assert got["env"]["CODEX_HOME"] == str(seat["mine"] / ".codex")
-    monkeypatch.delenv("AGENT_TEAM_PROXY_ENV")
+    monkeypatch.setenv("AGENT_TEAM_PROXY_ENV", str(seat["tmp"] / "no-proxy.env"))
     assert orchestra.seat_command("claude", "r", "agent1") == f"{PLUGIN / 'bin/lean'} claude --name r-agent1"
 
 
