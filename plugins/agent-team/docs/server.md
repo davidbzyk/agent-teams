@@ -120,11 +120,7 @@ AGENT_TEAM_SERVER_LINEUP=$PWD/lineups/server-b-neon.json launch/server ~/Project
 AGENT_TEAM_SERVER_LINEUP=~/Projects/agent-teams/plugins/agent-team/lineups/server-b-neon.json launch/server-from-mac --directory ~/Projects/datasets-repo
 ```
 
-`agy` has no `/agent-team:start-backlog` (the plugin's [README](../README.md) says why), so give the orchestrator the command's file as its first message, with `<plugin>` as the plugin folder's absolute path on the server:
-
-```
-Read <plugin>/commands/start-backlog.md and follow it as the orchestrator. <plugin> is the plugin folder. My message: <what you would give /agent-team:start-backlog>
-```
+In `agy` the command is `/agent-team:agent-team-cmd-start-backlog`: every `agy` seat gets the plugin installed in its own home (the plugin's [README](../README.md) says how).
 
 The `neon` seat is also a seat of the team (`agent9`), as on server B.
 
@@ -140,6 +136,8 @@ In the orchestrator seat:
 /agent-team:start-backlog <owner>/<repo>#123
 /agent-team:start-backlog 123                                    # needs handoff_repo in the run's team.toml
 ```
+
+In an `agy` orchestrator, the same arguments go after `/agent-team:agent-team-cmd-start-backlog`.
 
 The command shows the seats, the tickets carried over from earlier runs, what each seat last worked on and the orchestrator's notes, then takes the issue or the brief as the run's work. The brief is `templates/team-run/brief.md`, filled in for the run. It holds the seats' rules and no work; a lineup's `templates` folder replaces it with your own, which can name the work.
 

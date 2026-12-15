@@ -170,6 +170,31 @@ def test_every_cli_that_reads_agents_skills_gets_the_team_plugins_skills_as_a_re
     assert not os.path.lexists(found / "own-skill") and not os.path.lexists(gone)
 
 
+def test_agy_gets_the_team_plugin_installed_as_its_own_in_the_seats_home_without_its_converted_hooks(seat):
+    # agy's `plugin install` copies the plugin into $HOME/.gemini/config/plugins/<name>, hooks.json among it
+    calls = seat["tmp"] / "agy-calls"
+    (seat["tmp"] / "bin/agy").write_text(f"""#!{sys.executable}
+import json, os, pathlib, sys
+if sys.argv[1:3] == ["plugin", "install"]:
+    with open({str(calls)!r}, "a") as f:
+        f.write(json.dumps({{"argv": sys.argv[1:], "home": os.environ["HOME"]}}) + "\\n")
+    to = pathlib.Path(os.environ["HOME"], ".gemini/config/plugins/agent-team")
+    to.mkdir(parents=True, exist_ok=True)
+    (to / "hooks.json").write_text("{{}}")
+    (to / "plugin.json").write_text("{{}}")
+else:
+    print(json.dumps({{"argv": sys.argv[1:], "env": {{}}}}))
+""")
+    got, _ = started(seat, "agy", "--model", "m")
+    assert got["argv"] == ["--model", "m"]
+    mine = seat["mine"] / "agy"
+    assert [json.loads(line) for line in calls.read_text().splitlines()] == [
+        {"argv": ["plugin", "install", str(PLUGIN)], "home": str(mine)}]  # fmt: skip
+    plugin = mine / ".gemini/config/plugins/agent-team"
+    assert (plugin / "plugin.json").is_file() and not (plugin / "hooks.json").exists()
+    assert not (seat["home"] / ".gemini/config/plugins").exists()  # yours as it was
+
+
 def test_an_agy_mirror_whose_agents_folder_links_to_yours_leaves_your_skills_as_they_are(seat):
     (seat["mine"] / "agy").mkdir(parents=True)
     (seat["mine"] / "agy/.agents").symlink_to(seat["home"] / ".agents")
@@ -408,3 +433,15 @@ def test_the_save_finds_your_logs_from_a_seat_whose_home_is_not_yours(seat, monk
     monkeypatch.setenv("TEAM_OWNER_HOME", str(seat["home"]))
     s = {"transcript": str(seat["mine"] / "agy" / log.relative_to(seat["home"])), "session_id": "dddd"}
     assert ending.log_of(s, seat["run"]) == (seat["home"].resolve(), log.relative_to(seat["home"]))
+
+
+def test_an_agy_seat_whose_plugin_install_fails_starts_and_says_what_agy_said(seat):
+    (seat["tmp"] / "bin/agy").write_text(f"""#!{sys.executable}
+import json, sys
+if sys.argv[1:3] == ["plugin", "install"]:
+    sys.exit("plugin.json: no such plugin")
+print(json.dumps({{"argv": sys.argv[1:], "env": {{}}}}))
+""")
+    got, err = started(seat, "agy", "--model", "m")
+    assert got["argv"] == ["--model", "m"]
+    assert "your own setup" in err and "plugin.json: no such plugin" in err

@@ -178,8 +178,8 @@ def codex(argv: list[str], at: int, env: dict[str, str], home: Path) -> None:
 
 def agy(argv: list[str], at: int, env: dict[str, str], home: Path) -> None:
     """agy has no flag or variable for its config folder either: its HOME (seat_home) holds .gemini too,
-    with a link to your antigravity-cli folder (login, Linear sign-in, settings, session logs) and
-    Linear alone."""
+    with a link to your antigravity-cli folder (login, Linear sign-in, settings, session logs), Linear
+    alone and the team plugin installed as agy's own."""
     owner, gemini = owner_home(), seat_home(env, home, "agy", (".gemini",)) / ".gemini"
     (gemini / "config").mkdir(parents=True, exist_ok=True)
     # made if agy never ran as you, as agy makes it: its session logs are found there (ending.log_of)
@@ -187,6 +187,11 @@ def agy(argv: list[str], at: int, env: dict[str, str], home: Path) -> None:
     link(gemini / "antigravity-cli", owner / ".gemini" / "antigravity-cli")
     mcp = {"mcpServers": {"linear": {"serverUrl": LINEAR}}}
     proxy.put(gemini / "config" / "mcp_config.json", json.dumps(mcp) + "\n")
+    # the team plugin installed as agy's own, as a Rex lane's image installs it: its skills and its commands
+    # (as skills) in agy's menu. A copy, so made again at each start. Not the hooks agy converts from Claude's:
+    # the seat's command gives it its own (orchestra.guarded)
+    subprocess.run([argv[at], "plugin", "install", str(PLUGIN)], env=env, capture_output=True, timeout=120, check=True)
+    (gemini / "config" / "plugins" / NAME / "hooks.json").unlink(missing_ok=True)
 
 
 GROK = f"""[cli]
@@ -279,8 +284,11 @@ def main(argv: list[str]) -> None:
     else:
         try:  # a seat whose home cannot be made still starts, as it is
             why = ROUTES[Path(cmd[at]).name](cmd, at, env, home)
-        except OSError as e:
+        except (OSError, subprocess.SubprocessError) as e:  # agy's plugin install among them
             why = f"its home could not be made: {e}"
+            said = getattr(e, "stderr", None)  # what agy said, when its plugin install failed
+            if said:
+                why += f": {said.decode(errors='replace').strip()}"
     print(f"lean: {'your own setup: ' + why if why else 'the team plugin and Linear alone'}", file=sys.stderr)
     if why:
         cmd, env = list(argv), dict(os.environ)
