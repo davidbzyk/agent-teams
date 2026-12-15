@@ -26,7 +26,7 @@ def settings(path: Path) -> dict[str, str] | None:
     """{"address", "key"} from the file, or None when either is missing."""
     try:
         text = path.read_text()
-    except OSError:
+    except (OSError, ValueError):  # a file that is not text holds no proxy either
         return None
     found = {}
     for line in text.splitlines():
@@ -38,15 +38,28 @@ def settings(path: Path) -> dict[str, str] | None:
     return {"address": found["LANE_PROXY"].rstrip("/"), "key": found["LANE_PROXY_KEY"]}
 
 
-# The repo's own .env, gitignored
-OURS = Path(__file__).resolve().parents[3] / ".env"
+def ours() -> Path:
+    """The repo's own .env, gitignored: the checkout these scripts are in, or, when Claude Code runs them
+    from its plugin cache (<plugins>/cache/<marketplace>/<plugin>/<version>), the marketplace's checkout,
+    which its known_marketplaces.json names."""
+    here = Path(__file__).resolve().parents[3]
+    if here.parent.name == "cache":
+        try:
+            known = json.loads((here.parent.parent / "known_marketplaces.json").read_text())
+            return Path(known[here.name]["installLocation"]) / ".env"
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+    return here / ".env"
+
+
+OURS = ours()
 
 
 def setting(env) -> Path | None:
     """The file holding your proxy's address and key (the one AGENT_TEAM_PROXY_ENV names, else the
     repo's .env), or None when it holds none."""
     named = env.get("AGENT_TEAM_PROXY_ENV")
-    path = Path(named).expanduser() if named else OURS
+    path = Path(named).expanduser().absolute() if named else OURS  # named in seats that start elsewhere
     return path if settings(path) else None
 
 

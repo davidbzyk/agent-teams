@@ -4,6 +4,8 @@ own login when the proxy is not set up or does not answer."""
 import http.server
 import json
 import os
+import runpy
+import shutil
 import subprocess
 import sys
 import threading
@@ -226,3 +228,24 @@ def test_a_seats_command_carries_the_setting_to_a_shell_that_lacks_it(seat, prox
     out = subprocess.run(["/bin/sh", "-c", line], cwd=seat["work"], env=seat["env"],
                          capture_output=True, text=True, check=True)  # fmt: skip
     assert json.loads(out.stdout)["env"]["ANTHROPIC_BASE_URL"] == proxy
+
+
+def test_the_plugin_claude_code_installed_reads_the_env_of_the_marketplaces_checkout(tmp_path):
+    # Claude Code runs an installed plugin from <plugins>/cache/<marketplace>/<plugin>/<version>
+    clone, scripts = tmp_path / "clone", tmp_path / "plugins/cache/teams/agent-team/1.0.0/scripts"
+    scripts.mkdir(parents=True)
+    shutil.copy(PLUGIN / "scripts/proxy.py", scripts / "proxy.py")
+    (tmp_path / "plugins/known_marketplaces.json").write_text(json.dumps(
+        {"teams": {"source": {"source": "directory", "path": str(clone)}, "installLocation": str(clone)}}))  # fmt: skip
+    assert runpy.run_path(str(scripts / "proxy.py"))["OURS"] == clone / ".env"
+
+
+def test_a_proxy_file_named_by_a_relative_path_is_named_to_the_seats_by_its_full_path(tmp_path, monkeypatch):
+    (tmp_path / "proxy.env").write_text("LANE_PROXY=http://proxy.example\nLANE_PROXY_KEY=k\n")
+    monkeypatch.chdir(tmp_path)  # the launcher's folder: the seats start in the repo's
+    assert orchestra.proxy.setting({"AGENT_TEAM_PROXY_ENV": "proxy.env"}) == tmp_path / "proxy.env"
+
+
+def test_a_proxy_file_that_is_not_text_holds_no_proxy(tmp_path):
+    (tmp_path / "proxy.env").write_bytes(b"LANE_PROXY=\xff\xfe\n")
+    assert orchestra.proxy.setting({"AGENT_TEAM_PROXY_ENV": str(tmp_path / "proxy.env")}) is None
