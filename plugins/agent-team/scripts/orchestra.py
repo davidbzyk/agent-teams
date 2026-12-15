@@ -559,7 +559,9 @@ def proxied(command: str) -> str:
     found = proxy.setting(os.environ)
     if found is None:
         return command
-    # named in the command: the terminal's shell the seat starts in need not have your launcher's env
+    # named in the command: the terminal's shell the seat starts in need not have your launcher's env. With
+    # up --ssh the host keeps the checkout at this same path, so the file named is its own, and its bin/proxied
+    # starts the seat on its own login when that file holds no proxy
     wrapper = shlex.quote(str(Path(__file__).resolve().parents[1] / "bin" / "proxied"))
     return f"env AGENT_TEAM_PROXY_ENV={shlex.quote(str(found))} {wrapper} {command}"
 
