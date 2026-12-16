@@ -1,0 +1,61 @@
+# How this team runs, for trace-to-skill: taking in a team's saved runs, and team (MAC) evals that
+# run the team in containers through the team harness. The format is trace-to-skill's
+# docs/team-plugins.md; check it with `python -m trace_to_skill.se_manifest se.toml`.
+# Every line copies what a team run does: seats read from lineups/mac-roster.json, how each CLI
+# loads the plugin from scripts/orchestra.py (guarded) and scripts/lean.py, and how a run is saved
+# from scripts/ending.py.
+schema = 2
+
+[team]
+lead = "orchestrator"
+# The seats are lineups/mac-roster.json's orchestrator and seats (agent1 on, in its order), read
+# into members at intake, so a change to the roster reaches evals with nothing copied here.
+roster = "{plugin}/lineups/mac-roster.json"
+
+[team.bus]
+# Every seat replies with `team send orchestrator "<line>"` (skills/orchestrator/orchestra), which
+# types the line into the seat's terminal as a cmux agent message (scripts/team.py send).
+send = 'team send {to} "{text}" --from {from}'
+arrives = "typed"
+
+# How each CLI loads the plugin. setup runs in the seat from {plugin}, with only the team's hub
+# reachable; wrap goes in front of the seat's command and args right after its program word.
+
+[team.load.claude]
+# Claude Code loads the plugin itself (lean.py claude).
+args = ["--plugin-dir", "{plugin}"]
+
+[team.load.codex]
+# Codex reads the team's skills from ~/.agents/skills (lean.py seat_home), and hooks/codex adds the
+# team's hooks to its command line, trusted (orchestra.py guarded); the repo is a trusted project
+# (lean.py codex).
+setup = 'mkdir -p "$HOME/.agents/skills" && for s in "{plugin}"/skills/*/SKILL.md "{plugin}"/skills/*/*/SKILL.md; do [ -e "$s" ] || continue; ln -sfn "${s%/SKILL.md}" "$HOME/.agents/skills/" || exit 1; done'
+wrap = ["{plugin}/hooks/codex"]
+args = ["-c", 'projects={"{workdir}"={trust_level="trusted"}}']
+
+[team.load.agy]
+# Antigravity installs the plugin as its own, each command a skill, without the hooks it converts
+# from Claude's; its own hooks come from hooks/antigravity (lean.py agy, orchestra.py guarded).
+setup = 'agy plugin install "{plugin}" && rm -f "$HOME/.gemini/config/plugins/agent-team/hooks.json"'
+args = ["--add-dir", "{plugin}/hooks/antigravity"]
+
+[team.load.cursor-agent]
+# The roster's cursor-agent is Grok's unified build started by its Cursor name, not Cursor's own CLI,
+# so the name alone would install the wrong program. Grok reads the team's skills from
+# ~/.agents/skills and loads the plugin from its home's plugins/, enabled by name (lean.py grok).
+install = 'curl -fsSL https://x.ai/cli/unified/install.sh -o /tmp/i && bash /tmp/i 2.0.21 && rm /tmp/i && mkdir -p "$HOME/.local/bin" && ln -sf "$HOME/.grok/bin/agent-host" "$HOME/.local/bin/cursor-agent"'
+setup = 'mkdir -p "$HOME/.agents/skills" "$HOME/.grok/plugins" && for s in "{plugin}"/skills/*/SKILL.md "{plugin}"/skills/*/*/SKILL.md; do [ -e "$s" ] || continue; ln -sfn "${s%/SKILL.md}" "$HOME/.agents/skills/" || exit 1; done && ln -sfn "{plugin}" "$HOME/.grok/plugins/agent-team" && printf "\n[plugins]\nenabled = [\"agent-team\"]\n" >> "$HOME/.grok/config.toml"'
+
+[team.load.pi]
+# Pi reads the team's skills from ~/.agents/skills (lean.py seat_home); -e loads the team's hooks
+# right after the program word, since Pi takes everything after a `--` as the prompt (orchestra.py guarded).
+setup = 'mkdir -p "$HOME/.agents/skills" && for s in "{plugin}"/skills/*/SKILL.md "{plugin}"/skills/*/*/SKILL.md; do [ -e "$s" ] || continue; ln -sfn "${s%/SKILL.md}" "$HOME/.agents/skills/" || exit 1; done'
+args = ["-e", "{plugin}/hooks/pi.ts"]
+
+[runs]
+# `team end` saves each run as <team>/<YYYY-MM-DD-HHMMSS>-<id>/ under AGENT_TEAM_SAVED (default
+# ~/.local/share/agent-team-runs), with DONE written last, so DONE marks it finished. Each CLI's
+# sessions are copied at their path under $HOME (scripts/ending.py LOGS).
+layout = "{lane}/{run}"
+done = "DONE"
+logs = [".claude/projects", ".codex/sessions", ".gemini/antigravity-cli/brain", ".grok/sessions", ".grok/agent-host", ".pi/agent/sessions"]

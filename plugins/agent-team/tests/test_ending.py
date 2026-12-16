@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import time
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -153,6 +154,22 @@ def test_end_saves_only_the_runs_sessions_as_a_lane_run_and_closes_the_workspace
     assert seats["agent1"]["sessions"] == [] and info["started_at"]
     assert "run/sessions.jsonl" in got  # the run folder came too
     assert not list((tmp_path / "saved").glob(".unchecked-*"))
+
+
+def test_a_saved_run_is_one_the_plugins_se_toml_reads_whole(home, run, tmp_path):
+    """trace-to-skill finds a team's saved runs by se.toml's [runs] alone: its layout, its done file and
+    its log folders name what team end writes, or no run of it is read."""
+    runs = tomllib.loads((Path(__file__).resolve().parents[1] / "se.toml").read_text())["runs"]
+    assert team.main(["--run", str(run), "end"]) == 0
+    (meta,) = saved_runs(tmp_path)
+    saved = meta.parent
+    assert runs["layout"] == "{lane}/{run}" and saved.parent.parent == tmp_path / "saved"
+    assert (saved / runs["done"]).is_file()
+    logs = [saved / folder for folder in runs["logs"]]
+    clis = [p for p in saved.rglob("*") if p.is_file() and p.relative_to(saved).parts[0] in (".claude", ".codex", ".gemini", ".grok", ".pi")]
+    assert len(clis) > 4 and [p for p in clis if not any(p.is_relative_to(f) for f in logs)] == []
+    # every session folder a save can copy into, not only those this run's seats wrote to
+    assert [p for p in ending.LOGS if not any(p.is_relative_to(f) for f in map(Path, runs["logs"]))] == []
 
 
 def tmux_team(run, tmp_path, monkeypatch, lane1_run, targets=("orchestrator", "lane1"), panes_fail=False, no_server=False):
