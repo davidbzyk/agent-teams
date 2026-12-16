@@ -120,7 +120,7 @@ The Neon seat on the roster is also a seat of this team (`agent9`); leave it out
 
 ### A Mac team with an Astra orchestrator (MacD)
 
-`lineups/mac-d.json` is a fourth Mac team: the same roster, with its `astra` seat (GPT-6.3 Astra on `codex`, at high effort) as the orchestrator, by the lineup's `"orchestrator": "astra"`. It has its own `Mac D` workspace, database (`agent_team_d`) and board on `http://127.0.0.1:8793/`. The other Mac teams leave the `astra` seat out with `"without": ["astra"]`. Start it as MacC, with `lineups/mac-d.json`:
+`lineups/mac-d.json` is a fourth Mac team: the same roster, with its `astra` seat (GPT-6.3 Astra on `codex`, at high effort) as the orchestrator, by the lineup's `"orchestrator": "astra"`. It has its own `Mac D` workspace, database (`agent_team_d`) and board on `http://127.0.0.1:8793/`. Start it as MacC, with `lineups/mac-d.json`:
 
 ```
 AGENT_TEAM_MAC_LINEUP=lineups/mac-d.json launch/mac --setup-db                     # once: its database

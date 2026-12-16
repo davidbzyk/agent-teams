@@ -31,6 +31,8 @@ You get the `Issue Lanes` workspace: `orchestrator`, `lane1` to `lane10`, `watch
 
 or a master-list issue URL, or `pick up where we left off`. `/issue-lanes:start-lanes` is the same command.
 
+The Codex seat on XHIGH and HIGH is GPT-6.3 Astra at high effort (`lane4` here, the `astra` tab in alert triage), where GPT-6.2 Sol sat before. A running seat keeps the model it was started with until `--fresh` restarts it. An alert-triage team started before the change runs Sol in a tab named `sol`, which the new lineup no longer lists, so `--fresh` leaves it running: close it with `cmux local-tmux close triage-sol`.
+
 Requirements: macOS with cmux, `tmux`, `python3` 3.14 or newer, `gh` logged in, and the CLIs in `lineups/lanes-roster.json` (`claude`, `codex`, `agy`, `cursor-agent`, `pi`). Postgres is needed while the lineup has a `store` (it does by default); without one the record stays in the run folder's files. The roster starts the CLIs with their permission prompts off (`claude --dangerously-skip-permissions`, `codex --dangerously-bypass-approvals-and-sandbox`, `agy --dangerously-skip-permissions`, `cursor-agent --yolo`). Each seat's `command` is yours to edit, and the lanes run with your own credentials in the repo you give them. Changing models and restarting seats work as in [agent-team's README](../agent-team/README.md#lineups-and-rosters).
 
 ## Runs and the board
