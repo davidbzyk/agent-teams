@@ -33,7 +33,7 @@ asks for a handoff or a restart. Each time it writes the issue, it keeps the sam
 `team issue <link>` with the text on stdin. Its text is `board handoff` with no ticket, plus the user's rulings, and it
 replaces the issue's description, except the list of held and planning items the board never had (on
 GitHub they live only there): that list stays as it is. Each worked tracker issue gets its one handoff comment in the
-same step. A seat that hands off after it was written is added to it in that same turn.
+same step. Check it: list each worked issue's comments before `team done`. A seat that hands off after it was written is added to it in that same turn.
 
 **The teardown list is yours.** Check it before you clear a seat and before you say "done" or "restart".
 
@@ -62,6 +62,8 @@ or not built. One written only when the user asks is a deduction on your own car
    "What went wrong" from `board handoff`, with each seat's checker mistakes by kind. Each QA result is
    the seat's last `board handoff` line for that ticket, quoted. Each round count is the `outcome`
    row's `rounds`. None comes from memory.
+   In "Pick up here", quote permissions in the person’s words and preserve their exact scope.
+   A one-time permission never carries over to another PR, commit or run.
 8. **Where the repo ended.** Once `board left` names nothing, run `team commits end` and put its `start`
    and `end` lines at the top of "Pick up here" in its last update, then keep that text with
    `team issue <link>`. A run of the work is `start.checkout.sha` to `end.remote.sha`.

@@ -755,6 +755,32 @@ def test_seat_goes_before_or_after_the_subcommand(run):
     assert tickets(run)["T1"]["seat"] == "agent1"
 
 
+READS = [
+    ["show"],
+    ["show", "T1", "--json"],
+    ["cards", "--json"],
+    ["comments", "T1", "--json"],
+    ["ready", "7", "--repo", "o/r"],
+    ["size", "T1", "--lines", "40"],
+]
+
+
+@pytest.mark.parametrize("verb", READS, ids=lambda v: " ".join(v))
+def test_a_read_command_takes_seat_before_or_after_the_verb(verb):
+    def seat(argv: list[str]) -> str | None:
+        return board.build_parser().parse_args(argv).seat
+
+    assert seat(["--seat", "S", *verb]) == "S"  # before the verb, none after it
+    assert seat([verb[0], "--seat", "S", *verb[1:]]) == "S"  # right after the verb
+    assert seat([*verb, "--seat", "S"]) == "S"  # after the positional and its options
+    assert seat(["--seat", "X", *verb, "--seat", "S"]) == "S"
+
+
+def test_handoff_seat_still_names_whose_history(run):
+    args = board.build_parser().parse_args(["--seat", "agent1", "handoff", "--seat", "agent3"])
+    assert args.of == "agent3" and args.seat == "agent1"
+
+
 def test_a_torn_last_line_never_swallows_the_next_event(run, capsys):
     b(run, "add", "first", "--seat", "user")
     with (run / "tickets.jsonl").open("a") as f:

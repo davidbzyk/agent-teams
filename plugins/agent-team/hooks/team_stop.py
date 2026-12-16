@@ -9,6 +9,9 @@ a ticket in review still runs, or it has not answered a mistake; the same list k
 not at every stop. A held seat may always stop. Checks on a ticket with an open `board block` are
 the orchestrator's ruling, not the seat's work.
 
+The orchestrator it keeps going, the same once per list, while the board shows live seats free beside
+ready tickets (its free-seats line), unless the orchestrator is held.
+
 With --failure (the StopFailure hook: a turn ended on an account, auth or API error) it tells the
 orchestrator which seat stopped and why, and never keeps the seat going. A message that does not land
 is left on the board, and the minder sends it again until it does.
@@ -131,6 +134,15 @@ def unfinished(run: Path, seat: str) -> str | None:
     return "; ".join(todo) or None
 
 
+def idle(run: Path) -> str | None:
+    """The board's free-seats line ("agent2, agent3 free, 2 tickets ready"); None when there is none
+    or the orchestrator is held."""
+    events = board.read_events(run)[0]
+    if "orchestrator" in board.holds_now(run, events):
+        return None
+    return next((text for kind, text, _ in board.alerts(board.board_view(run, events)) if kind == "free"), None)
+
+
 def main() -> int:
     run, seat = os.environ.get("TEAM_RUN"), os.environ.get("TEAM_SEAT")
     if "--failure" in sys.argv[1:]:
@@ -140,12 +152,12 @@ def main() -> int:
         return 0
     os.environ.setdefault("BOARD_LOCK_WAIT", "10")  # inside the hook's own time limit
     check(Path(run), seat, call)
-    if call.again or seat == "orchestrator":
+    if call.again:
         return 0
     signal.signal(signal.SIGALRM, late)
     signal.setitimer(signal.ITIMER_REAL, LIMIT)
     try:
-        todo = unfinished(Path(run), seat)
+        todo = idle(Path(run)) if seat == "orchestrator" else unfinished(Path(run), seat)
     except (board.BoardError, pg.PgError, OSError, ValueError, Late):  # the board or GitHub cannot be read
         return 0
     finally:
@@ -164,6 +176,12 @@ def main() -> int:
         last.write_text(todo)
     except OSError:
         pass
+    if seat == "orchestrator":
+        return calls.keep_going(
+            call,
+            f"Not finished: {todo}. Give each free seat a ticket with `team assign`, split a piece a free seat's"
+            " rung can take, or `board block` each ready ticket with why no free seat can take it. Then stop.",
+        )
     return calls.keep_going(call, f"Not finished: {todo}. Do it now. If you are waiting for an answer, say whose, and stop.")
 
 

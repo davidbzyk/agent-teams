@@ -432,12 +432,13 @@ def ready_github(
     mergeable: str = "MERGEABLE",
     merges_into: str = "main",
     contexts: list | None = None,
+    decision: str | None = None,
 ) -> list:
     """Serve READY_QUERY the way GitHub does, two of each list (threads, reviews, comments, check
     suites) a page, each paged by its own cursor, and the suites of an older commit from `past`
     ({oid: suites}; a commit not in it reads as null). By default one bot has reviewed the head.
     With `then_head`, a push lands after the first read and every later one sees that head. The
-    PR merges into `merges_into`, and GitHub says `mergeable` about it."""
+    PR merges into `merges_into`, and GitHub says `mergeable` about it and `decision` of its reviews."""
     calls = []
     if reviews is None:
         reviews = [{"author": BOT, "commit": {"oid": "abc123"}}]
@@ -465,6 +466,7 @@ def ready_github(
             "headRefOid": head,
             "baseRefName": merges_into,
             "mergeable": mergeable,
+            "reviewDecision": decision,
             "commits": {"nodes": [{"commit": commit}]},
             "reviews": page(reviews, "reviews"),
             "comments": page(comments or [], "comments"),
@@ -1002,7 +1004,7 @@ def test_ready_without_repeats_and_says_when_a_bot_left_no_comment(run, monkeypa
 def test_ready_refuses_a_without_that_names_no_bot_on_the_pr(run, monkeypatch, capsys):
     ready_github(monkeypatch, [], "SUCCESS", "SUCCESS")
     assert b(run, "ready", "7", "--without", "typo-bot") == 1
-    assert "--without typo-bot: not a bot that reviewed or commented on PR 7 (those that did: review-bot)" in capsys.readouterr().err  # fmt: skip
+    assert "--without typo-bot: not a bot that reviewed, commented or is pending on PR 7 (those that did: review-bot)" in capsys.readouterr().err  # fmt: skip
 
 
 def test_ready_without_does_not_skip_that_bots_open_threads(run, monkeypatch, capsys):
@@ -1266,3 +1268,45 @@ def test_closing_a_ticket_that_is_not_qa_is_unchanged(run):
     b(run, "add", "notes", "--class", "research", "--seat", "orchestrator")
     b(run, "take", "T1", "--seat", "agent3")
     assert b(run, "done", "T1", "--seat", "orchestrator") == 0
+
+
+MERGE = "gh pr merge 7 --repo o/r --squash --match-head-commit abc123"
+
+
+@pytest.mark.parametrize("decision", ["REVIEW_REQUIRED", "APPROVED", None])
+def test_ready_prints_an_admin_merge_when_the_branch_rule_needs_an_approval(run, monkeypatch, capsys, decision):
+    ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", decision=decision)
+    assert b(run, "ready", "7") == 0 and passed(run)
+    out = capsys.readouterr().out
+    assert f"merge it with: {MERGE}\n" in out
+    needs = decision == "REVIEW_REQUIRED"
+    assert ("approval: GitHub's branch rule needs an approving review" in out) is needs
+    assert (f"merge it with: {MERGE} --admin\n" in out) is needs
+
+
+def test_the_merge_guard_takes_the_admin_line_only_at_the_head_that_passed(run, monkeypatch):
+    sys.path.insert(0, str(SCRIPTS.parent / "hooks"))
+    import team_guard
+
+    ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", decision="REVIEW_REQUIRED")
+    assert b(run, "ready", "7") == 0
+    assert team_guard.not_ready(run, f"{MERGE} --admin") is None
+    assert "has not passed `board ready`" in team_guard.not_ready(run, f"{MERGE.replace('abc123', 'fff999')} --admin")
+
+
+def test_ready_without_names_a_bot_whose_review_check_is_only_queued(run, monkeypatch, capsys):
+    queued = suite(None, None, app="github-actions", runs=(check_run("QUEUED", None),))
+    ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", suites=[suite(1), queued])  # it never commented
+    assert b(run, "ready", "7") == 1
+    assert "github-actions review is queued" in capsys.readouterr().err
+    assert b(run, "ready", "7", "--without", "github-actions") == 0
+    assert "not waited on: github-actions, no comment" in capsys.readouterr().out
+    assert b(run, "ready", "7", "--without", "typo-bot") == 1
+    assert "--without typo-bot: not a bot" in capsys.readouterr().err
+
+
+def test_ready_without_a_queued_bot_still_counts_its_threads(run, monkeypatch, capsys):
+    queued = suite(None, None, app="github-actions", runs=(check_run("QUEUED", None),))
+    ready_github(monkeypatch, [False], "SUCCESS", "SUCCESS", suites=[suite(1), queued])
+    assert b(run, "ready", "7", "--without", "github-actions") == 1
+    assert "1 review thread open" in capsys.readouterr().err

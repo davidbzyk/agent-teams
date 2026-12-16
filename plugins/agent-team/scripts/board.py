@@ -2741,7 +2741,7 @@ READY_QUERY = (  # one line: gh passes it as a field
     " $comments: String, $suites: String, $contexts: String) {"
     " repository(owner: $owner, name: $name) { nameWithOwner"
     " defaultBranchRef { name target { ... on Commit { oid statusCheckRollup { state } } } }"
-    " pullRequest(number: $number) { number state headRefOid baseRefName mergeable"
+    " pullRequest(number: $number) { number state headRefOid baseRefName mergeable reviewDecision"
     " commits(last: 1) { nodes { commit { oid statusCheckRollup { state"
     " contexts(first: 100, after: $contexts) { nodes { __typename"
     " ... on CheckRun { name status conclusion checkSuite { workflowRun { workflow { name } } } }"
@@ -3150,15 +3150,16 @@ def cmd_ready(run: Path, args: argparse.Namespace) -> int:
         for n in p[k]["nodes"]
         if (a := n.get("author") or {}).get("__typename") == "Bot"
     }
-    unknown = sorted(set(args.without) - bots)
+    pending, declined = unreviewed(ready_suites(p, here, names), lambda oid: commit_suites(oid, cwd, repo))
+    pending, named = codex_pending(pending, p)
+    waiting = {w.split(" ")[0] for w in pending}  # a bot whose review check is still queued or running
+    unknown = sorted(set(args.without) - bots - waiting)
     if unknown:
         raise Refused(
-            f"--without {', '.join(unknown)}: not a bot that reviewed or commented on PR {args.pr}"
+            f"--without {', '.join(unknown)}: not a bot that reviewed, commented or is pending on PR {args.pr}"
             f" (those that did: {', '.join(sorted(bots)) or 'none'})"
         )
     print(f"PR {args.pr} ({p['state'].lower()}), head {p['headRefOid']}")
-    pending, declined = unreviewed(ready_suites(p, here, names), lambda oid: commit_suites(oid, cwd, repo))
-    pending, named = codex_pending(pending, p)
     blocked_checks, named_checks = ready_checks(tip, here, names)
     named += named_checks
     pending = [w for w in pending if w.split(" ")[0] not in args.without]
@@ -3205,7 +3206,11 @@ def cmd_ready(run: Path, args: argparse.Namespace) -> int:
     if nots:
         raise Refused(why)
     print(f"PR {args.pr} is ready at {p['headRefOid']}")
-    print(f"merge it with: gh pr merge {args.pr} --repo {here} --squash --match-head-commit {p['headRefOid']}")
+    merge = f"gh pr merge {args.pr} --repo {here} --squash --match-head-commit {p['headRefOid']}"
+    print(f"merge it with: {merge}")
+    if p.get("reviewDecision") == "REVIEW_REQUIRED":
+        print("  approval: GitHub's branch rule needs an approving review; with the person's yes for this run, merge with --admin")
+        print(f"merge it with: {merge} --admin")
     return 0
 
 
@@ -4797,7 +4802,7 @@ def build_parser() -> argparse.ArgumentParser:
     c = command("comment", "comment on a ticket (Postgres runs)")
     c.add_argument("id")
     c.add_argument("text", help="the comment, or - to read it from stdin")
-    c = command("comments", "print a ticket's comments (Postgres runs)", seat=False)
+    c = command("comments", "print a ticket's comments (Postgres runs)")
     c.add_argument("id")
     c.add_argument("--json", action="store_true")
     c = command(
@@ -4851,11 +4856,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="the outside PRs an open ticket needs are merged (you checked)",
     )
-    c = command("size", "a ticket's changed lines against team.toml's max_pr_lines", seat=False)
+    c = command("size", "a ticket's changed lines against team.toml's max_pr_lines")
     c.add_argument("id")
     c.add_argument("--base", default="origin/main")
     c.add_argument("--lines", type=int, help="check a planned count instead (Stop 1)")
-    c = command("ready", "the facts a ready claim rests on, read from GitHub", seat=False)
+    c = command("ready", "the facts a ready claim rests on, read from GitHub")
     c.add_argument("pr", type=int)
     c.add_argument("--repo", help="OWNER/NAME (default: the repo of the ticket's worktree)")
     c.add_argument(
@@ -4869,7 +4874,7 @@ def build_parser() -> argparse.ArgumentParser:
         ("show", "print the board, or one ticket"),
         ("cards", "print the report cards"),
     ):
-        c = command(name, help, seat=False)
+        c = command(name, help)
         c.add_argument("--json", action="store_true")
         if name == "show":
             c.add_argument("id", nargs="?", help="one ticket: its fields and every line recorded on it")
