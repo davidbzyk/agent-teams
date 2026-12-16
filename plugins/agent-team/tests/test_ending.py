@@ -168,6 +168,8 @@ def test_a_saved_run_is_one_the_plugins_se_toml_reads_whole(home, run, tmp_path)
     logs = [saved / folder for folder in runs["logs"]]
     clis = [p for p in saved.rglob("*") if p.is_file() and p.relative_to(saved).parts[0] in (".claude", ".codex", ".gemini", ".grok", ".pi")]
     assert len(clis) > 4 and [p for p in clis if not any(p.is_relative_to(f) for f in logs)] == []
+    # every session folder a save can copy into, not only those this run's seats wrote to
+    assert [p for p in ending.LOGS if not any(p.is_relative_to(f) for f in map(Path, runs["logs"]))] == []
 
 
 def tmux_team(run, tmp_path, monkeypatch, lane1_run, targets=("orchestrator", "lane1"), panes_fail=False, no_server=False):
