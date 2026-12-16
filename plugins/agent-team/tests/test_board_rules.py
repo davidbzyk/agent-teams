@@ -502,13 +502,23 @@ def test_ready_matches_configured_repo_case_insensitively_but_not_check_name(run
     assert "checks failure" in capsys.readouterr().err
 
 
-def test_ready_names_unfinished_codex_connector_reviews_without_blocking(run, monkeypatch, capsys):
+def test_ready_blocks_running_codex_connector_review_and_names_failed_review(run, monkeypatch, capsys):
     connector = {**summary(code_review=("abc123", "running"), security_review=("abc123", "failed")),
+                 "author": {"login": "chatgpt-codex-connector", "__typename": "Bot"}}
+    ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", comments=[connector])
+    assert b(run, "ready", "7") == 1
+    out, err = capsys.readouterr()
+    assert "code_review" in err and "security_review" not in err
+    assert "named, not blocking:" in out and "security_review: failed" in out
+
+
+def test_ready_names_failed_codex_connector_reviews_without_blocking(run, monkeypatch, capsys):
+    connector = {**summary(code_review=("abc123", "failed"), security_review=("abc123", "error")),
                  "author": {"login": "chatgpt-codex-connector", "__typename": "Bot"}}
     ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", comments=[connector])
     assert b(run, "ready", "7") == 0
     out = capsys.readouterr().out
-    assert "named, not blocking:" in out and "code_review: running" in out and "security_review: failed" in out
+    assert "code_review: failed" in out and "security_review: error" in out
 
 
 def test_ready_keeps_other_connector_review_types_blocking(run, monkeypatch, capsys):
@@ -517,10 +527,10 @@ def test_ready_keeps_other_connector_review_types_blocking(run, monkeypatch, cap
     ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", comments=[connector])
     assert b(run, "ready", "7") == 1
     out, err = capsys.readouterr()
-    assert "code_review: completed (old)" in out and "other_review" in err
+    assert "code_review" in err and "other_review" in err
 
 
-@pytest.mark.parametrize("status,conclusion,rollup", [("QUEUED", None, "PENDING"), ("COMPLETED", "FAILURE", "FAILURE")])
+@pytest.mark.parametrize("status,conclusion,rollup", [("COMPLETED", "FAILURE", "FAILURE")])
 def test_ready_still_blocks_other_checks_with_a_named_check(run, monkeypatch, capsys, status, conclusion, rollup):
     (run / "team.toml").write_text('nonblocking_checks = ["o/r:Code review"]\n' + TEAM)
     contexts = [workflow_check("Code review", conclusion, status),
@@ -531,7 +541,7 @@ def test_ready_still_blocks_other_checks_with_a_named_check(run, monkeypatch, ca
     assert "named, not blocking: Code review" in out and f"checks {rollup.lower()}" in err
 
 
-def test_ready_names_a_queued_configured_check_but_keeps_other_threads_and_reviews(run, monkeypatch, capsys):
+def test_ready_blocks_a_queued_configured_check_and_other_threads_and_reviews(run, monkeypatch, capsys):
     (run / "team.toml").write_text('nonblocking_checks = ["o/r:Code review"]\n' + TEAM)
     queued = workflow_check("Code review", None, "IN_PROGRESS")
     running = suite(1, None, app="github-actions", runs=(check_run("IN_PROGRESS", None),))
@@ -542,9 +552,9 @@ def test_ready_names_a_queued_configured_check_but_keeps_other_threads_and_revie
     ready_github(monkeypatch, [False], "PENDING", "SUCCESS", comments=[connector, other], suites=[running], contexts=[queued])
     assert b(run, "ready", "7") == 1
     out, err = capsys.readouterr()
-    assert "named, not blocking:" in out and "Code review: in_progress" in out
+    assert "named, not blocking:" not in out
     assert "1 review thread open" in err and "second-bot has not finished" in err
-    assert "github-actions review is in_progress" not in err and "checks pending" not in err
+    assert "github-actions review is in_progress" in err and "checks pending" in err
 
 
 def test_ready_pages_contexts_and_does_not_exempt_a_different_repo(run, monkeypatch, capsys):

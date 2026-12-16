@@ -3035,8 +3035,9 @@ def check_name(context: dict[str, Any]) -> str:
 
 
 def nonblocking_check(context: dict[str, Any], repo: str, names: set[str]) -> bool:
-    """Whether this exact repository and check name are listed in the run's settings."""
-    return f"{repo.lower()}:{check_name(context)}" in names
+    """A listed check is nonblocking only after it failed or errored."""
+    failed = (context.get("status") == "COMPLETED" and context.get("conclusion") in ("FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE")) or context.get("state") in ("FAILURE", "ERROR")
+    return failed and f"{repo.lower()}:{check_name(context)}" in names
 
 
 def ready_checks(tip: dict[str, Any], repo: str, names: set[str]) -> tuple[bool, list[str]]:
@@ -3078,7 +3079,7 @@ def ready_suites(pr: dict[str, Any], repo: str, names: set[str]) -> dict[str, An
 
 
 def codex_pending(pending: list[str], pr: dict[str, Any]) -> tuple[list[str], list[str]]:
-    """Name unfinished Codex connector reviews while leaving other review reasons intact."""
+    """Name failed Codex connector reviews at the head; keep unfinished reviews blocking."""
     bot = "chatgpt-codex-connector"
     prefix = f"{bot} has not finished its "
     suffix = " at the head"
@@ -3092,13 +3093,13 @@ def codex_pending(pending: list[str], pr: dict[str, Any]) -> tuple[list[str], li
     for line in pending:
         if line.startswith(prefix) and line.endswith(suffix):
             reviews = line[len(prefix):-len(suffix)].split(", ")
-            exempt = [name for name in reviews if name in ("code_review", "security_review")]
+            exempt = [name for name in reviews if name in ("code_review", "security_review")
+                      and states[name].get("commit_sha") == pr["headRefOid"]
+                      and str(states[name].get("status")).lower() in ("failed", "error", "errored")]
             other = [name for name in reviews if name not in exempt]
             named.extend(f"{bot} {name}: {states[name].get('status')} ({states[name].get('commit_sha')})" for name in exempt)
             if other:
                 keep.append(prefix + ", ".join(other) + suffix)
-        elif any(line.startswith(f"{bot} {name} is ") for name in ("code_review", "security_review")):
-            named.append(line)
         else:
             keep.append(line)
     return keep, named
