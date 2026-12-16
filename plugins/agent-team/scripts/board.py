@@ -2723,7 +2723,7 @@ def suites_part(fields: str = "") -> str:
     return (
         " checkSuites(first: 100, after: $suites) { nodes { conclusion app { slug }"
         " matchingPullRequests(first: 100) { nodes { number } }"
-        " workflowRun { workflow { databaseId } }" + fields + " } pageInfo { hasNextPage endCursor } }"
+        " workflowRun { workflow { databaseId name } }" + fields + " } pageInfo { hasNextPage endCursor } }"
     )
 
 
@@ -2738,11 +2738,14 @@ SUITES_QUERY = (  # one line: gh passes it as a field
 )
 READY_QUERY = (  # one line: gh passes it as a field
     "query($owner: String!, $name: String!, $number: Int!, $threads: String, $reviews: String,"
-    " $comments: String, $suites: String) {"
+    " $comments: String, $suites: String, $contexts: String) {"
     " repository(owner: $owner, name: $name) { nameWithOwner"
     " defaultBranchRef { name target { ... on Commit { oid statusCheckRollup { state } } } }"
     " pullRequest(number: $number) { number state headRefOid baseRefName mergeable"
-    " commits(last: 1) { nodes { commit { oid statusCheckRollup { state }"
+    " commits(last: 1) { nodes { commit { oid statusCheckRollup { state"
+    " contexts(first: 100, after: $contexts) { nodes { __typename"
+    " ... on CheckRun { name status conclusion checkSuite { workflowRun { workflow { name } } } }"
+    " ... on StatusContext { context state } } pageInfo { hasNextPage endCursor } } }"
     + suites_part(RUNS)
     + " } } }"
     " reviews(first: 100, after: $reviews) { nodes { author { login __typename } commit { oid } }"
@@ -2989,6 +2992,7 @@ def whole_pr(
         "reviews": "reviews",
         "comments": "comments",
         "checkSuites": "suites",
+        "contexts": "contexts",
     }
     seen: dict[str, list[dict[str, Any]]] = {k: [] for k in paged}
     cursors: dict[str, str] = {}
@@ -3006,7 +3010,8 @@ def whole_pr(
         nodes = p["commits"]["nodes"]
         tip = nodes[0]["commit"] if nodes else {}  # the suites hang off the PR's last commit
         no_suites = {"nodes": [], "pageInfo": {"hasNextPage": False}}
-        lists = p | {"checkSuites": tip.get("checkSuites") or no_suites}
+        lists = p | {"checkSuites": tip.get("checkSuites") or no_suites,
+                     "contexts": (tip.get("statusCheckRollup") or {}).get("contexts") or no_suites}
         for k in sorted(left):  # a list already read to its end is not counted again
             seen[k] += lists[k]["nodes"]
             info = lists[k]["pageInfo"]
@@ -3015,9 +3020,89 @@ def whole_pr(
             else:
                 left.discard(k)
     p = p | {k: {"nodes": v} for k, v in seen.items()}
+    tip = tip | {"contexts": seen["contexts"]}
     if tip.get("oid") != p["headRefOid"]:  # another commit's suites prove nothing about the head
         p["checkSuites"] = {"nodes": []}
+        tip["contexts"] = []
     return r, p, tip
+
+
+def check_name(context: dict[str, Any]) -> str:
+    """The workflow name for an Actions check, otherwise the check or status name."""
+    suite = context.get("checkSuite") or {}
+    workflow = ((suite.get("workflowRun") or {}).get("workflow") or {}).get("name")
+    return str(workflow or context.get("name") or context.get("context") or "")
+
+
+def nonblocking_check(context: dict[str, Any], repo: str, names: set[str]) -> bool:
+    """A listed check is nonblocking only after it failed or errored."""
+    failed = (context.get("status") == "COMPLETED" and context.get("conclusion") in ("FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE")) or context.get("state") in ("FAILURE", "ERROR")
+    return failed and f"{repo.lower()}:{check_name(context)}" in names
+
+
+def ready_checks(tip: dict[str, Any], repo: str, names: set[str]) -> tuple[bool, list[str]]:
+    """Whether the head rollup blocks after configured checks are named, and their states."""
+    state = rollup(tip)
+    contexts = tip.get("contexts") or []
+    named = []
+    blockers = []
+    for c in contexts:
+        kind = c.get("__typename")
+        if kind == "CheckRun":
+            status = str(c.get("status") or "")
+            result = str(c.get("conclusion") or status).lower()
+            bad = status != "COMPLETED" or c.get("conclusion") not in ("SUCCESS", "NEUTRAL", "SKIPPED")
+        elif kind == "StatusContext":
+            result = str(c.get("state") or "unknown").lower()
+            bad = c.get("state") != "SUCCESS"
+        else:
+            result, bad = "unknown", True
+        if bad and nonblocking_check(c, repo, names):
+            named.append(f"{check_name(c)}: {result}")
+        elif bad:
+            blockers.append(c)
+    # A bad rollup without an identified excluded context must keep its old behavior.
+    blocked = state not in ("SUCCESS", "none") and (not named or bool(blockers))
+    return blocked, named
+
+
+def ready_suites(pr: dict[str, Any], repo: str, names: set[str]) -> dict[str, Any]:
+    """A readiness-only view without configured check runs; the queue keeps the original view."""
+    suites = []
+    for suite in (pr.get("checkSuites") or {}).get("nodes") or []:
+        found = suite.get("checkRuns") or {}
+        check_suite = {"workflowRun": suite.get("workflowRun")}
+        runs = [r for r in found.get("nodes") or []
+                if not nonblocking_check(r | {"checkSuite": check_suite}, repo, names)]
+        suites.append(suite | {"checkRuns": found | {"nodes": runs}})
+    return pr | {"checkSuites": {"nodes": suites}}
+
+
+def codex_pending(pending: list[str], pr: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """Name failed Codex connector reviews at the head; keep unfinished reviews blocking."""
+    bot = "chatgpt-codex-connector"
+    prefix = f"{bot} has not finished its "
+    suffix = " at the head"
+    states = {}
+    for comment in (pr.get("comments") or {}).get("nodes") or []:
+        if (comment.get("author") or {}).get("login") == bot:
+            state = review_state(str(comment.get("body") or ""))
+            if state is not None:
+                states = state
+    keep, named = [], []
+    for line in pending:
+        if line.startswith(prefix) and line.endswith(suffix):
+            reviews = line[len(prefix):-len(suffix)].split(", ")
+            exempt = [name for name in reviews if name in ("code_review", "security_review")
+                      and states[name].get("commit_sha") == pr["headRefOid"]
+                      and str(states[name].get("status")).lower() in ("failed", "error", "errored")]
+            other = [name for name in reviews if name not in exempt]
+            named.extend(f"{bot} {name}: {states[name].get('status')} ({states[name].get('commit_sha')})" for name in exempt)
+            if other:
+                keep.append(prefix + ", ".join(other) + suffix)
+        else:
+            keep.append(line)
+    return keep, named
 
 
 def cmd_ready(run: Path, args: argparse.Namespace) -> int:
@@ -3047,6 +3132,14 @@ def cmd_ready(run: Path, args: argparse.Namespace) -> int:
     if cwd is None and not (repo or os.environ.get("GH_REPO")):
         raise BoardError(f"PR {args.pr}: pass --repo OWNER/NAME or set GH_REPO")
     r, p, tip = whole_pr(args.pr, cwd, repo)
+    here = str(r.get("nameWithOwner") or "").lower()
+    raw_names = team_settings(run).get("nonblocking_checks", [])
+    names = set()
+    if isinstance(raw_names, list):
+        for entry in raw_names:
+            if isinstance(entry, str) and ":" in entry:
+                owner_repo, check = entry.split(":", 1)
+                names.add(f"{owner_repo.lower()}:{check}")
     unresolved = sum(not n["isResolved"] for n in p["reviewThreads"]["nodes"])
     checks = rollup(tip)
     base = r.get("defaultBranchRef") or {}
@@ -3064,7 +3157,10 @@ def cmd_ready(run: Path, args: argparse.Namespace) -> int:
             f" (those that did: {', '.join(sorted(bots)) or 'none'})"
         )
     print(f"PR {args.pr} ({p['state'].lower()}), head {p['headRefOid']}")
-    pending, declined = unreviewed(p, lambda oid: commit_suites(oid, cwd, repo))
+    pending, declined = unreviewed(ready_suites(p, here, names), lambda oid: commit_suites(oid, cwd, repo))
+    pending, named = codex_pending(pending, p)
+    blocked_checks, named_checks = ready_checks(tip, here, names)
+    named += named_checks
     pending = [w for w in pending if w.split(" ")[0] not in args.without]
     if args.without:  # that reason means every bot on the PR only commented, and one is named
         pending = [w for w in pending if w != NO_REVIEWER]
@@ -3072,7 +3168,9 @@ def cmd_ready(run: Path, args: argparse.Namespace) -> int:
     base_ref = p.get("baseRefName") or "its base"
     merges = str(p.get("mergeable") or "UNKNOWN")
     print(f"  unresolved review threads: {unresolved}")
-    print(f"  reviews at the head: {'; '.join(pending) or 'every review bot finished'}")
+    print(f"  reviews at the head: {'; '.join(pending) or ('no other review blockers' if named else 'every review bot finished')}")
+    if named:
+        print(f"  named, not blocking: {'; '.join(named)}")
     if declined:
         print(f"  did not review: {'; '.join(f'{k}: {v}' for k, v in declined.items())}")
     for bot in args.without:  # its open threads still count above
@@ -3094,11 +3192,11 @@ def cmd_ready(run: Path, args: argparse.Namespace) -> int:
         nots.append(f"conflicts with {base_ref}")
     elif p["state"] == "OPEN" and merges != "MERGEABLE":
         nots.append(f"GitHub has not worked out whether it conflicts with {base_ref} yet: run it again")
-    if checks not in ("SUCCESS", "none"):
+    if blocked_checks:
         nots.append(f"checks {checks.lower()}")
     if main_state not in ("SUCCESS", "none"):
         nots.append(f"{base.get('name') or 'the default branch'} is {main_state.lower()}")
-    here = str(r.get("nameWithOwner") or "").lower() or None  # the repo gh read: PR numbers repeat across repos
+    here = here or None  # the repo gh read: PR numbers repeat across repos
     why = f"PR {args.pr} is not ready: {'; '.join(nots)}"
     # every check is recorded: the last one at a head is the PR's result there, whatever held its ticket meanwhile
     op, text = ("unready", why) if nots else ("ready", f"PR {args.pr} passed ready")

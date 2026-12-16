@@ -430,6 +430,7 @@ def ready_github(
     then_head: str | None = None,
     mergeable: str = "MERGEABLE",
     merges_into: str = "main",
+    contexts: list | None = None,
 ) -> list:
     """Serve READY_QUERY the way GitHub does, two of each list (threads, reviews, comments, check
     suites) a page, each paged by its own cursor, and the suites of an older commit from `past`
@@ -456,7 +457,7 @@ def ready_github(
             return paged(items, variables.get(cursor))
 
         head = then_head if then_head and len(calls) > 1 else "abc123"
-        commit = {"oid": head if then_head else tip, "statusCheckRollup": {"state": checks}, "checkSuites": page(suites or [], "suites")}  # fmt: skip
+        commit = {"oid": head if then_head else tip, "statusCheckRollup": {"state": checks, "contexts": page(contexts or [], "contexts")}, "checkSuites": page(suites or [], "suites")}  # fmt: skip
         pr = {
             "number": 7,
             "state": "OPEN",
@@ -476,6 +477,101 @@ def ready_github(
 
     monkeypatch.setattr(board, "ready_page", fake)
     return calls
+
+
+def workflow_check(workflow: str, conclusion: str | None, status: str = "COMPLETED") -> dict:
+    """A GitHub Actions check run in the rollup."""
+    return {"__typename": "CheckRun", "name": "review", "status": status, "conclusion": conclusion,
+            "checkSuite": {"workflowRun": {"workflow": {"name": workflow}}}}
+
+
+def test_ready_names_a_configured_check_failure_without_blocking(run, monkeypatch, capsys):
+    (run / "team.toml").write_text('nonblocking_checks = ["o/r:Code review"]\n' + TEAM)
+    ready_github(monkeypatch, [], "FAILURE", "SUCCESS", contexts=[workflow_check("Code review", "FAILURE")])
+    assert b(run, "ready", "7") == 0
+    assert "named, not blocking: Code review" in capsys.readouterr().out
+
+
+def test_ready_matches_configured_repo_case_insensitively_but_not_check_name(run, monkeypatch, capsys):
+    (run / "team.toml").write_text('nonblocking_checks = ["O/R:Code review"]\n' + TEAM)
+    ready_github(monkeypatch, [], "FAILURE", "SUCCESS", contexts=[workflow_check("Code review", "FAILURE")])
+    assert b(run, "ready", "7") == 0
+    capsys.readouterr()
+    ready_github(monkeypatch, [], "FAILURE", "SUCCESS", contexts=[workflow_check("code review", "FAILURE")])
+    assert b(run, "ready", "7") == 1
+    assert "checks failure" in capsys.readouterr().err
+
+
+def test_ready_blocks_running_codex_connector_review_and_names_failed_review(run, monkeypatch, capsys):
+    connector = {**summary(code_review=("abc123", "running"), security_review=("abc123", "failed")),
+                 "author": {"login": "chatgpt-codex-connector", "__typename": "Bot"}}
+    ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", comments=[connector])
+    assert b(run, "ready", "7") == 1
+    out, err = capsys.readouterr()
+    assert "code_review" in err and "security_review" not in err
+    assert "named, not blocking:" in out and "security_review: failed" in out
+
+
+def test_ready_names_failed_codex_connector_reviews_without_blocking(run, monkeypatch, capsys):
+    connector = {**summary(code_review=("abc123", "failed"), security_review=("abc123", "error")),
+                 "author": {"login": "chatgpt-codex-connector", "__typename": "Bot"}}
+    ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", comments=[connector])
+    assert b(run, "ready", "7") == 0
+    out = capsys.readouterr().out
+    assert "code_review: failed" in out and "security_review: error" in out
+
+
+def test_ready_keeps_other_connector_review_types_blocking(run, monkeypatch, capsys):
+    connector = {**summary(code_review=("old", "completed"), other_review=("abc123", "running")),
+                 "author": {"login": "chatgpt-codex-connector", "__typename": "Bot"}}
+    ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", comments=[connector])
+    assert b(run, "ready", "7") == 1
+    out, err = capsys.readouterr()
+    assert "code_review" in err and "other_review" in err
+
+
+@pytest.mark.parametrize("status,conclusion,rollup", [("COMPLETED", "FAILURE", "FAILURE")])
+def test_ready_still_blocks_other_checks_with_a_named_check(run, monkeypatch, capsys, status, conclusion, rollup):
+    (run / "team.toml").write_text('nonblocking_checks = ["o/r:Code review"]\n' + TEAM)
+    contexts = [workflow_check("Code review", conclusion, status),
+                {"__typename": "StatusContext", "context": "deploy", "state": rollup}]
+    ready_github(monkeypatch, [], rollup, "SUCCESS", contexts=contexts)
+    assert b(run, "ready", "7") == 1
+    out, err = capsys.readouterr()
+    assert "named, not blocking: Code review" in out and f"checks {rollup.lower()}" in err
+
+
+def test_ready_blocks_a_queued_configured_check_and_other_threads_and_reviews(run, monkeypatch, capsys):
+    (run / "team.toml").write_text('nonblocking_checks = ["o/r:Code review"]\n' + TEAM)
+    queued = workflow_check("Code review", None, "IN_PROGRESS")
+    running = suite(1, None, app="github-actions", runs=(check_run("IN_PROGRESS", None),))
+    running["workflowRun"]["workflow"]["name"] = "Code review"
+    connector = {**summary(code_review=("abc123", "running")),
+                 "author": {"login": "chatgpt-codex-connector", "__typename": "Bot"}}
+    other = {**summary(security_review=("abc123", "running")), "author": SECOND}
+    ready_github(monkeypatch, [False], "PENDING", "SUCCESS", comments=[connector, other], suites=[running], contexts=[queued])
+    assert b(run, "ready", "7") == 1
+    out, err = capsys.readouterr()
+    assert "named, not blocking:" not in out
+    assert "1 review thread open" in err and "second-bot has not finished" in err
+    assert "github-actions review is in_progress" in err and "checks pending" in err
+
+
+def test_ready_pages_contexts_and_does_not_exempt_a_different_repo(run, monkeypatch, capsys):
+    (run / "team.toml").write_text('nonblocking_checks = ["other/r:Code review"]\n' + TEAM)
+    contexts = [workflow_check("passed", "SUCCESS"), workflow_check("passed2", "SUCCESS"),
+                workflow_check("Code review", "FAILURE")]
+    calls = ready_github(monkeypatch, [], "FAILURE", "SUCCESS", contexts=contexts)
+    assert b(run, "ready", "7") == 1
+    assert any(c.get("contexts") == "2" for c in calls)
+    assert "checks failure" in capsys.readouterr().err
+
+
+def test_ready_does_not_attribute_a_bad_rollup_without_a_named_context(run, monkeypatch, capsys):
+    (run / "team.toml").write_text('nonblocking_checks = ["o/r:Code review"]\n' + TEAM)
+    ready_github(monkeypatch, [], "FAILURE", "SUCCESS")
+    assert b(run, "ready", "7") == 1
+    assert "checks failure" in capsys.readouterr().err
 
 
 def test_ready_reads_every_thread_page_and_says_what_is_not_ready(
