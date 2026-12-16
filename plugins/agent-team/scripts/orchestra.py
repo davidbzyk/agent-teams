@@ -662,7 +662,9 @@ def refuse_changed_seats(
     before: dict[str, Any], seats: list[dict[str, Any]], have: dict[str, dict[str, Any]]
 ) -> None:
     """A tab left running keeps its model, so a lineup that changes it is refused: the roster
-    and the report cards must name the model that actually runs. `before` is the run's roster."""
+    and the report cards must name the model that actually runs. A recorded tab still running
+    that the lineup no longer lists is named too, or it would run on outside the roster.
+    `before` is the run's roster."""
     def what(seat: dict[str, Any]) -> str:
         model, reasoning = seat.get("model"), seat.get("reasoning")
         return f"{model} ({reasoning})" if model and reasoning else (model or seat.get("command"))
@@ -682,6 +684,12 @@ def refuse_changed_seats(
         and isinstance(before.get(s["tab"]), dict)
         and (before[s["tab"]].get("command"), before[s["tab"]].get("model"))
         != (s["command"], s["model"])
+    ]
+    listed = {s["tab"] for s in seats}
+    changed += [
+        f"{tab} runs {what(old)!r}, the lineup no longer has it"
+        for tab, old in before.items()
+        if tab in have and tab not in listed and isinstance(old, dict)
     ]
     if changed:
         raise OrchestraError(

@@ -625,7 +625,7 @@ TRIAGE_SEATS = [
     "opus",
     "sonnet",
     "haiku",
-    "sol",
+    "astra",
     "terra",
     "luna",
     "deepseek",
@@ -681,6 +681,42 @@ def test_alert_triage_serves_its_board_on_its_own_port(env, capsys, monkeypatch)
     assert up(env, "--lineup", str(TRIAGE)) == 0
     assert "http.server 8798 " in sessions(env)["triage-board"]["typed"]
     monkeypatch.setitem(lanes_up.PORT, "lineup", 0)
+
+
+def triage_before_the_rename(env, capsys) -> Path:
+    """Alert triage started on its lineup from before its codex seat was renamed: its run."""
+    triage_env(env)
+    old = json.loads(TRIAGE.read_text())
+    old["agents"] = {
+        ("sol" if k == "astra" else k): (v | {"model": "gpt-6.2-sol"} if k == "astra" else v)
+        for k, v in old["agents"].items()
+    }
+    old["rungs"] = {r: ["sol" if t == "astra" else t for t in ts] for r, ts in old["rungs"].items()}
+    old["templates"] = str((TRIAGE.parent / old["templates"]).resolve())
+    was = env["tmp"] / "triage-old.json"
+    was.write_text(json.dumps(old))
+    assert up(env, "--lineup", str(was)) == 0
+    return Path(capsys.readouterr().out.splitlines()[0])
+
+
+def test_a_running_seat_the_lineup_renamed_is_refused_not_left_outside_the_roster(env, capsys):
+    triage_before_the_rename(env, capsys)
+    assert up(env, "--lineup", str(TRIAGE)) == 2
+    assert "sol runs 'gpt-6.2-sol (high)', the lineup no longer has it" in capsys.readouterr().err
+    got = sessions(env)
+    assert "triage-sol" in got  # left running: closing it is the person's call
+    assert "triage-astra" not in got  # and nothing started beside it
+
+
+def test_fresh_ends_a_recorded_seat_the_lineup_no_longer_lists(env, capsys):
+    run = triage_before_the_rename(env, capsys)
+    fresh = ("--lineup", str(TRIAGE), "--fresh", "--run", run.name)
+    assert up(env, *fresh, "--dry-run") == 0  # the restart plan, not a refusal
+    assert "triage-sol" in sessions(env) and "triage-astra" not in sessions(env)
+    capsys.readouterr()
+    assert up(env, *fresh) == 0
+    got = sessions(env)
+    assert "triage-sol" not in got and "triage-astra" in got
 
 
 def test_a_bad_sessions_prefix_is_refused(env, capsys):

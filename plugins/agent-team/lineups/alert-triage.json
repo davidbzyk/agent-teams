@@ -8,8 +8,8 @@
   "board_port": 8798,
   "templates": "../templates/alert-triage",
   "rungs": {
-    "XHIGH": ["opus", "sol"],
-    "HIGH": ["opus", "sol"],
+    "XHIGH": ["opus", "astra"],
+    "HIGH": ["opus", "astra"],
     "MEDIUM": ["sonnet", "terra", "deepseek", "grok"],
     "LOW": ["haiku", "luna"]
   },
@@ -42,11 +42,11 @@
       "model_window": "haiku",
       "command": "claude --dangerously-skip-permissions --disallowedTools Agent,Workflow --model {model} --effort {reasoning}"
     },
-    "sol": {
+    "astra": {
       "cli": "codex",
-      "model": "gpt-6.2-sol",
+      "model": "gpt-6.3-astra",
       "reasoning": "high",
-      "model_window": "sol",
+      "model_window": "astra",
       "command": "codex --dangerously-bypass-approvals-and-sandbox -c agents.enabled=false --model {model} -c 'model_reasoning_effort=\"{reasoning}\"'"
     },
     "terra": {

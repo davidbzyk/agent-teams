@@ -82,7 +82,7 @@ launch/mac --dry-run ~/Projects/my-repo   # the run, each tab's command and the 
 launch/mac ~/Projects/my-repo             # start, or top up a running team
 ```
 
-The argument is the repo every seat starts in (default: the current directory). You get the `Mac Orchestra` workspace with an `orchestrator` tab, `agent1` to `agent10` (MacD, which keeps Astra, has `agent11`), and a `board` tab on `http://127.0.0.1:8797/`. In the orchestrator tab:
+The argument is the repo every seat starts in (default: the current directory). You get the `Mac Orchestra` workspace with an `orchestrator` tab, `agent1` to `agent10`, and a `board` tab on `http://127.0.0.1:8797/`. In the orchestrator tab:
 
 ```
 /agent-team:start-team meet your team
@@ -120,7 +120,7 @@ The Neon seat on the roster is also a seat of this team (`agent9`); leave it out
 
 ### A Mac team with an Astra orchestrator (MacD)
 
-`lineups/mac-d.json` is a fourth Mac team: the same roster, with its `astra` seat (GPT-6.3 Astra on `codex`, at high effort) as the orchestrator, by the lineup's `"orchestrator": "astra"`. It has its own `Mac D` workspace, database (`agent_team_d`) and board on `http://127.0.0.1:8793/`. The other Mac teams leave the `astra` seat out with `"without": ["astra"]`. Start it as MacC, with `lineups/mac-d.json`:
+`lineups/mac-d.json` is a fourth Mac team: the same roster, with its `astra` seat (GPT-6.3 Astra on `codex`, at high effort) as the orchestrator, by the lineup's `"orchestrator": "astra"`. It has its own `Mac D` workspace, database (`agent_team_d`) and board on `http://127.0.0.1:8793/`. Start it as MacC, with `lineups/mac-d.json`:
 
 ```
 AGENT_TEAM_MAC_LINEUP=lineups/mac-d.json launch/mac --setup-db                     # once: its database
@@ -134,7 +134,7 @@ AGENT_TEAM_MAC_LINEUP=lineups/mac-d.json launch/mac ~/Projects/my-repo
 Read <plugin>/commands/start-team.md and follow it as the orchestrator. <plugin> is the plugin folder. My message: meet your team
 ```
 
-The Astra seat is also a builder seat of this team (`agent5`).
+The Astra seat is also a builder seat of this team (`agent4`). With Sol gone from the roster, each MacD builder from `agent4` on sits one seat lower than before (`agent5` was Astra and is now Terra), so a MacD started before that change is restarted as a new run, not topped up in place: a ticket held under a seat name would otherwise pass to the model that seat now runs.
 
 ### Linux server, viewed from the Mac
 
@@ -178,7 +178,7 @@ launch/alert-triage --dry-run --dir ~/Projects/my-repo
 launch/alert-triage --dir ~/Projects/my-repo
 ```
 
-It opens the `Alert Triage` workspace: `orchestrator`, `opus`, `sonnet`, `haiku`, `sol`, `terra`, `luna`, `deepseek`, `grok` and `board`. Its sessions are named `triage-<seat>`, so it can run beside the issue lanes on the same Mac, and its board uses port 8798. Its seats and models are listed in `lineups/alert-triage.json` itself, so the rosters do not affect it.
+It opens the `Alert Triage` workspace: `orchestrator`, `opus`, `sonnet`, `haiku`, `astra`, `terra`, `luna`, `deepseek`, `grok` and `board`. Its sessions are named `triage-<seat>`, so it can run beside the issue lanes on the same Mac, and its board uses port 8798. Its seats and models are listed in `lineups/alert-triage.json` itself, so the rosters do not affect it.
 
 In its orchestrator tab, name the lineup when you start the work: `/issue-lanes:start-team lineup <this folder>/lineups/alert-triage.json, <what to triage>`. Without it, `start-team` reads the issue lanes' lineup and coordinates their seats instead of the `triage-*` ones.
 
@@ -231,7 +231,7 @@ A running seat keeps the model it started with. Restart it to switch:
 | Issue lanes, alert triage | `cmux local-tmux close <session>`, then run the launcher |
 | Linux server | `tmux -L default kill-session -t =<seat>`, then run `launch/server` |
 
-On a Mac, a launcher run over a changed seat stops with `agent4 runs 'gpt-6.2-sol (high)', the lineup asks for ...` so the board never records the wrong model.
+A launcher run over a changed seat (Mac, Linux server, issue lanes and alert triage alike) stops with `agent4 runs 'gpt-6.2-sol (high)', the lineup asks for ...` so the board never records the wrong model. A recorded seat still running that the lineup no longer lists stops it the same way (`agent11 runs 'deepseek-flash (max)', the lineup no longer has it`), so it is closed by hand, not left running outside the roster; for issue lanes and alert triage, `--fresh --run <run>` closes it with the rest.
 
 ### Drop a CLI you don't have
 
@@ -257,10 +257,10 @@ After a merge releases, a seat on MEDIUM or higher that did not build the change
 
 A group is one team with its own operating manual: `skills/<group>/SKILL.md` and its `references/`, where `<group>` is the lineup's name (the run's `store.json` `team`). `/agent-team:start-backlog` loads that skill first when it exists; a group without one, such as `server`, starts as it always has. `server-b` is the first group with a skill.
 
-Every lineup lists its seats by rung in its `rungs` key, from `XHIGH` down to `LOW`. Opus, Neon and Sol (and Astra in MacD) are listed on XHIGH and HIGH, and the effort a seat launches at picks between them (xhigh or max sits on XHIGH, lower on HIGH); every other seat is on one rung. So the lanes a team starts are fixed, and moving a top seat between XHIGH and HIGH is an effort change in the roster:
+Every lineup lists its seats by rung in its `rungs` key, from `XHIGH` down to `LOW`. Opus, Neon and Astra are listed on XHIGH and HIGH, and the effort a seat launches at picks between them (xhigh or max sits on XHIGH, lower on HIGH); every other seat is on one rung. So the lanes a team starts are fixed, and moving a top seat between XHIGH and HIGH is an effort change in the roster:
 
 ```json
-{"lineup": "server-b", "rungs": {"XHIGH": ["opus", "neon", "sol"], "HIGH": ["opus", "neon", "sol"], "MEDIUM": ["sonnet", "terra", "deepseek", "grok", "hydrogen"], "LOW": ["haiku", "luna"]}, ...}
+{"lineup": "server-b", "rungs": {"XHIGH": ["opus", "neon", "astra"], "HIGH": ["opus", "neon", "astra"], "MEDIUM": ["sonnet", "terra", "deepseek", "grok", "hydrogen"], "LOW": ["haiku", "luna"]}, ...}
 ```
 
 Seats are named by `model_window`. The orchestrator assigns each ticket to a seat on its step class's rung, then by grade within the rung; when that rung is busy a higher-rung seat may take it, never a lower one. It proposes moving a seat up or down a rung from its grades between runs; you make the change by editing `rungs`. The seat `grok` runs Grok 4.7 through `cursor-agent`. In the run's `team.toml`, each step class names a `rung` instead of a model. `docs/tiering.md` explains the rungs for every team, and the group's `references/grading.md` the grades.
