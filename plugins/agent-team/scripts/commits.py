@@ -26,6 +26,7 @@ from typing import Any
 
 FOLDER = "commits"
 REPO = re.compile(r"([^/:]+/[^/:]+)$")
+LOGIN = re.compile(r"://[^/@\s]+@")  # the user and token an https remote's address can carry
 
 
 def git(folder: str, *args: str) -> subprocess.CompletedProcess[str]:
@@ -60,7 +61,8 @@ def read(folder: str | Path) -> dict[str, Any]:
                     sha = parts[0]
             remote: dict[str, Any] = {"ref": ref, "sha": sha}
         else:
-            remote = {"error": (head.stderr or head.stdout).strip() or f"git ls-remote exited {head.returncode}"}
+            said = (head.stderr or head.stdout).strip() or f"git ls-remote exited {head.returncode}"
+            remote = {"error": LOGIN.sub("://", said)}  # a token in the remote's address stays out of run.json
         sha = git(path, "rev-parse", "-q", "--verify", "HEAD").stdout.strip()
         branch = git(path, "symbolic-ref", "-q", "--short", "HEAD").stdout.strip()
         dirty = bool(git(path, "status", "--porcelain").stdout.strip())

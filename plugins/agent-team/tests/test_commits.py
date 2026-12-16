@@ -86,6 +86,22 @@ def test_a_reading_that_cannot_be_taken_says_why_and_never_raises(repo, tmp_path
     assert got["checkout"]["sha"] == git(repo, "rev-parse", "HEAD")
 
 
+def test_an_error_keeps_no_login_a_remotes_address_carried(repo, monkeypatch):
+    real = commits.git
+
+    def failing(folder, *args):
+        if args[:1] == ("ls-remote",):
+            return subprocess.CompletedProcess(
+                args, 128, "", "fatal: unable to access 'https://x-access-token:ghp_secret@github.com/o/r.git/': 403\n"
+            )
+        return real(folder, *args)
+
+    monkeypatch.setattr(commits, "git", failing)
+    error = commits.read(repo)["remote"]["error"]
+    assert "ghp_secret" not in error and "x-access-token" not in error
+    assert "https://github.com/o/r.git/" in error and "403" in error
+
+
 def test_the_launch_takes_the_start_once_and_a_top_up_keeps_it(repo, tmp_path, run):
     raw = (run / "lineup.json").read_bytes()
     orchestra.prepare_run(run, raw, workdir=repo)
