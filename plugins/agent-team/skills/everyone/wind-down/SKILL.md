@@ -25,9 +25,12 @@ lines go through `team log` only: a raw append to `logbook.md` is refused.
 ## The orchestrator
 
 **"Pick up here": one issue per run, in the project being worked on** (on GitHub, the master-list
-issue). The orchestrator writes it once, at the end (the "Before the end" steps), or when the user asks
-for a handoff or a restart. Until then the board is the live record, and the orchestrator neither opens
-nor edits the project issue. Its text is `board handoff` with no ticket, plus the user's rulings, and it
+issue). The orchestrator opens it at startup, before the first assignment, with the `start` line
+`team commits` prints at the top: where the repo stood on GitHub and in the run's checkout before any
+seat started (the launcher took that reading). After that the board is the live record, and the
+orchestrator does not edit the issue again until the end (the "Before the end" steps), or until the user
+asks for a handoff or a restart. Each time it writes the issue, it keeps the same text for the saved run:
+`team issue <link>` with the text on stdin. Its text is `board handoff` with no ticket, plus the user's rulings, and it
 replaces the issue's description, except the list of held and planning items the board never had (on
 GitHub they live only there): that list stays as it is. Each worked tracker issue gets its one handoff comment in the
 same step. A seat that hands off after it was written is added to it in that same turn.
@@ -59,9 +62,13 @@ or not built. One written only when the user asks is a deduction on your own car
    "What went wrong" from `board handoff`, with each seat's checker mistakes by kind. Each QA result is
    the seat's last `board handoff` line for that ticket, quoted. Each round count is the `outcome`
    row's `rounds`. None comes from memory.
-8. **End the team with `team done`**, in the same turn as step 7, once every branch is pushed and
+8. **Where the repo ended.** Once `board left` names nothing, run `team commits end` and put its `start`
+   and `end` lines at the top of "Pick up here" in its last update, then keep that text with
+   `team issue <link>`. A run of the work is `start.checkout.sha` to `end.remote.sha`.
+9. **End the team with `team done`**, in the same turn as step 7, once every branch is pushed and
    `board left` names nothing (no PR unmerged unless it is handed off to the next run, no ticket taken,
    every started ticket handed off). It
-   refuses and lists what is left until then. It closes every seat's tab or session and the run's
-   helpers, then saves every seat's session logs, the run folder and the board as one run under
-   `~/.local/share/agent-team-runs/<team>/`, where the skill-refinement loop reads it. Stop after it.
+   refuses and lists what is left until then. It reads where the repo ended again, closes every seat's
+   tab or session and the run's helpers, then saves every seat's session logs, the run folder and the
+   board as one run under `~/.local/share/agent-team-runs/<team>/`, where the skill-refinement loop reads
+   it, with both readings and the issue's kept text in its `run.json`. Stop after it.

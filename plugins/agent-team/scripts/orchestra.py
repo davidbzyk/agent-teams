@@ -107,6 +107,7 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import board
 import board_server
+import commits
 import pg
 import proxy
 import store
@@ -593,10 +594,14 @@ def prepare_run(
     raw_lineup: bytes,
     templates: Path | None = None,
     paths: dict[str, str] | None = None,
+    workdir: Path | None = None,
 ) -> None:
     """lineup.json, the templates that are missing, and the board. A Postgres run keeps its
-    logbook and ledger in the database and has no board files, so it gets neither."""
+    logbook and ledger in the database and has no board files, so it gets neither. With `workdir`,
+    where its repo starts (commits.py), taken once, before any seat of the run starts."""
     run.mkdir(parents=True, exist_ok=True)
+    if workdir is not None:
+        commits.start(run, workdir)
     on_pg = store.store_for(run).pg
     old = run / "lineup.json"
     if old.exists() and old.read_bytes() != raw_lineup:
@@ -834,7 +839,7 @@ def cmd_files(args: argparse.Namespace) -> int:
     )
     run = pick_run(root, args.run, ws, args.tag)
     if args.write:
-        prepare_run(run, raw, opts["templates"], opts["paths"])
+        prepare_run(run, raw, opts["templates"], opts["paths"], Path(args.dir).expanduser())
     print(
         RESULT
         + json.dumps(
@@ -1140,7 +1145,7 @@ def cmd_up(args: argparse.Namespace) -> int:
             run, dsn, team_name, run.name, teamrun.STATE / team_name / "board.lock",
             {"transport": "cmux", "run": run.name},
         )  # fmt: skip
-    prepare_run(run, raw, opts["templates"], opts["paths"])
+    prepare_run(run, raw, opts["templates"], opts["paths"], workdir)
     if serve:
         url = board_server.ensure(run, bind, port)  # up before the board tab first loads
     if ws is None:

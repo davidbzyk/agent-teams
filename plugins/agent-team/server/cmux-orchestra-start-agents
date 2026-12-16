@@ -42,6 +42,7 @@ from pathlib import Path
 
 plugin = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(plugin / "scripts"))
+import commits
 import orchestra
 import store
 import teamrun
@@ -187,6 +188,8 @@ with (runtime / f"cmux-orchestra-agents-{team}.lock").open("w") as lock:
         ours = [name for name in names if name not in outside]
         if options.dry_run:
             print(f"board: {teamrun.board_url(lineup)}")
+        elif team_run:  # where the repo starts, before any seat does; a reconnect keeps the first
+            commits.start(team_run, directory)
     for name in ours:
         exists = has_session(name)
         if exists and options.missing_only:

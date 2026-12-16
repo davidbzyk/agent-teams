@@ -11,6 +11,8 @@
   team.py [--run RUN_DIR] log SEAT EVENT DETAIL [--pr N]
   team.py [--run RUN_DIR] tally [--round N] [--json]
   team.py [--run RUN_DIR] done | end   (ending.py: how a team ends, and where its run is saved)
+  team.py [--run RUN_DIR] issue URL < TEXT   (ending.py: the Pick-up-here issue's text, for the save)
+  team.py [--run RUN_DIR] commits [start FOLDER | end | read [FOLDER]]   (commits.py: run.json's commits)
   team.py init RUN_DIR --roster PATH
   team.py team --roster PATH --runs-root DIR [--remote-host HOST]
   team.py discover --workspace REF|TITLE --name NAME [--orchestrator SURFACE] [--out PATH]
@@ -1649,8 +1651,13 @@ def build_parser() -> argparse.ArgumentParser:
     lb.add_argument("-n", type=int, default=20, help="rows (0: all)")
     le = command("ledger", "append one ledger row (JSON) to the run's ledger")
     le.add_argument("row", help='{"round": 1, "dataset": ..., "step": ..., "tab": ..., "started": ...}')
+    cm = command("commits", "where the repo stood at the run's start and end (run.json's commits)")
+    cm.add_argument("what", nargs="?", choices=("start", "end", "read"), help="none: both readings, one line each")
+    cm.add_argument("folder", nargs="?", help="with start (required) or read: the repo's folder")
+    iu = command("issue", "keep the Pick-up-here issue's text, read from stdin, for the saved run")
+    iu.add_argument("url", help="the issue's link")
     command("done", "the orchestrator's last command: nothing left, then the team is closed and saved")
-    command("end", "close the team and save its run (by hand; a seat runs done)")
+    command("end","close the team and save its run (by hand; a seat runs done)")
     w = command("wake", "be told when a GitHub Actions run (a release, a deploy) ends, by a watch on its own")
     w.add_argument("number", help="the run's number, as `gh run list` gives it")
     w.add_argument("--repo", help="OWNER/REPO, when not the repo of the current folder")
@@ -1716,6 +1723,17 @@ def main(
             import ending  # it uses this module
 
             return ending.cmd_done(run) if args.cmd == "done" else ending.cmd_end(run)
+        if args.cmd == "commits":
+            import commits
+
+            try:
+                return commits.cmd_commits(run, args.what, args.folder)
+            except ValueError as e:
+                raise TeamError(str(e))
+        if args.cmd == "issue":
+            import ending  # it uses this module
+
+            return ending.cmd_issue(run, args.url, sys.stdin.read())
         if args.cmd == "wake":
             import wake  # it uses this module
 

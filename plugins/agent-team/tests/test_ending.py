@@ -466,6 +466,7 @@ def test_a_postgres_run_saves_its_board_rows_and_its_sessions(tmp_path, monkeypa
     (st.run / "lineup.20261210T090000Z.json").write_text(json.dumps({"lineup": "server", "store": pg_dsn}))  # a relaunch kept it
     (st.run / "locks").mkdir(exist_ok=True)
     (st.run / "locks" / "board.log").write_text(f"connecting to {pg_dsn}\n")
+    ending.cmd_issue(st.run, "https://linear.app/x/issue/X-1", f"Pick up here: the board read {pg_dsn} slowly\n")
     st.append_events([{"op": "add", "id": "T1", "title": "slow page", "by": "user"}])
     st.append_log("orchestrator", "started", "the run", None)
     assert team.main(["--run", str(st.run), "end"]) == 0
@@ -480,6 +481,7 @@ def test_a_postgres_run_saves_its_board_rows_and_its_sessions(tmp_path, monkeypa
     info = json.loads(meta.read_text())
     assert info["store"] == {"team": "server", "run": "r2"}
     assert not [p for p in saved.rglob("*") if p.is_file() and pg_dsn.encode() in p.read_bytes()]  # nowhere
+    assert info["issue"]["text"] == "Pick up here: the board read <store address> slowly\n"  # run.json too
     assert json.loads((saved / ".local/state/agent-team/server/runs/r2/lineup.json").read_text()) == {"lineup": "server"}
     assert (saved / "DONE").is_file()
 

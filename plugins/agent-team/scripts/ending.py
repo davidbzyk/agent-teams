@@ -18,7 +18,8 @@ lists them. The copy becomes
     $AGENT_TEAM_SAVED (default ~/.local/share/agent-team-runs)/<team>/<YYYY-MM-DD-HHMMSS>-<id>/
 
 where <id> is the first 8 characters of the orchestrator's newest session id (the run's name, when
-none was recorded), with run.json: {lane, session, host, run, saved_at}. That is a Rex lane's layout,
+none was recorded), with run.json: {lane, session, host, run, saved_at, commits: {start, end} (commits.py:
+where the repo started and ended), issue (the Pick-up-here issue as `team issue` kept it)}. That is a Rex lane's layout,
 so a reader of saved lanes reads these too. Then AGENT_TEAM_CONVERT, when set, turns each CLI's
 log folder into ATIF under atif/, as a Rex lane's LANE_CONVERT does. Last, AGENT_TEAM_AFTER_SAVE,
 when set, runs with the saved folder as its last argument. A failure notifies, and the run's
@@ -44,6 +45,7 @@ from pathlib import Path
 from typing import Any
 
 import board
+import commits
 import orchestra
 import pg
 import proxy
@@ -121,6 +123,9 @@ def cmd_done(run: Path) -> int:
         print(f"team done: not ending the team, this is left:\n{(r.stdout + r.stderr).strip()}\n"
               "Do each, then run `team done` again.", file=sys.stderr)  # fmt: skip
         return 1
+    # where the repo ended, now that nothing is left; one not taken here the save takes itself
+    if commits.end(run) is None:
+        print("team done: where the repo ended could not be recorded; the save reads it instead", file=sys.stderr)
     try:
         detach(run)
     except OSError as e:
@@ -130,6 +135,34 @@ def cmd_done(run: Path) -> int:
         return 1
     print("Signalled. In about a minute this team is closed and its run saved. Stop here.")
     return 0
+
+
+# ------------------------------------------------------------------------------------------ issue
+
+ISSUE = "issue.json"
+
+
+def cmd_issue(run: Path, url: str, text: str) -> int:
+    """Keep the Pick-up-here issue's text as the orchestrator just wrote it there, again each time,
+    so the save carries it (run.json's issue): a Linear issue is read only through the seat's own
+    sign-in, so the save cannot fetch it."""
+    if not text.strip():
+        raise team.TeamError("give the issue's text on stdin, as you wrote it there")
+    at = datetime.now().astimezone().isoformat(timespec="seconds")
+    part = run / f"{ISSUE}.part"
+    part.write_text(json.dumps({"url": url, "at": at, "text": text}, indent=2, ensure_ascii=False) + "\n")
+    part.replace(run / ISSUE)
+    print(f"kept the text of {url} for the saved run")
+    return 0
+
+
+def issue_of(run: Path) -> dict[str, Any] | None:
+    """The kept issue, or None when none was kept."""
+    try:
+        got = json.loads((run / ISSUE).read_text())
+    except (OSError, ValueError):
+        return None
+    return got if isinstance(got, dict) else None
 
 
 # -------------------------------------------------------------------------------------------- end
@@ -497,6 +530,8 @@ def keep(run: Path, st: Any, data: Any, left: list[str]) -> Path:
             "store": {"team": st.team, "run": st.run_id} if getattr(st, "pg", False) else None,
             "started_at": started_at(st), "saved_at": at.isoformat(timespec="seconds"), "seats": seats,
             "not_closed": left,  # what was still open when this was copied: its logs may have gone on
+            # the issue as copied, so the scrub has kept the store's address out of it
+            "commits": commits.for_save(run), "issue": issue_of(part / (under_home(run) or Path("run"))),
         }  # fmt: skip
         (part / "run.json").write_text(json.dumps(info, indent=2) + "\n")
         sums["run.json"] = hashlib.sha256((part / "run.json").read_bytes()).hexdigest()
