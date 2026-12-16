@@ -100,7 +100,7 @@ A seat that asks to hand a ticket up is answered before any other message to it.
 ## The two stops
 
 The orchestrator reads code only in the files the review or the block flags, one named file at a time.
-A ticket of a XHIGH class (security, egress, migration, concurrency) gets a review ticket for another
+A ticket of a class configured XHIGH gets a review ticket for another
 seat (server-b `P6`), not an orchestrator read.
 
 - **Stop 1, the plan.** Approve on the plan's `## For approval` block (the `context-check` skill), its
@@ -142,8 +142,8 @@ as it is. The seat has ended its turn and waits for it.
 
 **The defect-class stop.** At the second finding of one class on a ticket (`board finding`), the board
 refuses `take` and `ready`, and the plugin's hook refuses a push, until you record
-`board ruling <ticket> redesign "<what changes>"`. Stop the patching, move the ticket to a XHIGH seat if
-it is not on one, and land the redesign in the same PR. Approving another patch of that class instead is
+`board ruling <ticket> redesign "<what changes>"`. Stop the patching and land the redesign in the same
+PR. The stop alone does not change the ticket's class or rung. Approving another patch of that class instead is
 an automatic F, for the seat and for you. Record the ruling with
 `board ruling <ticket> redesign "<what changes>"` before you tell the seat. The push hook reads only the
 board.

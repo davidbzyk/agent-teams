@@ -43,18 +43,18 @@ rung = "MEDIUM"  # HIGH for a larger spec
 tabs = []
 
 [steps.hard]
-does = "specs whose approach is still open, security, concurrency, anything a build seat bounced, a redesign after a defect-class stop"
-rung = "XHIGH"
+does = "specs whose approach is still open, security, concurrency, anything a build seat bounced"
+rung = "HIGH"
 tabs = []
 
 [steps.database]
 does = "SQL, migrations, triggers, locking, guards on queries, index and query-plan work (skills/builder/database-work)"
-rung = "XHIGH"
+rung = "HIGH"
 tabs = []
 
 [steps.review]
 does = "independent review of a seat's diff before its PR"
-rung = "XHIGH"
+rung = "HIGH"
 tabs = []
 rule = "never the builder's own seat; a different model family when the team has one"
 

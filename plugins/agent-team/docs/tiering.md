@@ -13,8 +13,8 @@ roster.
 
 | Rung | Work | Seats |
 | --- | --- | --- |
-| XHIGH | judgment, design, security, architecture, database, second looks | Opus, Neon, Astra at xhigh |
-| HIGH | build to a settled spec, fix findings, research that needs judgment | Opus, Neon, Astra at high |
+| XHIGH | work assigned to XHIGH by the team's settings | Opus, Neon, Astra at xhigh |
+| HIGH | judgment, design, security, architecture, database, reviews, larger builds | Opus, Neon, Astra at high |
 | MEDIUM | smaller settled specs and fixes, independent QA | Sonnet, Terra, DeepSeek, Grok 4.7, Hydrogen |
 | LOW | near-mechanical: simple lookups, data work, clerk, publish loops, renames | Haiku, Luna |
 
@@ -29,15 +29,18 @@ ships, Opus runs at xhigh (XHIGH) and Neon and Astra at high (HIGH).
 | research | HIGH: research that needs judgment |
 | mechanical | LOW: simple lookups too |
 | build | MEDIUM for a small settled spec, HIGH for a larger one |
-| hard | XHIGH |
-| database | XHIGH: SQL, migrations, triggers, locking, index and query-plan work |
-| review | XHIGH, or HIGH from another model family than the builder |
+| hard | HIGH |
+| database | HIGH: SQL, migrations, triggers, locking, index and query-plan work |
+| review | HIGH: another seat, and another model family when available |
 | qa | MEDIUM, never the builder's seat |
 | ruling | the orchestrator |
 
 A ticket goes to a seat on its class's rung. When every seat on that rung is busy, a seat on a higher
 rung may take it; a seat on a lower rung never does. `board.py take` refuses a class whose rung is
 above the seat's.
+
+A defect-class stop requires a redesign ruling, but does not by itself change the ticket's class or
+rung. The redesign lands in the same PR.
 
 The orchestrator is never the runner. Trials, prunes, CPU pinning and publish loops go to a LOW seat,
 even when the orchestrator could do them faster. No seat watches PRs: `hooks/pr_queue.py` does.
