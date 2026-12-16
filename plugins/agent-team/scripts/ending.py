@@ -530,7 +530,8 @@ def keep(run: Path, st: Any, data: Any, left: list[str]) -> Path:
             "store": {"team": st.team, "run": st.run_id} if getattr(st, "pg", False) else None,
             "started_at": started_at(st), "saved_at": at.isoformat(timespec="seconds"), "seats": seats,
             "not_closed": left,  # what was still open when this was copied: its logs may have gone on
-            "commits": commits.for_save(run), "issue": issue_of(run),
+            # the issue as copied, so the scrub has kept the store's address out of it
+            "commits": commits.for_save(run), "issue": issue_of(part / (under_home(run) or Path("run"))),
         }  # fmt: skip
         (part / "run.json").write_text(json.dumps(info, indent=2) + "\n")
         sums["run.json"] = hashlib.sha256((part / "run.json").read_bytes()).hexdigest()
