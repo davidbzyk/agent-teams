@@ -81,7 +81,7 @@ Keep as many seats busy as the machine allows. Measure cores, load and memory at
 - Record and act on the recommended pick for in-scope choices; only steps needing the person's
   own action or explicit permission go to waiting, following `orchestrator-loop`, step 1.
 - The user's comments on tickets arrive as `[from <seat>] <Name> commented on <id> ...` messages (`$AGENT_TEAM_HUMAN` sets the name and seat; unset, `[from user] The user commented on ...`), to you or to the seat holding the ticket. A comment is their instruction for that ticket; act on the ones sent to you, and read `board comments <id>` for the whole text.
-- The board is the run's record while it runs. The project's "Pick up here" issue is written once, at the end (`wind-down`). Point the user at the board, not at a handoff.
+- The board is the run's record while it runs. The project's "Pick up here" issue is opened at the start with where the repo stood and written in full at the end (`wind-down`). Point the user at the board, not at a handoff.
 
 ## No subagents, for you either
 

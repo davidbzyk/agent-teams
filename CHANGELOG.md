@@ -4,6 +4,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- agent-team and issue-lanes: a saved run's `run.json` records where the repo started and ended (`commits: {start, end}`: GitHub's default branch and the run's own checkout), as a cloud lane does. The launch takes the start before any seat starts, `team done` takes the end, and the save takes it when the run ended without that step; one that cannot be taken is null and stops nothing. The orchestrator now opens "Pick up here" at startup with the start line at the top, adds the end line at wind-down, and keeps its text with `team issue <link>`, which the save copies into `run.json`'s `issue`.
 - agent-team: `board ready` names failed Codex connector reviews and failed checks listed by repository and workflow in `team.toml` without holding a PR for them; running reviews, pending checks and open threads still hold it.
 - agent-team and issue-lanes: new runs default hard, database and review work to HIGH; a defect-class stop still requires a redesign ruling, without automatically raising the ticket's rung. Existing runs keep their settings.
 - agent-team: an `se.toml` at the plugin's root says how a team runs and how its saved runs are laid out, in trace-to-skill's format, so trace-to-skill takes in the runs `team end` saves under `~/.local/share/agent-team-runs`. Without it, a workflow for that folder read no run (`manifest: no se.toml given for this workflow`). Point the workflow at `<repo>/plugins/agent-team/se.toml` on trace-to-skill's Sources page.

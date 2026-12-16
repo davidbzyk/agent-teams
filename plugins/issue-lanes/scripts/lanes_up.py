@@ -279,13 +279,13 @@ def new_name(root: Path, tag: str, opts: dict[str, Any]) -> Path:
     return orchestra.pick_run(root, None, None, tag, taken=taken)
 
 
-def prepare_run(run: Path, raw: bytes, opts: dict[str, Any]) -> None:
+def prepare_run(run: Path, raw: bytes, opts: dict[str, Any], workdir: Path | None = None) -> None:
     """The run's folder and what belongs in it; a new run of a lineup with a `store` is a Postgres
-    run."""
+    run. With `workdir`, before any seat starts, where its repo starts (commits.py)."""
     if (dsn := opts["store"]) and not run.exists():
         lock = orchestra.teamrun.STATE / opts["team"] / "board.lock"
         store.new_run(run, dsn, opts["team"], run.name, lock, {"transport": "tmux", "run": run.name})
-    orchestra.prepare_run(run, raw, opts["templates"], opts["paths"])
+    orchestra.prepare_run(run, raw, opts["templates"], opts["paths"], workdir)
 
 
 def cmux_tree(cm: list[str]) -> dict[str, Any]:
@@ -514,7 +514,7 @@ def up(a: argparse.Namespace) -> int:
     left = lanes.sessions(before) - set(tabs)
     if a.fresh:
         if not a.dry_run:
-            prepare_run(run, raw, opts)  # made, in the database too, before a seat is ended
+            prepare_run(run, raw, opts, workdir)  # made, in the database too, before a seat is ended
             for tab in sorted(have | left):  # closing a session ends its seat
                 lanes.close(tab)
             old = orchestra.find_workspace(cmux_tree(cm), title)
@@ -556,7 +556,7 @@ def up(a: argparse.Namespace) -> int:
             )
         return 0
 
-    prepare_run(run, raw, opts)
+    prepare_run(run, raw, opts, workdir)
     lanes.prune_dead()
     ws_id, blank = lanes_workspace(cm, title, workdir)
     for tab in tabs:

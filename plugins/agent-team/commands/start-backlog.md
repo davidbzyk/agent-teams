@@ -39,7 +39,8 @@ shell the launcher did not start:
 1. `team roster` and `team status`. If a seat is missing, tell the user before giving out work.
 2. `board show`: tickets carried over from earlier runs are still on the board. List them for the user,
    close or re-plan each one, and do not add them again. Read "Pick up here", the run's issue in the
-   project (the `wind-down` skill).
+   project (the `wind-down` skill), then open this run's, with `team commits`'s `start` line at the top,
+   before the first assignment.
 3. What each seat last worked on:
    `Q -c "select distinct on (body->>'by') body->>'by' as seat, body->>'id' as ticket, body->>'op' as event, body->>'ts' as at from events where team = '$(jq -r .team "$TEAM_RUN/store.json")' order by body->>'by', n desc"`
 4. `team logbook -n 20`, and your own notes from earlier runs:

@@ -241,6 +241,23 @@ def test_a_directory_given_is_the_runs_repo_folder_from_then_on(reconnect, tmp_p
     assert reconnect("--missing-only", "--refresh-routing", str(other))["dir"] == str(other.resolve())
 
 
+def test_the_server_launch_takes_where_the_repo_starts_once(reconnect, tmp_path):
+    repo = tmp_path / "app"
+    subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True)
+    subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com",
+                    "commit", "-q", "--allow-empty", "-m", "first"], check=True)  # fmt: skip
+    first = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], check=True, capture_output=True,
+                           text=True).stdout.strip()  # fmt: skip
+    kept = tmp_path / "runs" / "12-05-26" / "commits" / "start.json"
+    reconnect("--missing-only", "--refresh-routing", str(repo))
+    got = json.loads(kept.read_text())
+    assert got["checkout"]["sha"] == first and "error" in got["remote"]  # no origin: said, never fatal
+    subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com",
+                    "commit", "-q", "--allow-empty", "-m", "later"], check=True)  # fmt: skip
+    reconnect("--missing-only", "--refresh-routing", str(repo))
+    assert json.loads(kept.read_text()) == got  # a reconnect keeps the first
+
+
 @pytest.mark.parametrize("wrapper", [["tmux-orchestra"], ["cmux-orchestra", "--headless"]])
 def test_a_launcher_given_no_folder_names_none_so_a_reconnect_keeps_its_repo(tmp_path, wrapper):
     server, bin_, log = tmp_path / "server", tmp_path / "bin", tmp_path / "routed"
