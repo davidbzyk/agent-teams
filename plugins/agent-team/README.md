@@ -134,7 +134,7 @@ AGENT_TEAM_MAC_LINEUP=lineups/mac-d.json launch/mac ~/Projects/my-repo
 Read <plugin>/commands/start-team.md and follow it as the orchestrator. <plugin> is the plugin folder. My message: meet your team
 ```
 
-The Astra seat is also a builder seat of this team (`agent4`).
+The Astra seat is also a builder seat of this team (`agent4`). With Sol gone from the roster, each MacD builder from `agent4` on sits one seat lower than before (`agent5` was Astra and is now Terra), so a MacD started before that change is restarted as a new run, not topped up in place: a ticket held under a seat name would otherwise pass to the model that seat now runs.
 
 ### Linux server, viewed from the Mac
 
