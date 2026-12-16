@@ -173,7 +173,7 @@ def test_a_server_run_has_the_team_settings_that_enforce_its_rungs(tmp_path, pg_
     run = teamrun.start(path, {**json.loads(path.read_text()), "store": pg_dsn}, raw).run
     seat = {s["model_window"]: s["tab"] for s in seats if s["tab"] != "orchestrator"}
     ticket = {"id": "T1", "class": "database"}
-    assert "rung XHIGH" in (board.above(run, seat["haiku"], ticket) or "")
+    assert "rung HIGH;" in (board.above(run, seat["haiku"], ticket) or "")  # the template's database rung
     assert board.above(run, seat["opus"], ticket) is None
     assert str(run) in (run / "brief.md").read_text()
     assert not (run / "logbook.md").exists()  # in the database
