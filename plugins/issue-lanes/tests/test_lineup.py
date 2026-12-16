@@ -58,7 +58,7 @@ def test_the_lineup_puts_claude_lanes_on_this_mac():
             "claude-haiku-5-5",
             "claude-haiku-5-5",  # the watch seat
         ],
-        "codex": ["gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"],
+        "codex": ["gpt-6.3-astra", "gpt-6.1-terra", "gpt-6-luna"],
         "agy": [
             "gemini-4-hydrogen-high",
             "gemini-4-neon-high",

@@ -625,7 +625,7 @@ TRIAGE_SEATS = [
     "opus",
     "sonnet",
     "haiku",
-    "sol",
+    "astra",
     "terra",
     "luna",
     "deepseek",

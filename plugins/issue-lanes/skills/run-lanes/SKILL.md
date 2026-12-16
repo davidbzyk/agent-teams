@@ -31,10 +31,10 @@ Each seat runs in its own cmux local-tmux session named after its tab (`orchestr
 
 The seats come from the lanes' own roster, `lineups/lanes-roster.json`, the same seats as the Mac team's (a lineup's `without` drops one this Mac has no CLI for): Claude, Codex, Gemini, Grok and DeepSeek seats, so the report cards compare vendors on the same kind of issue. The run's roster (`team roster`) is the record of which lane runs which model; read it before assigning, since the roster can change.
 
-Each seat sits on one rung, from the lanes lineup's `rungs` (`lineups/lanes.json`; Opus, Neon and Sol are listed on XHIGH and HIGH, and a lane started at xhigh or max sits on XHIGH), and each issue's class sets the rung it needs (agent-team's `docs/tiering.md` has the ladder and the classes). Read the issue's class before you start a lane, and record it: `board add ... --class <class>`.
+Each seat sits on one rung, from the lanes lineup's `rungs` (`lineups/lanes.json`; Opus, Neon and Astra are listed on XHIGH and HIGH, and a lane started at xhigh or max sits on XHIGH), and each issue's class sets the rung it needs (agent-team's `docs/tiering.md` has the ladder and the classes). Read the issue's class before you start a lane, and record it: `board add ... --class <class>`.
 
-- **XHIGH** (Opus, Gemini Neon, Codex Sol at xhigh): `hard` and `database` work: an unclear cause, interacting parts, a new interface, concurrency, migrations, triggers, locking, query plans, and anything touching auth, scoring or money. Also the redesign after a defect-class stop.
-- **HIGH** (Opus, Gemini Neon, Codex Sol at high): a larger `build` spec and fixes, and `research` that needs judgment.
+- **XHIGH** (Opus, Gemini Neon, Codex Astra at xhigh): `hard` and `database` work: an unclear cause, interacting parts, a new interface, concurrency, migrations, triggers, locking, query plans, and anything touching auth, scoring or money. Also the redesign after a defect-class stop.
+- **HIGH** (Opus, Gemini Neon, Codex Astra at high): a larger `build` spec and fixes, and `research` that needs judgment.
 - **MEDIUM** (Sonnet, Codex Terra, DeepSeek on pi, Grok 4.7, Gemini Hydrogen): `build` work with a known pattern or a settled plan, and independent `qa` work (never the builder).
 - **LOW** (Haiku, Codex Luna): simple lookups, data and `mechanical` work, and `watch`, which does board upkeep and the memory check below, and writes nothing outside the run folder.
 - A higher rung may take a lower class when its own is idle; a lane never takes a class above its rung, and `board take` refuses one. A lane that finds its issue needs more asks you to hand it up before Stop 1.

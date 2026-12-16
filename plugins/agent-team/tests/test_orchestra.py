@@ -253,7 +253,7 @@ def test_up_starts_every_seat_and_the_board_and_writes_the_roster(env, capsys):
     assert by["agent4"]["command"] == (
         f"export TEAM_SEAT=agent4 TEAM_RUN={run} PATH={PLUGIN}/bin:\"$PATH\"; {PLUGIN}/bin/lean {PLUGIN}/hooks/codex"
         " codex --dangerously-bypass-approvals-and-sandbox"
-        " -c agents.enabled=false --model gpt-6.2-sol -c 'model_reasoning_effort=\"high\"'"
+        " -c agents.enabled=false --model gpt-6.3-astra -c 'model_reasoning_effort=\"high\"'"
     )
     assert "/hooks/" not in by["agent1"]["command"]  # Claude Code loads them with the plugin
     assert (
@@ -275,7 +275,7 @@ def test_up_starts_every_seat_and_the_board_and_writes_the_roster(env, capsys):
         "board.html",
     ):
         assert (run / name).exists(), name
-    assert "| agent4 | gpt-6.2-sol | free" in (run / "board.md").read_text()
+    assert "| agent4 | gpt-6.3-astra | free" in (run / "board.md").read_text()
 
 
 def started_in_a_shell(line: str) -> list[str]:
@@ -438,7 +438,7 @@ def test_the_rosters_reasoning_is_what_runs(env, capsys):
         seat = {s["model_window"]: s for s in r["seats"]}
         r["orchestrator"]["reasoning"] = "medium"
         seat["opus"]["reasoning"] = "high"
-        seat["sol"]["reasoning"] = "low"  # on codex
+        seat["astra"]["reasoning"] = "low"  # on codex
         seat["hydrogen"]["reasoning"] = "low"  # on agy: the effort is in the model name
 
     assert up(env, lineup=roster_lineup(env, pick)) == 0
@@ -446,7 +446,7 @@ def test_the_rosters_reasoning_is_what_runs(env, capsys):
     by = {s["title"]: s["command"] for s in surfaces(env)}
     assert "--model claude-opus-5-5 --effort medium" in by["orchestrator"]
     assert by["agent1"].endswith(f"--model claude-opus-5-5 --effort high --name {run.name}-agent1")
-    assert by["agent4"].endswith("--model gpt-6.2-sol -c 'model_reasoning_effort=\"low\"'")
+    assert by["agent4"].endswith("--model gpt-6.3-astra -c 'model_reasoning_effort=\"low\"'")
     assert by["agent7"].endswith("/hooks/antigravity") and " --model gemini-4-hydrogen-low --add-dir " in by["agent7"]
     roster = json.loads((run / "agents.json").read_text())["agents"]
     assert (roster["agent1"]["reasoning"], roster["agent7"]["model"]) == (
