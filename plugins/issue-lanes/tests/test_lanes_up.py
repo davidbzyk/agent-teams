@@ -683,6 +683,24 @@ def test_alert_triage_serves_its_board_on_its_own_port(env, capsys, monkeypatch)
     monkeypatch.setitem(lanes_up.PORT, "lineup", 0)
 
 
+def test_a_running_seat_the_lineup_renamed_is_refused_not_left_outside_the_roster(env, capsys):
+    triage_env(env)
+    old = json.loads(TRIAGE.read_text())
+    old["agents"] = {  # the lineup before its codex seat was renamed
+        ("sol" if k == "astra" else k): (v | {"model": "gpt-6.2-sol"} if k == "astra" else v)
+        for k, v in old["agents"].items()
+    }
+    old["rungs"] = {r: ["sol" if t == "astra" else t for t in ts] for r, ts in old["rungs"].items()}
+    old["templates"] = str((TRIAGE.parent / old["templates"]).resolve())
+    was = env["tmp"] / "triage-old.json"
+    was.write_text(json.dumps(old))
+    assert up(env, "--lineup", str(was)) == 0
+    capsys.readouterr()
+    assert up(env, "--lineup", str(TRIAGE)) == 2
+    assert "sol runs 'gpt-6.2-sol (high)', the lineup no longer has it" in capsys.readouterr().err
+    assert "triage-astra" not in sessions(env)  # nothing started beside the old seat
+
+
 def test_a_bad_sessions_prefix_is_refused(env, capsys):
     triage_env(env)
     bad = env["tmp"] / "bad.json"

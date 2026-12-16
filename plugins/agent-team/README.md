@@ -231,7 +231,7 @@ A running seat keeps the model it started with. Restart it to switch:
 | Issue lanes, alert triage | `cmux local-tmux close <session>`, then run the launcher |
 | Linux server | `tmux -L default kill-session -t =<seat>`, then run `launch/server` |
 
-On a Mac, a launcher run over a changed seat stops with `agent4 runs 'gpt-6.2-sol (high)', the lineup asks for ...` so the board never records the wrong model.
+On a Mac, a launcher run over a changed seat stops with `agent4 runs 'gpt-6.2-sol (high)', the lineup asks for ...` so the board never records the wrong model. A recorded seat still running that the lineup no longer lists stops it the same way (`agent11 runs 'deepseek-flash (max)', the lineup no longer has it`), so it is closed by hand, not left running outside the roster.
 
 ### Drop a CLI you don't have
 

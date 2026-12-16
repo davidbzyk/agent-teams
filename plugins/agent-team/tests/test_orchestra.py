@@ -433,6 +433,19 @@ def test_a_running_tab_keeps_its_model_so_a_changed_one_is_refused(env, capsys):
     assert (run / "agents.json").read_text() == before
 
 
+def test_a_running_tab_the_lineup_no_longer_lists_is_refused(env, capsys):
+    assert up(env) == 0
+    run = Path(capsys.readouterr().out.splitlines()[0])
+    last = json.loads((run / "agents.json").read_text())["agents"]["agent10"]
+    fewer = roster_lineup(env, lambda r: r["seats"].pop())  # agent10's seat leaves the roster
+    before = (run / "agents.json").read_text()
+    assert up(env, lineup=fewer) == 2
+    err = capsys.readouterr().err
+    assert f"agent10 runs '{last['model']} ({last['reasoning']})', the lineup no longer has it" in err
+    assert (run / "agents.json").read_text() == before
+    assert "agent10" in [s["title"] for s in surfaces(env)]  # left running: closing it is the person's call
+
+
 def test_the_rosters_reasoning_is_what_runs(env, capsys):
     def pick(r):
         seat = {s["model_window"]: s for s in r["seats"]}

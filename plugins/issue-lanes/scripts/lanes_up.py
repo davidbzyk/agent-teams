@@ -54,6 +54,7 @@ import subprocess
 import sys
 import time
 import urllib.request
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -155,8 +156,8 @@ class Lanes:
     def name(self, tab: str) -> str:
         return self.prefix + tab
 
-    def sessions(self) -> set[str]:
-        """The tabs whose session is live."""
+    def sessions(self, also: Iterable[str] = ()) -> set[str]:
+        """The tabs whose session is live, of the lineup's and `also`'s."""
         r = run_cmd([*self.cmux, "local-tmux", "list", "--json"])
         if r.returncode != 0:
             raise Error(f"cmux local-tmux list: {why(r)}")
@@ -169,7 +170,7 @@ class Lanes:
         live = {str(s.get("session_name")) for s in rows if s.get("live")}
         dead = {str(s.get("session_name")) for s in rows if not s.get("live")} - live
         self.dead = {t for t in self.tabs if self.name(t) in dead}
-        return {t for t in self.tabs if self.name(t) in live}
+        return {t for t in [*self.tabs, *also] if self.name(t) in live}
 
     def prune_dead(self) -> None:
         """A Mac restart leaves each seat's registry row behind with no session, and cmux
@@ -524,7 +525,9 @@ def up(a: argparse.Namespace) -> int:
         return write_hand_roster(
             a, run, raw, opts, lanes, workdir, title, seats, have, web
         )
-    orchestra.refuse_changed_seats(orchestra.roster_agents(run), seats, have)
+    before = orchestra.roster_agents(run)
+    # a recorded seat the lineup no longer lists is still this team's session while it runs
+    orchestra.refuse_changed_seats(before, seats, have | lanes.sessions(before))
     lines = {
         s["tab"]: orchestra.launch_line(s, run) for s in seats if s["tab"] not in have
     }
