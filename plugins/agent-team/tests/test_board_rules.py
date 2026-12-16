@@ -492,6 +492,16 @@ def test_ready_names_a_configured_check_failure_without_blocking(run, monkeypatc
     assert "named, not blocking: Code review" in capsys.readouterr().out
 
 
+def test_ready_matches_configured_repo_case_insensitively_but_not_check_name(run, monkeypatch, capsys):
+    (run / "team.toml").write_text('nonblocking_checks = ["O/R:Code review"]\n' + TEAM)
+    ready_github(monkeypatch, [], "FAILURE", "SUCCESS", contexts=[workflow_check("Code review", "FAILURE")])
+    assert b(run, "ready", "7") == 0
+    capsys.readouterr()
+    ready_github(monkeypatch, [], "FAILURE", "SUCCESS", contexts=[workflow_check("code review", "FAILURE")])
+    assert b(run, "ready", "7") == 1
+    assert "checks failure" in capsys.readouterr().err
+
+
 def test_ready_names_unfinished_codex_connector_reviews_without_blocking(run, monkeypatch, capsys):
     connector = {**summary(code_review=("abc123", "running"), security_review=("abc123", "failed")),
                  "author": {"login": "chatgpt-codex-connector", "__typename": "Bot"}}

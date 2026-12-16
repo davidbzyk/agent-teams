@@ -3133,7 +3133,12 @@ def cmd_ready(run: Path, args: argparse.Namespace) -> int:
     r, p, tip = whole_pr(args.pr, cwd, repo)
     here = str(r.get("nameWithOwner") or "").lower()
     raw_names = team_settings(run).get("nonblocking_checks", [])
-    names = {name for name in raw_names if isinstance(name, str)} if isinstance(raw_names, list) else set()
+    names = set()
+    if isinstance(raw_names, list):
+        for entry in raw_names:
+            if isinstance(entry, str) and ":" in entry:
+                owner_repo, check = entry.split(":", 1)
+                names.add(f"{owner_repo.lower()}:{check}")
     unresolved = sum(not n["isResolved"] for n in p["reviewThreads"]["nodes"])
     checks = rollup(tip)
     base = r.get("defaultBranchRef") or {}
