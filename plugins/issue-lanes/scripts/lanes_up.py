@@ -508,15 +508,19 @@ def up(a: argparse.Namespace) -> int:
         )
     if live and not run.exists() and run.name in taken:
         raise Error(f"run {run.name} is already in the database; pass another --run")
+    before = orchestra.roster_agents(run) if run.exists() else {}
+    # a recorded seat the lineup no longer lists is still this team's session while it runs:
+    # --fresh ends it with the rest, and a top-up names it
+    left = lanes.sessions(before) - set(tabs)
     if a.fresh:
         if not a.dry_run:
             prepare_run(run, raw, opts)  # made, in the database too, before a seat is ended
-            for tab in sorted(have):  # closing a session ends its seat
+            for tab in sorted(have | left):  # closing a session ends its seat
                 lanes.close(tab)
             old = orchestra.find_workspace(cmux_tree(cm), title)
             if old:  # it held only the ended seats' tabs
                 close_workspace(cm, str(old["ref"]))
-        have = set()
+        have, left = set(), set()
     web = tailnet()
     page = board_page(web, live)
     if (
@@ -525,9 +529,7 @@ def up(a: argparse.Namespace) -> int:
         return write_hand_roster(
             a, run, raw, opts, lanes, workdir, title, seats, have, web
         )
-    before = orchestra.roster_agents(run)
-    # a recorded seat the lineup no longer lists is still this team's session while it runs
-    orchestra.refuse_changed_seats(before, seats, have | lanes.sessions(before))
+    orchestra.refuse_changed_seats(before, seats, have | left)
     lines = {
         s["tab"]: orchestra.launch_line(s, run) for s in seats if s["tab"] not in have
     }
