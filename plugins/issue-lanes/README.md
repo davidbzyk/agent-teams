@@ -39,6 +39,8 @@ Requirements: macOS with cmux, `tmux`, `python3` 3.14 or newer, `gh` logged in, 
 
 Runs live under `$TEAM_RUNS_ROOT`, else `~/.local/state/agent-team/lanes/runs`. The record is in Postgres, in the same database as the Mac team's (the lineup's `store`); make it once per Mac with `plugins/agent-team/launch/mac --setup-db`. The orchestrator records and acts on recommended in-scope choices; a lane only defers steps needing your own action or explicit permission with `--human`, freeing the seat. The `board` tab runs `board.py show` every 15 seconds, and serves the live board, where you can comment on any ticket, at `http://<this Mac's tailnet name>:8799/` for any device on your tailnet, or at `http://127.0.0.1:8799/` without Tailscale. Take `store` out of the lineup to keep the record in the run folder's files instead, with no comments. Switch either way with `--fresh`: it ends the running seats and their workspace, then starts every seat on the new run. Without it, a switch to Postgres is refused when the run it would take up keeps its record in files, as is a start on a new Postgres run while seats run on another, and a switch to files leaves the seats still running on the Postgres run while the ones it starts go on the new one.
 
+New runs default hard, database and review work to HIGH in `team.toml`; existing runs keep their own settings. A defect-class stop still requires a redesign ruling, but does not by itself change the issue's class or rung.
+
 | Option | What it does |
 |---|---|
 | `--fresh` | ends every seat's session and the workspace, then starts the lineup in a new run folder (the old one is kept) |

@@ -185,6 +185,7 @@ def test_the_second_finding_of_one_class_stops_the_ticket_until_a_redesign_rulin
     )
     t = tickets(run)["T1"]
     assert (t["stop"], t["findings"]) == (None, [])
+    assert t["class"] == "build"
     assert b(run, "take", "T1", "--seat", "agent2") == 0
 
 

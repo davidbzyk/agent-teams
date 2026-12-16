@@ -833,6 +833,24 @@ def test_tally_empty_and_bad_ledger(env, capsys):
 # ------------------------------------------------------------------------------------------ init
 
 
+def test_new_run_defaults_allow_high_seats_for_hard_database_and_review(env):
+    new = env.tmp / "rounds" / "defaults"
+    assert ht.main(["init", str(new), "--roster", str(FIXTURE)]) == 0
+    (new / "lineup.json").write_text(json.dumps({
+        "agents": {
+            "high": {"model_window": "high"},
+            "medium": {"model_window": "medium"},
+        },
+        "rungs": {"HIGH": ["high"], "MEDIUM": ["medium"]},
+    }))
+    for cls in ("hard", "database", "review"):
+        ticket = {"id": "T1", "class": cls}
+        assert board.class_rung(new, cls) == "HIGH"
+        assert board.above(new, "high", ticket) is None
+        assert "rung HIGH" in board.above(new, "medium", ticket)
+    assert board.class_rung(new, "build") == "MEDIUM"
+
+
 def test_init_creates_the_run_from_the_templates(env, capsys):
     new = env.tmp / "rounds" / "11-18-26-a"
     assert ht.main(["init", str(new), "--roster", str(FIXTURE)]) == 0
