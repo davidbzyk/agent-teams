@@ -23,10 +23,27 @@ import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 FOLDER = "commits"
-REPO = re.compile(r"([^/:]+/[^/:]+)$")
-LOGIN = re.compile(r"://[^/@\s]+@")  # the user and token an https remote's address can carry
+# A reading is published (run.json, the Pick-up-here issue), so nothing of the remote's address goes in
+# it but owner/name, and nothing git printed: an address can carry a login or a token anywhere in it
+NAME = re.compile(r"[A-Za-z0-9_.-]+")
+
+
+def repo_of(origin: str) -> str | None:
+    """owner/name from the remote's address, or None when it names no such pair."""
+    if "://" in origin:
+        path = urlsplit(origin).path  # no login, query or fragment
+    elif ":" in origin.split("/", 1)[0]:  # [user@]host:owner/name.git
+        path = origin.split(":", 1)[1]
+    else:
+        path = origin  # a folder
+    parts = [p for p in path.split("/") if p][-2:]
+    if len(parts) != 2:
+        return None
+    owner, name = parts[0], parts[1].removesuffix(".git")
+    return f"{owner}/{name}" if NAME.fullmatch(owner) and NAME.fullmatch(name) else None
 
 
 def git(folder: str, *args: str) -> subprocess.CompletedProcess[str]:
@@ -46,9 +63,7 @@ def read(folder: str | Path) -> dict[str, Any]:
         if top.returncode != 0:
             return {"at": at, "path": str(folder), "error": "no git repo here"}
         path = top.stdout.strip()
-        origin = git(path, "remote", "get-url", "origin").stdout.strip()
-        m = REPO.search(origin)
-        repo = m.group(1).removesuffix(".git") if m else None
+        repo = repo_of(git(path, "remote", "get-url", "origin").stdout.strip())
         # the default branch as GitHub has it now, not as this clone last fetched it
         head = git(path, "ls-remote", "--symref", "origin", "HEAD")
         if head.returncode == 0:
@@ -61,13 +76,12 @@ def read(folder: str | Path) -> dict[str, Any]:
                     sha = parts[0]
             remote: dict[str, Any] = {"ref": ref, "sha": sha}
         else:
-            said = (head.stderr or head.stdout).strip() or f"git ls-remote exited {head.returncode}"
-            remote = {"error": LOGIN.sub("://", said)}  # a token in the remote's address stays out of run.json
+            remote = {"error": f"GitHub could not be read: git ls-remote exited {head.returncode}"}
         sha = git(path, "rev-parse", "-q", "--verify", "HEAD").stdout.strip()
         branch = git(path, "symbolic-ref", "-q", "--short", "HEAD").stdout.strip()
         dirty = bool(git(path, "status", "--porcelain").stdout.strip())
     except (OSError, subprocess.SubprocessError) as e:
-        return {"at": at, "path": str(folder), "error": f"git could not run: {e}"}
+        return {"at": at, "path": str(folder), "error": f"git could not run ({type(e).__name__})"}
     return {"at": at, "repo": repo, "remote": remote,
             "checkout": {"path": path, "sha": sha or None, "branch": branch or None, "dirty": dirty}}  # fmt: skip
 

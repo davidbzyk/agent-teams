@@ -98,8 +98,24 @@ def test_an_error_keeps_no_login_a_remotes_address_carried(repo, monkeypatch):
 
     monkeypatch.setattr(commits, "git", failing)
     error = commits.read(repo)["remote"]["error"]
-    assert "ghp_secret" not in error and "x-access-token" not in error
-    assert "https://github.com/o/r.git/" in error and "403" in error
+    assert "ghp_secret" not in error and "x-access-token" not in error and "github.com" not in error
+    assert "128" in error  # why it failed, without anything git printed
+
+
+@pytest.mark.parametrize("origin", [
+    "https://x-access-token:ghp_secret@github.com/owner/app.git",
+    "https://github.com/owner/app.git?access_token=ghp_secret",
+    "https://github.com/owner/app#ghp_secret",
+    "git@github.com:owner/app.git",
+    "ssh://git@github.com/owner/app",
+])
+def test_a_reading_keeps_only_owner_and_name_of_the_remotes_address(origin):
+    assert commits.repo_of(origin) == "owner/app"  # no login, token, query or fragment
+
+
+def test_an_address_naming_no_owner_and_name_gives_no_repo():
+    assert commits.repo_of("") is None
+    assert commits.repo_of("https://github.com/app") is None
 
 
 def test_the_launch_takes_the_start_once_and_a_top_up_keeps_it(repo, tmp_path, run):
