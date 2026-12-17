@@ -644,6 +644,18 @@ def test_a_run_saved_with_a_host_to_publish_to_lands_there_whole_and_is_announce
     assert rows(log) == 1
 
 
+def test_a_machine_whose_proxy_is_kept_in_its_own_file_still_publishes_from_the_repos_env(home, run, tmp_path, monkeypatch, wire):
+    remote, log = wire
+    (tmp_path / "proxy.env").write_text("LANE_PROXY=http://proxy.example\nLANE_PROXY_KEY=k\n")
+    monkeypatch.setenv("AGENT_TEAM_PROXY_ENV", str(tmp_path / "proxy.env"))
+    (tmp_path / "repo.env").write_text("AGENT_TEAM_PUBLISH=mac\nAGENT_TEAM_SAVED_DB=lanes\n")
+    monkeypatch.setattr(ending.proxy, "OURS", tmp_path / "repo.env")
+    assert team.main(["--run", str(run), "end"]) == 0
+    (meta,) = saved_runs(tmp_path)
+    assert (remote / ".local/share/agent-team-runs" / meta.parent.parent.name / meta.parent.name / "DONE").is_file()
+    assert rows(log) == 1
+
+
 def test_a_run_saved_with_nowhere_to_publish_to_announces_nothing(home, run, tmp_path, wire):
     assert team.main(["--run", str(run), "end"]) == 0
     assert saved_runs(tmp_path) and not wire[1].exists()

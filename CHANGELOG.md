@@ -4,6 +4,8 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- agent-team: `AGENT_TEAM_SAVED_DB` and `AGENT_TEAM_PUBLISH` are read from the repo's `.env` even on a machine whose `AGENT_TEAM_PROXY_ENV` names a proxy file of its own, so its saved runs are published as its docs say.
+
 - agent-team: `team end` announces each saved run as a Rex lane is announced: a row in the `saved` table of the database `AGENT_TEAM_SAVED_DB` names, which wakes trace-to-skill on `run_saved`. With `AGENT_TEAM_PUBLISH` (an ssh host) the run is first copied to that host's saved runs, so a Linux server team's runs reach trace-to-skill on the Mac. Both are read from the repo's `.env`; `team publish <saved folder>` retries one that failed.
 - agent-team: the server-b skill adds four lessons from a run: restating a seat's message is still a relay, a redesign ruling resets a ticket's findings count, `board ready --without chatgpt-codex-connector` when Codex stops on its usage limit, and what to read before switching a shared checkout's branch.
 - agent-team and issue-lanes: a saved run's `run.json` records where the repo started and ended (`commits: {start, end}`: GitHub's default branch and the run's own checkout), as a cloud lane does. The launch takes the start before any seat starts, `team done` takes the end, and the save takes it when the run ended without that step; one that cannot be taken is null and stops nothing. The orchestrator now opens "Pick up here" at startup with the start line at the top, adds the end line at wind-down, and keeps its text with `team issue <link>`, which the save copies into `run.json`'s `issue`.
