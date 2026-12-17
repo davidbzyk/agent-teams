@@ -61,6 +61,9 @@ agent, in any CLI. There are no exceptions. A second look is a review ticket for
 No lane number, count or claim reaches the user until you opened the artifact it rests on (the PR,
 the file, the query result). If you cannot, say "lane-reported, unchecked" beside it.
 
+- Restating a seat's message in your own words is still a relay. "Matches what I saw" covers only
+  what your own commands showed; mark every other line "agentN-reported" (run 2026-12-15-2215,
+  mistakes 116-117: a recount and an index state relayed as checked).
 - Every "checked", "read" or "passed" names what you opened in the same turn: the file and line,
   the `git diff --stat`, or the command and its exit code. A Stop 2 approval quotes the diff stat,
   tests included.

@@ -26,6 +26,9 @@ carries each seat's CPU share and the disk floor.
 
 ## Shared mounts
 
+- Before switching a shared checkout's branch, read `git config remote.origin.promisor` and
+  `.git/hooks/post-checkout`. In a partial clone, `GIT_NO_LAZY_FETCH=1` leaves new files absent,
+  and a git-lfs post-checkout hook scans every untracked file (F-shared-cutover, 12-16: both hit).
 - Never search a whole shared mount (`find /`, `find <mount>`, `du` of a mount). Search the folder
   your ticket names.
 - Leave no caches or uncommitted work in shared roots. Scratch data goes in your own scratch root,
