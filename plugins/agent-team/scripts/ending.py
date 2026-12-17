@@ -500,30 +500,35 @@ def publish(dest: Path) -> str | None:
         return [f"echo {q(insert)} | {psql} -XqAt -v ON_ERROR_STOP=1 -v vm={q(vm)} -v lane={q(lane)} "
                 f"-v folder=\"$to\" -d {q(db)}"] if db else []  # fmt: skip
 
+    def step(argv: list[str]) -> tuple[str | None, str]:  # (why it failed, or None; what it printed)
+        try:
+            r = subprocess.run(argv, check=False, cwd="/", stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        except OSError as e:
+            return f"{argv[0]} could not run: {e}", ""
+        if r.returncode != 0:
+            return f"{argv[0]} failed: {(r.stderr.strip().splitlines() or [f'exit status {r.returncode}'])[-1]}", ""
+        return None, r.stdout
+
     if not host:
         if not db:
             return None
         psql = " ".join(map(q, shlex.split(os.environ.get("AGENT_TEAM_PSQL") or "psql")))
-        steps = [["/bin/sh", "-c", " && ".join([f"to={q(str(dest))}", *row(psql)])]]
-    else:
-        to = f".local/share/agent-team-runs/{lane}"
-        part, there = f"{to}/.publishing-{leaf}", f"{to}/{leaf}"
-        # a rerun finds the run there already and announces it again; the remote's login shell finds its psql
-        place = (f"cd && if [ -e {q(there)} ]; then rm -rf {q(part)}; else mv {q(part)} {q(there)}; fi"
-                 f' && to="$HOME"/{q(there)}')  # fmt: skip
-        ssh = ["ssh", "-o", "BatchMode=yes", host]
-        steps = [[*ssh, f"mkdir -p {q(to)}"],
-                 ["rsync", "-a", "-e", "ssh -o BatchMode=yes", f"{dest}/", f"{host}:{part}/"],
-                 [*ssh, 'exec "$SHELL" -lc ' + q(" && ".join([place, *row("psql")]))]]  # fmt: skip
-    for argv in steps:
-        try:
-            r = subprocess.run(argv, check=False, cwd="/", stdin=subprocess.DEVNULL, capture_output=True, text=True)
-        except OSError as e:
-            return f"{argv[0]} could not run: {e}"
-        if r.returncode != 0:
-            last = (r.stderr.strip().splitlines() or [f"exit status {r.returncode}"])[-1]
-            return f"{argv[0]} failed: {last}"
-    return None
+        return step(["/bin/sh", "-c", " && ".join([f"to={q(str(dest))}", *row(psql)])])[0]
+    to = f".local/share/agent-team-runs/{lane}"
+    part, there = f"{to}/.publishing-{leaf}", f"{to}/{leaf}"
+    ssh = ["ssh", "-o", "BatchMode=yes", host]
+    # a run already there (a retry after its row failed) is announced again, never copied again
+    why, out = step([*ssh, f"cd && mkdir -p {q(to)} && if [ -e {q(there)} ]; then echo there; fi"])
+    if why:
+        return why
+    place = [] if out.strip() == "there" else [f"mv {q(part)} {q(there)}"]
+    if place:
+        why = step(["rsync", "-a", "-e", "ssh -o BatchMode=yes", f"{dest}/", f"{host}:{part}/"])[0]
+        if why:
+            return why
+    # the host's login shell finds its psql: its own AGENT_TEAM_PSQL, as on a Mac whose Postgres is not linked
+    script = " && ".join(["cd", *place, f'to="$HOME"/{q(there)}', *row('${AGENT_TEAM_PSQL:-psql}')])
+    return step([*ssh, 'exec "$SHELL" -lc ' + q(script)])[0]
 
 
 def cmd_publish(folder: str) -> int:

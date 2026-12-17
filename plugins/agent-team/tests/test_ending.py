@@ -616,6 +616,7 @@ def wire(tmp_path, monkeypatch):
         (fakes / name).write_text(f'#!/bin/sh\necho "{name} $*" >>"{log}"\n{body}')
         (fakes / name).chmod(0o755)
     monkeypatch.setenv("PATH", f"{fakes}:{os.environ['PATH']}")
+    monkeypatch.delenv("AGENT_TEAM_PSQL", raising=False)  # yours would reach a real database from the "host"
     return remote, log
 
 
@@ -676,6 +677,38 @@ def test_a_publish_that_fails_leaves_the_save_and_team_publish_finishes_it_once(
     assert files_in(there) == files_in(dest)
     assert [p.name for p in there.parent.iterdir()] == [dest.name]
     assert rows(log) == 2
+
+
+def test_the_hosts_own_psql_setting_writes_its_row(home, run, tmp_path, monkeypatch, wire):
+    remote, log = wire
+    fakes = tmp_path / "wire"
+    (fakes / "pg-of-the-host").write_text((fakes / "psql").read_text())
+    (fakes / "pg-of-the-host").chmod(0o755)
+    (fakes / "psql").write_text('#!/bin/sh\necho "psql: not found" >&2\nexit 127\n')  # the host's PATH has none
+    ssh = fakes / "ssh"
+    ssh.write_text(ssh.read_text().replace("SHELL=", f'AGENT_TEAM_PSQL="{fakes / "pg-of-the-host"}" SHELL='))
+    monkeypatch.setenv("AGENT_TEAM_PUBLISH", "mac")
+    monkeypatch.setenv("AGENT_TEAM_SAVED_DB", "lanes")
+    assert team.main(["--run", str(run), "end"]) == 0
+    assert rows(log) == 1
+
+
+def test_a_retry_after_the_row_failed_announces_the_run_without_copying_it_again(home, run, tmp_path, monkeypatch, wire):
+    remote, log = wire
+    fakes = tmp_path / "wire"
+    psql = (fakes / "psql").read_text()
+    (fakes / "psql").write_text('#!/bin/sh\necho "psql: connection refused" >&2\nexit 2\n')
+    monkeypatch.setenv("AGENT_TEAM_PUBLISH", "mac")
+    monkeypatch.setenv("AGENT_TEAM_SAVED_DB", "lanes")
+    assert team.main(["--run", str(run), "end"]) == 0
+    (meta,) = saved_runs(tmp_path)
+    dest = meta.parent
+    there = remote / ".local/share/agent-team-runs" / dest.parent.name / dest.name
+    assert (there / "DONE").is_file() and rows(log) == 0
+    (fakes / "psql").write_text(psql)
+    (fakes / "rsync").write_text('#!/bin/sh\necho "rsync: copied again" >&2\nexit 1\n')
+    assert team.main(["publish", str(dest)]) == 0
+    assert rows(log) == 1 and files_in(there) == files_in(dest)
 
 
 def test_publish_takes_only_a_saved_run(run, monkeypatch, capsys):
