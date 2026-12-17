@@ -656,6 +656,12 @@ def test_a_machine_whose_proxy_is_kept_in_its_own_file_still_publishes_from_the_
     assert rows(log) == 1
 
 
+def test_no_test_reads_the_publish_settings_of_the_checkout_it_runs_in(run, tmp_path):
+    # the suite run from a checkout whose .env publishes would announce its fixture runs for real
+    checkout = Path(ending.__file__).resolve().parents[3] / ".env"
+    assert ending.proxy.OURS != checkout and not ending.proxy.OURS.exists()
+
+
 def test_a_run_saved_with_nowhere_to_publish_to_announces_nothing(home, run, tmp_path, wire):
     assert team.main(["--run", str(run), "end"]) == 0
     assert saved_runs(tmp_path) and not wire[1].exists()

@@ -122,6 +122,11 @@ def no_cli_api_proxy(monkeypatch, tmp_path):
     """Seats start as their roster says unless the test sets your proxy: your shell's own setting
     (AGENT_TEAM_PROXY_ENV), or the checkout's .env, would put bin/proxied before every seat command."""
     monkeypatch.setenv("AGENT_TEAM_PROXY_ENV", str(tmp_path / "no-proxy.env"))
+    if str(SCRIPTS) not in sys.path:
+        sys.path.insert(0, str(SCRIPTS))
+    import proxy  # the checkout's .env holds settings other than the proxy's, read past the file above
+
+    monkeypatch.setattr(proxy, "OURS", tmp_path / "no-checkout.env")
     for name in ("AGENT_TEAM_SAVED_DB", "AGENT_TEAM_PUBLISH"):  # a saved run is announced only where a test says
         monkeypatch.delenv(name, raising=False)
     monkeypatch.delenv("TEAM_OWNER_HOME", raising=False)  # set in an agy seat (bin/lean)
