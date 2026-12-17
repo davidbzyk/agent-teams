@@ -169,10 +169,10 @@ When `merge_by = "orchestrator"`, on every PR, a seat's or nobody's:
 4. The merge `board ready` prints (`gh pr merge <pr> --repo <owner/name> --squash --match-head-commit <sha>`), one PR at a time, only after the release
    before it succeeded. The hook refuses a commit that did not pass `board ready`. A failed release
    stops the line. A PR pushed with `--no-verify` is tested at its
-   head first. When GitHub refuses the merge only because its branch rule needs an approving review,
-   and the person has said to bypass it, that yes holds for every PR of the run. Merge with the
-   `--admin` line `board ready` prints, record the yes once with `board note - "<the person's words>"`,
-   and do not ask per PR.
+   head first. If GitHub still needs an approving review, obtain the review unless the person
+   explicitly permits bypassing that rule for this repository, PR and head commit. Only then use
+   the printed `--admin` command. Record the person's words and the exact scope with `board note`.
+   Never carry a one-time approval to a new head or another PR.
 5. In the same step: `team log`, `board done <ticket>`, the outcome and deductions (the `report-cards`
    skill), and the epic's lane-order row when there is one. Then QA after release (the `live-qa`
    skill).

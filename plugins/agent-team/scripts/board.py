@@ -2729,7 +2729,7 @@ def suites_part(fields: str = "") -> str:
 
 SUITES = suites_part()
 # a suite's check runs: the state each run reports itself (an app with no run has a suite, no runs)
-RUNS = " checkRuns(first: 100) { nodes { name status conclusion title } pageInfo { hasNextPage } }"
+RUNS = " checkRuns(first: 100) { nodes { id name status conclusion title } pageInfo { hasNextPage } }"
 SUITES_QUERY = (  # one line: gh passes it as a field
     "query($owner: String!, $name: String!, $oid: GitObjectID!, $suites: String) {"
     " repository(owner: $owner, name: $name) { object(oid: $oid) { ... on Commit {"
@@ -2744,7 +2744,7 @@ READY_QUERY = (  # one line: gh passes it as a field
     " pullRequest(number: $number) { number state headRefOid baseRefName mergeable reviewDecision"
     " commits(last: 1) { nodes { commit { oid statusCheckRollup { state"
     " contexts(first: 100, after: $contexts) { nodes { __typename"
-    " ... on CheckRun { name status conclusion checkSuite { workflowRun { workflow { name } } } }"
+    " ... on CheckRun { id name status conclusion checkSuite { workflowRun { workflow { name } } } }"
     " ... on StatusContext { context state } } pageInfo { hasNextPage endCursor } } }"
     + suites_part(RUNS)
     + " } } }"
@@ -2889,7 +2889,8 @@ NO_REVIEWER = "no review bot has reported on it"
 
 
 def unreviewed(
-    pr: dict[str, Any], suites_at: Callable[[str], list[dict[str, Any]]]
+    pr: dict[str, Any], suites_at: Callable[[str], list[dict[str, Any]]],
+    without: frozenset[str] = frozenset(),
 ) -> tuple[list[str], dict[str, str]]:
     """Why the PR's head is not reviewed yet, one reason per review bot, and the bots that did not
     review it ({bot: why}) without holding it up. The reviewers are the bots that left a review or
@@ -2934,9 +2935,9 @@ def unreviewed(
         if state is not None:
             bots.add(a["login"])
             states[a["login"]] = state
-    why = [] if bots else [NO_REVIEWER]
+    why = [] if bots or without else [NO_REVIEWER]
     reviewed: set[str] = set()  # the bots that did review the head
-    for bot in sorted(bots):
+    for bot in sorted(bots - without):
         mine = [r for app, r in runs if app == bot]
         if bot in states:
             open_ = [
@@ -3040,7 +3041,7 @@ def nonblocking_check(context: dict[str, Any], repo: str, names: set[str]) -> bo
     return failed and f"{repo.lower()}:{check_name(context)}" in names
 
 
-def ready_checks(tip: dict[str, Any], repo: str, names: set[str]) -> tuple[bool, list[str]]:
+def ready_checks(tip: dict[str, Any], repo: str, names: set[str], skipped: set[str]) -> tuple[bool, list[str]]:
     """Whether the head rollup blocks after configured checks are named, and their states."""
     state = rollup(tip)
     contexts = tip.get("contexts") or []
@@ -3050,6 +3051,9 @@ def ready_checks(tip: dict[str, Any], repo: str, names: set[str]) -> tuple[bool,
         kind = c.get("__typename")
         if kind == "CheckRun":
             status = str(c.get("status") or "")
+            if state == "PENDING" and c.get("id") in skipped and pending_review(c):
+                named.append(f"{check_name(c)}: {status.lower()}")
+                continue
             result = str(c.get("conclusion") or status).lower()
             bad = status != "COMPLETED" or c.get("conclusion") not in ("SUCCESS", "NEUTRAL", "SKIPPED")
         elif kind == "StatusContext":
@@ -3066,16 +3070,54 @@ def ready_checks(tip: dict[str, Any], repo: str, names: set[str]) -> tuple[bool,
     return blocked, named
 
 
-def ready_suites(pr: dict[str, Any], repo: str, names: set[str]) -> dict[str, Any]:
-    """A readiness-only view without configured check runs; the queue keeps the original view."""
+def pending_review(run: dict[str, Any]) -> bool:
+    """A shared app can also own unrelated CI jobs in the very same suite."""
+    return run["status"] in (
+        "QUEUED",
+        "IN_PROGRESS",
+        "PENDING",
+        "WAITING",
+        "REQUESTED",
+    ) and bool(
+        re.fullmatch(r"(?:(?:code|security)[ _-])?review", run["name"], re.IGNORECASE)
+    )
+
+
+def ready_suites(
+    pr: dict[str, Any], repo: str, names: set[str], without: frozenset[str]
+) -> tuple[dict[str, Any], set[str], frozenset[str]]:
+    """Apply overrides to this PR's suites and identify the same runs in the rollup.
+    Only a bot that actually posted can stand in for a missing reviewer."""
+    bots = {
+        a["login"]
+        for k in ("reviews", "comments")
+        for n in pr[k]["nodes"]
+        if (a := n.get("author") or {}).get("__typename") == "Bot"
+    }
+    waiting, skipped = set(), set()
     suites = []
-    for suite in (pr.get("checkSuites") or {}).get("nodes") or []:
+    for suite in of_pr((pr.get("checkSuites") or {}).get("nodes") or [], pr["number"]):
         found = suite.get("checkRuns") or {}
-        check_suite = {"workflowRun": suite.get("workflowRun")}
-        runs = [r for r in found.get("nodes") or []
-                if not nonblocking_check(r | {"checkSuite": check_suite}, repo, names)]
+        app = (suite.get("app") or {}).get("slug")
+        runs = []
+        for r in found.get("nodes") or []:
+            if nonblocking_check(r | {"checkSuite": suite}, repo, names):
+                continue
+            if app and pending_review(r):
+                waiting.add(app)
+                if app in without:
+                    if r.get("id"):
+                        skipped.add(r["id"])
+                    continue
+            runs.append(r)
         suites.append(suite | {"checkRuns": found | {"nodes": runs}})
-    return pr | {"checkSuites": {"nodes": suites}}
+    unknown = sorted(without - bots - waiting)
+    if unknown:
+        raise Refused(
+            f"--without {', '.join(unknown)}: not a bot that reviewed, commented or is pending on PR {pr['number']}"
+            f" (those that did: {', '.join(sorted(bots | waiting)) or 'none'})"
+        )
+    return pr | {"checkSuites": {"nodes": suites}}, skipped, without & bots
 
 
 def codex_pending(pending: list[str], pr: dict[str, Any]) -> tuple[list[str], list[str]]:
@@ -3144,28 +3186,12 @@ def cmd_ready(run: Path, args: argparse.Namespace) -> int:
     checks = rollup(tip)
     base = r.get("defaultBranchRef") or {}
     main_state = rollup(base.get("target"))
-    bots = {
-        a["login"]
-        for k in ("reviews", "comments")
-        for n in p[k]["nodes"]
-        if (a := n.get("author") or {}).get("__typename") == "Bot"
-    }
-    pending, declined = unreviewed(ready_suites(p, here, names), lambda oid: commit_suites(oid, cwd, repo))
+    view, skipped, without = ready_suites(p, here, names, frozenset(args.without))
+    pending, declined = unreviewed(view, lambda oid: commit_suites(oid, cwd, repo), without)
     pending, named = codex_pending(pending, p)
-    waiting = {w.split(" ")[0] for w in pending}  # a bot whose review check is still queued or running
-    unknown = sorted(set(args.without) - bots - waiting)
-    if unknown:
-        raise Refused(
-            f"--without {', '.join(unknown)}: not a bot that reviewed, commented or is pending on PR {args.pr}"
-            f" (those that did: {', '.join(sorted(bots)) or 'none'})"
-        )
-    print(f"PR {args.pr} ({p['state'].lower()}), head {p['headRefOid']}")
-    blocked_checks, named_checks = ready_checks(tip, here, names)
+    blocked_checks, named_checks = ready_checks(tip, here, names, skipped)
     named += named_checks
-    pending = [w for w in pending if w.split(" ")[0] not in args.without]
-    if args.without:  # that reason means every bot on the PR only commented, and one is named
-        pending = [w for w in pending if w != NO_REVIEWER]
-    declined = {k: v for k, v in declined.items() if k not in args.without}
+    print(f"PR {args.pr} ({p['state'].lower()}), head {p['headRefOid']}")
     base_ref = p.get("baseRefName") or "its base"
     merges = str(p.get("mergeable") or "UNKNOWN")
     print(f"  unresolved review threads: {unresolved}")
@@ -3209,7 +3235,9 @@ def cmd_ready(run: Path, args: argparse.Namespace) -> int:
     merge = f"gh pr merge {args.pr} --repo {here} --squash --match-head-commit {p['headRefOid']}"
     print(f"merge it with: {merge}")
     if p.get("reviewDecision") == "REVIEW_REQUIRED":
-        print("  approval: GitHub's branch rule needs an approving review; with the person's yes for this run, merge with --admin")
+        # The hook checks readiness. Only the person can grant a branch-rule exception.
+        print(f"  approval: GitHub's branch rule needs an approving review. Use --admin only with "
+              f"explicit permission for {here}#{args.pr} at {p['headRefOid']}.")
         print(f"merge it with: {merge} --admin")
     return 0
 

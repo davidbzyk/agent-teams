@@ -62,7 +62,7 @@ or not built. One written only when the user asks is a deduction on your own car
    "What went wrong" from `board handoff`, with each seat's checker mistakes by kind. Each QA result is
    the seat's last `board handoff` line for that ticket, quoted. Each round count is the `outcome`
    row's `rounds`. None comes from memory.
-   In "Pick up here", quote permissions in the person’s words and preserve their exact scope.
+   In "Pick up here", quote permissions in the person's words and preserve their exact scope.
    A one-time permission never carries over to another PR, commit or run.
 8. **Where the repo ended.** Once `board left` names nothing, run `team commits end` and put its `start`
    and `end` lines at the top of "Pick up here" in its last update, then keep that text with

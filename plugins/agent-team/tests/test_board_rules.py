@@ -1295,8 +1295,10 @@ def test_the_merge_guard_takes_the_admin_line_only_at_the_head_that_passed(run, 
 
 
 def test_ready_without_names_a_bot_whose_review_check_is_only_queued(run, monkeypatch, capsys):
-    queued = suite(None, None, app="github-actions", runs=(check_run("QUEUED", None),))
-    ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", suites=[suite(1), queued])  # it never commented
+    run_check = check_run("QUEUED", None) | {"id": "R1"}
+    queued = suite(2, None, app="github-actions", runs=(run_check,))
+    context = workflow_check("Code review", None, "QUEUED") | {"id": "R1"}
+    ready_github(monkeypatch, [], "PENDING", "SUCCESS", suites=[suite(1), queued], contexts=[context])
     assert b(run, "ready", "7") == 1
     assert "github-actions review is queued" in capsys.readouterr().err
     assert b(run, "ready", "7", "--without", "github-actions") == 0
@@ -1310,3 +1312,82 @@ def test_ready_without_a_queued_bot_still_counts_its_threads(run, monkeypatch, c
     ready_github(monkeypatch, [False], "SUCCESS", "SUCCESS", suites=[suite(1), queued])
     assert b(run, "ready", "7", "--without", "github-actions") == 1
     assert "1 review thread open" in capsys.readouterr().err
+
+
+def test_ready_without_cannot_name_a_word_from_a_reason(run, monkeypatch, capsys):
+    """An empty review list cannot supply a bot identity."""
+    ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", reviews=[])
+    assert b(run, "ready", "7", "--without", "no") == 1
+    assert "--without no: not a bot" in capsys.readouterr().err
+    assert not passed(run)
+
+
+@pytest.mark.parametrize("other", [None, "test", "failure", "another PR"])
+def test_ready_without_only_skips_the_matching_pending_review(run, monkeypatch, other):
+    """Only the matching review run may be skipped, even for a shared app."""
+    queued = check_run("IN_PROGRESS", None, name="code-review") | {"id": "R1"}
+    contexts = [
+        workflow_check("Code review", None, "IN_PROGRESS")
+        | {"id": "R1", "name": "code-review"}
+    ]
+    suites = [suite(1), suite(2, None, app="github-actions", runs=(queued,))]
+    if other:
+        name = "code-review" if other == "another PR" else "test"
+        status, result = (
+            ("COMPLETED", "FAILURE") if other == "failure" else ("QUEUED", None)
+        )
+        check = check_run(status, result, name=name) | {"id": "R2"}
+        suites.append(
+            suite(
+                3,
+                result,
+                app="github-actions",
+                prs=(8,) if other == "another PR" else (7,),
+                runs=(check,),
+            )
+        )
+        contexts.append(
+            workflow_check("CI", result, status) | {"id": "R2", "name": name}
+        )
+    ready_github(
+        monkeypatch,
+        [],
+        "FAILURE" if other == "failure" else "PENDING",
+        "SUCCESS",
+        suites=suites,
+        contexts=contexts,
+    )
+    assert b(run, "ready", "7", "--without", "github-actions") == int(other is not None)
+
+
+def test_ready_scopes_bypass_permission_to_the_checked_head(run, monkeypatch, capsys):
+    """The command's guidance must keep a one-off exception local to this PR."""
+    ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", decision="REVIEW_REQUIRED")
+    assert b(run, "ready", "7") == 0
+    assert "explicit permission for o/r#7 at abc123" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "app, name, prs",
+    [("", "review", (7,)), ("ci", "build", (7,)), ("ci", "review", (8,))],
+)
+def test_ready_without_requires_a_review_app_on_this_pr(
+    run, monkeypatch, capsys, app, name, prs
+):
+    """A missing slug, another PR or a plain CI job supplies no review identity."""
+    queued = suite(
+        2, None, app=app, prs=prs, runs=(check_run("QUEUED", None, name=name),)
+    )
+    ready_github(monkeypatch, [], "PENDING", "SUCCESS", suites=[queued])
+    assert b(run, "ready", "7", "--without", app or "unknown") == 1
+    assert "not a bot" in capsys.readouterr().err
+
+
+def test_ready_without_a_check_alone_does_not_supply_a_reviewer(
+    run, monkeypatch, capsys
+):
+    """A pending review app is not evidence that any bot has posted."""
+    queued = suite(2, None, app="ci", runs=(check_run("QUEUED", None),))
+    ready_github(monkeypatch, [], "SUCCESS", "SUCCESS", reviews=[], suites=[queued])
+    assert b(run, "ready", "7", "--without", "ci") == 1
+    assert "no review bot has reported" in capsys.readouterr().err
