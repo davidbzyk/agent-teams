@@ -454,6 +454,9 @@ def cmd_end(run: Path) -> int:
         tell(f"{run.name} could NOT be saved. See {run}/locks/end.log")
         return 1
     convert(run, dest)
+    why = publish(dest)
+    if why:
+        say(run, f"team end: {run.name} is saved, but was not published ({why}); run `team publish {dest}`")
     after_save(run, dest)
     tell(f"{run.name} is saved in {dest}" + (f"; {len(left)} things were not closed" if left else ""))
     return 1 if left else 0
@@ -479,6 +482,67 @@ def convert(run: Path, dest: Path) -> None:
             continue
         if r.returncode != 0:
             say(run, f"team end: could not convert {logs} (see convert.log in {dest})")
+
+
+def publish(dest: Path) -> str | None:
+    """Announce a saved run as a Rex lane's is: a row in the `saved` table of the psql database
+    AGENT_TEAM_SAVED_DB names, whose trigger wakes whatever listens on run_saved (trace-to-skill).
+    With AGENT_TEAM_PUBLISH, an ssh host, the run is first copied into that host's own folder of saved
+    runs, moved into place in one rename as keep() does, and the row goes into that host's database.
+    Both are read from the environment, else the repo's .env. Why it failed, or None."""
+    db, host = proxy.value("AGENT_TEAM_SAVED_DB"), proxy.value("AGENT_TEAM_PUBLISH")
+    lane, leaf = dest.parent.name, dest.name
+    q = shlex.quote
+    insert = "insert into saved (vm, lane, folder) values (:'vm', :'lane', :'folder')"
+
+    def row(psql: str) -> list[str]:  # the shell line that writes the row for the run at $to, if there is a database
+        vm = socket.gethostname().split(".")[0]
+        return [f"echo {q(insert)} | {psql} -XqAt -v ON_ERROR_STOP=1 -v vm={q(vm)} -v lane={q(lane)} "
+                f"-v folder=\"$to\" -d {q(db)}"] if db else []  # fmt: skip
+
+    def step(argv: list[str]) -> tuple[str | None, str]:  # (why it failed, or None; what it printed)
+        try:
+            r = subprocess.run(argv, check=False, cwd="/", stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        except OSError as e:
+            return f"{argv[0]} could not run: {e}", ""
+        if r.returncode != 0:
+            return f"{argv[0]} failed: {(r.stderr.strip().splitlines() or [f'exit status {r.returncode}'])[-1]}", ""
+        return None, r.stdout
+
+    if not host:
+        if not db:
+            return None
+        psql = " ".join(map(q, shlex.split(os.environ.get("AGENT_TEAM_PSQL") or "psql")))
+        return step(["/bin/sh", "-c", " && ".join([f"to={q(str(dest))}", *row(psql)])])[0]
+    to = f".local/share/agent-team-runs/{lane}"
+    part, there = f"{to}/.publishing-{leaf}", f"{to}/{leaf}"
+    ssh = ["ssh", "-o", "BatchMode=yes", host]
+    # a run already there (a retry after its row failed) is announced again, never copied again
+    why, out = step([*ssh, f"cd && mkdir -p {q(to)} && if [ -e {q(there)} ]; then echo there; fi"])
+    if why:
+        return why
+    place = [] if out.strip() == "there" else [f"mv {q(part)} {q(there)}"]
+    if place:
+        why = step(["rsync", "-a", "-e", "ssh -o BatchMode=yes", f"{dest}/", f"{host}:{part}/"])[0]
+        if why:
+            return why
+    # the host's login shell finds its psql: its own AGENT_TEAM_PSQL, as on a Mac whose Postgres is not linked
+    script = " && ".join(["cd", *place, f'to="$HOME"/{q(there)}', *row('${AGENT_TEAM_PSQL:-psql}')])
+    return step([*ssh, 'exec "$SHELL" -lc ' + q(script)])[0]
+
+
+def cmd_publish(folder: str) -> int:
+    """`team publish FOLDER`: announce a saved run again, after a publish that failed."""
+    dest = Path(folder).absolute()
+    if not (dest / "DONE").is_file():
+        raise team.TeamError(f"{dest} is not a saved run (it has no DONE)")
+    if not (proxy.value("AGENT_TEAM_SAVED_DB") or proxy.value("AGENT_TEAM_PUBLISH")):
+        raise team.TeamError("nowhere to publish: set AGENT_TEAM_SAVED_DB or AGENT_TEAM_PUBLISH in the repo's .env")
+    why = publish(dest)
+    if why:
+        raise team.TeamError(f"{dest.parent.name}/{dest.name} was not published: {why}")
+    print(f"Published {dest.parent.name}/{dest.name}")
+    return 0
 
 
 def after_save(run: Path, dest: Path) -> None:

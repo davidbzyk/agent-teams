@@ -595,3 +595,123 @@ def test_a_converter_that_fails_leaves_the_save_standing(home, run, tmp_path, mo
     (meta,) = saved_runs(tmp_path)
     assert (meta.parent / "DONE").is_file()
     assert "could not convert" in capsys.readouterr().err
+
+
+@pytest.fixture
+def wire(tmp_path, monkeypatch):
+    """Another machine's home, and fakes on PATH that log each call: ssh runs its command in that home
+    (with a login shell that reads no profile, which would put the real psql first), rsync copies a
+    folder into it, and psql takes the row it is given."""
+    remote, log, fakes = tmp_path / "remote", tmp_path / "wire.log", tmp_path / "wire"
+    remote.mkdir()
+    fakes.mkdir()
+    (fakes / "login").write_text('#!/bin/sh\nshift\nexec /bin/sh -c "$1"\n')
+    (fakes / "login").chmod(0o755)
+    bodies = {
+        "ssh": f'while [ "$1" = -o ]; do shift 2; done; shift\ncd "{remote}" && HOME="{remote}" SHELL="{fakes / "login"}" exec /bin/sh -c "$*"\n',
+        "rsync": f'for a; do src=$dst; dst=$a; done\nmkdir -p "{remote}/${{dst#*:}}" && cp -R "$src". "{remote}/${{dst#*:}}"\n',
+        "psql": f'cat >>"{log}"\n',
+    }
+    for name, body in bodies.items():
+        (fakes / name).write_text(f'#!/bin/sh\necho "{name} $*" >>"{log}"\n{body}')
+        (fakes / name).chmod(0o755)
+    monkeypatch.setenv("PATH", f"{fakes}:{os.environ['PATH']}")
+    monkeypatch.delenv("AGENT_TEAM_PSQL", raising=False)  # yours would reach a real database from the "host"
+    return remote, log
+
+
+def rows(log: Path) -> int:
+    """How many rows psql was given: the lines it read, never the ssh command that holds one."""
+    return sum(line.startswith("insert into saved (vm, lane, folder)") for line in log.read_text().splitlines())
+
+
+def files_in(folder: Path) -> list[str]:
+    return sorted(str(p.relative_to(folder)) for p in folder.rglob("*") if p.is_file())
+
+
+def test_a_run_saved_with_a_host_to_publish_to_lands_there_whole_and_is_announced_in_its_database(home, run, tmp_path, monkeypatch, wire):
+    remote, log = wire
+    (tmp_path / "settings.env").write_text("LANE_PROXY=\nAGENT_TEAM_PUBLISH=mac\nexport AGENT_TEAM_SAVED_DB='lanes'\n")
+    monkeypatch.setenv("AGENT_TEAM_PROXY_ENV", str(tmp_path / "settings.env"))
+    assert team.main(["--run", str(run), "end"]) == 0
+    (meta,) = saved_runs(tmp_path)
+    dest = meta.parent
+    there = remote / ".local/share/agent-team-runs" / dest.parent.name / dest.name
+    assert files_in(there) == files_in(dest) and (there / "DONE").is_file()
+    assert [p.name for p in there.parent.iterdir()] == [dest.name]  # nothing half-copied left beside it
+    calls = log.read_text()
+    assert f"-v lane={dest.parent.name} -v folder={there} -d lanes" in calls
+    assert rows(log) == 1
+
+
+def test_a_run_saved_with_nowhere_to_publish_to_announces_nothing(home, run, tmp_path, wire):
+    assert team.main(["--run", str(run), "end"]) == 0
+    assert saved_runs(tmp_path) and not wire[1].exists()
+
+
+def test_a_run_saved_with_only_a_database_is_announced_where_it_was_saved(home, run, tmp_path, monkeypatch, wire):
+    monkeypatch.setenv("AGENT_TEAM_SAVED_DB", "lanes")
+    assert team.main(["--run", str(run), "end"]) == 0
+    (meta,) = saved_runs(tmp_path)
+    calls = wire[1].read_text()
+    assert f"-v folder={meta.parent} -d lanes" in calls
+    assert "ssh" not in calls and "rsync" not in calls
+
+
+def test_a_publish_that_fails_leaves_the_save_and_team_publish_finishes_it_once(home, run, tmp_path, monkeypatch, wire, capsys):
+    remote, log = wire
+    monkeypatch.setenv("AGENT_TEAM_PUBLISH", "mac")
+    monkeypatch.setenv("AGENT_TEAM_SAVED_DB", "lanes")
+    rsync = tmp_path / "wire" / "rsync"
+    good = rsync.read_text()
+    rsync.write_text('#!/bin/sh\necho "rsync: connection unexpectedly closed" >&2\nexit 12\n')
+    assert team.main(["--run", str(run), "end"]) == 0
+    (meta,) = saved_runs(tmp_path)
+    dest = meta.parent
+    assert f"run `team publish {dest}`" in capsys.readouterr().err
+    assert rows(log) == 0  # a run not there is never announced
+    rsync.write_text(good)
+    for _ in range(2):  # a second publish finds it there and announces it again, copied once
+        assert team.main(["publish", str(dest)]) == 0
+    there = remote / ".local/share/agent-team-runs" / dest.parent.name / dest.name
+    assert files_in(there) == files_in(dest)
+    assert [p.name for p in there.parent.iterdir()] == [dest.name]
+    assert rows(log) == 2
+
+
+def test_the_hosts_own_psql_setting_writes_its_row(home, run, tmp_path, monkeypatch, wire):
+    remote, log = wire
+    fakes = tmp_path / "wire"
+    (fakes / "pg-of-the-host").write_text((fakes / "psql").read_text())
+    (fakes / "pg-of-the-host").chmod(0o755)
+    (fakes / "psql").write_text('#!/bin/sh\necho "psql: not found" >&2\nexit 127\n')  # the host's PATH has none
+    ssh = fakes / "ssh"
+    ssh.write_text(ssh.read_text().replace("SHELL=", f'AGENT_TEAM_PSQL="{fakes / "pg-of-the-host"}" SHELL='))
+    monkeypatch.setenv("AGENT_TEAM_PUBLISH", "mac")
+    monkeypatch.setenv("AGENT_TEAM_SAVED_DB", "lanes")
+    assert team.main(["--run", str(run), "end"]) == 0
+    assert rows(log) == 1
+
+
+def test_a_retry_after_the_row_failed_announces_the_run_without_copying_it_again(home, run, tmp_path, monkeypatch, wire):
+    remote, log = wire
+    fakes = tmp_path / "wire"
+    psql = (fakes / "psql").read_text()
+    (fakes / "psql").write_text('#!/bin/sh\necho "psql: connection refused" >&2\nexit 2\n')
+    monkeypatch.setenv("AGENT_TEAM_PUBLISH", "mac")
+    monkeypatch.setenv("AGENT_TEAM_SAVED_DB", "lanes")
+    assert team.main(["--run", str(run), "end"]) == 0
+    (meta,) = saved_runs(tmp_path)
+    dest = meta.parent
+    there = remote / ".local/share/agent-team-runs" / dest.parent.name / dest.name
+    assert (there / "DONE").is_file() and rows(log) == 0
+    (fakes / "psql").write_text(psql)
+    (fakes / "rsync").write_text('#!/bin/sh\necho "rsync: copied again" >&2\nexit 1\n')
+    assert team.main(["publish", str(dest)]) == 0
+    assert rows(log) == 1 and files_in(there) == files_in(dest)
+
+
+def test_publish_takes_only_a_saved_run(run, monkeypatch, capsys):
+    monkeypatch.setenv("AGENT_TEAM_SAVED_DB", "lanes")
+    assert team.main(["publish", str(run)]) != 0
+    assert "is not a saved run" in capsys.readouterr().err

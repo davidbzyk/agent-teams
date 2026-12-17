@@ -12,6 +12,7 @@
   team.py [--run RUN_DIR] tally [--round N] [--json]
   team.py [--run RUN_DIR] done | end   (ending.py: how a team ends, and where its run is saved)
   team.py [--run RUN_DIR] issue URL < TEXT   (ending.py: the Pick-up-here issue's text, for the save)
+  team.py publish SAVED_RUN   (ending.py: announce a saved run again)
   team.py [--run RUN_DIR] commits [start FOLDER | end | read [FOLDER]]   (commits.py: run.json's commits)
   team.py init RUN_DIR --roster PATH
   team.py team --roster PATH --runs-root DIR [--remote-host HOST]
@@ -1659,6 +1660,8 @@ def build_parser() -> argparse.ArgumentParser:
     iu.add_argument("url", help="the issue's link")
     command("done", "the orchestrator's last command: nothing left, then the team is closed and saved")
     command("end","close the team and save its run (by hand; a seat runs done)")
+    pb = command("publish", "announce a saved run again (AGENT_TEAM_SAVED_DB, AGENT_TEAM_PUBLISH), after one that failed")
+    pb.add_argument("folder", help="the saved run's folder")
     w = command("wake", "be told when a GitHub Actions run (a release, a deploy) ends, by a watch on its own")
     w.add_argument("number", help="the run's number, as `gh run list` gives it")
     w.add_argument("--repo", help="OWNER/REPO, when not the repo of the current folder")
@@ -1717,6 +1720,10 @@ def main(
             return cmd_team(args)
         if args.cmd == "discover":
             return cmd_discover(args)
+        if args.cmd == "publish":
+            import ending  # it uses this module
+
+            return ending.cmd_publish(args.folder)
         if not args.run:
             raise TeamError("give --run RUN_DIR or set TEAM_RUN")
         run = Path(args.run)
