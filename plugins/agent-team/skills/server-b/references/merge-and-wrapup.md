@@ -39,8 +39,6 @@ orchestrator approves exactly the same way and then hands the approved PR to the
   ruling for each pair (PR 694, run 2026-12-15-2215).
 - When Codex stops on its usage limit, run `board ready N --without chatgpt-codex-connector` and name
   the skipped review in the PR body (Dave 12-16: a failing Codex check never blocks; PR 92).
-- harbor-datasets has no review bots, so `board ready` there waits on none: your diff read and the
-  real run are the whole review (PRs 30 and 31 there: no bot reviews, no checks).
 - One release at a time.
 
 ## Routine work
