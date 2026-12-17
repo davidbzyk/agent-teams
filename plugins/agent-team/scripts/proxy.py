@@ -22,17 +22,23 @@ EFFORTS = ("low", "medium", "high", "xhigh")
 LOGINS = ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN")
 
 
-def settings(path: Path) -> dict[str, str] | None:
-    """{"address", "key"} from the file, or None when either is missing."""
+def pairs(path: Path) -> dict[str, str]:
+    """Each NAME=value line of a .env file, its quotes stripped; none when it cannot be read as text."""
     try:
         text = path.read_text()
-    except (OSError, ValueError):  # a file that is not text holds no proxy either
-        return None
+    except (OSError, ValueError):
+        return {}
     found = {}
     for line in text.splitlines():
         name, sep, value = line.strip().removeprefix("export ").partition("=")
-        if sep and name in ("LANE_PROXY", "LANE_PROXY_KEY"):
+        if sep:
             found[name] = value.strip().strip("'\"")
+    return found
+
+
+def settings(path: Path) -> dict[str, str] | None:
+    """{"address", "key"} from the file, or None when either is missing."""
+    found = pairs(path)
     if not found.get("LANE_PROXY") or not found.get("LANE_PROXY_KEY"):
         return None
     return {"address": found["LANE_PROXY"].rstrip("/"), "key": found["LANE_PROXY_KEY"]}
@@ -58,9 +64,19 @@ OURS = ours()
 def setting(env) -> Path | None:
     """The file holding your proxy's address and key (the one AGENT_TEAM_PROXY_ENV names, else the
     repo's .env), or None when it holds none."""
-    named = env.get("AGENT_TEAM_PROXY_ENV")
-    path = Path(named).expanduser().absolute() if named else OURS  # named in seats that start elsewhere
+    path = env_file(env)
     return path if settings(path) else None
+
+
+def env_file(env) -> Path:
+    """The file your settings are kept in: the one AGENT_TEAM_PROXY_ENV names, else the repo's .env."""
+    named = env.get("AGENT_TEAM_PROXY_ENV")
+    return Path(named).expanduser().absolute() if named else OURS  # named in seats that start elsewhere
+
+
+def value(name: str, env=os.environ) -> str | None:
+    """A setting kept as the proxy's are: the environment's, else the settings file's."""
+    return env.get(name) or pairs(env_file(env)).get(name) or None
 
 
 def answers(proxy: dict[str, str], timeout: float = 5) -> bool:
