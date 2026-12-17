@@ -75,8 +75,9 @@ def env_file(env) -> Path:
 
 
 def value(name: str, env=os.environ) -> str | None:
-    """A setting kept as the proxy's are: the environment's, else the settings file's."""
-    return env.get(name) or pairs(env_file(env)).get(name) or None
+    """A setting: the environment's, else the settings file's, else the repo's .env (which a machine
+    keeping its proxy in a file of its own still holds its other settings in)."""
+    return env.get(name) or pairs(env_file(env)).get(name) or pairs(OURS).get(name) or None
 
 
 def answers(proxy: dict[str, str], timeout: float = 5) -> bool:
