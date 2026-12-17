@@ -44,6 +44,9 @@ money, needs the user's yes before it is briefed.
 4. Stop 2: the seat's diff; approve on the diff file's `## For approval` block, with the commit it
    names, and `review.py`'s count line (or the repo's own review command's, when `team.toml` sets
    one), then it opens the PR. XHIGH classes get a `P6` review ticket.
+   When a PR's diff passes twice the size approved at Stop 1, or a third round brings back a defect
+   class already ruled on, don't rule another redesign. Re-run Stop 1 with the new size and a split,
+   and record it with `board note`.
 5. Review: a board ticket for another seat (`P6` below). Never a subagent.
 6. Approve it yourself (validate the For-approval block against the spec, check CI and threads, test it for real), then
    merge it without asking the user when `merge_by` is `orchestrator` (`merge-and-wrapup.md`).
@@ -61,9 +64,8 @@ agent, in any CLI. There are no exceptions. A second look is a review ticket for
 No lane number, count or claim reaches the user until you opened the artifact it rests on (the PR,
 the file, the query result). If you cannot, say "lane-reported, unchecked" beside it.
 
-- Restating a seat's message in your own words is still a relay. "Matches what I saw" covers only
-  what your own commands showed; mark every other line "agentN-reported" (run 2026-12-15-2215,
-  mistakes 116-117: a recount and an index state relayed as checked).
+- Report with the two-part reply in `orchestrator-loop` (`Checked:` / `Seat-reported, unchecked:`).
+  Restating a seat's message is still a relay.
 - Every "checked", "read" or "passed" names what you opened in the same turn: the file and line,
   the `git diff --stat`, or the command and its exit code. A Stop 2 approval quotes the diff stat,
   tests included.

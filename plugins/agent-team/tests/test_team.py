@@ -1329,6 +1329,17 @@ def test_assign_sends_the_full_title_and_lists_open_marks(env, capsys, ticket):
     assert "mistake 2" not in text and "other" not in text
 
 
+def test_assign_names_each_skill_by_its_full_path(env, ticket):
+    import roles
+
+    assert ticket("add", "fix the page", "--class", "build") == 0
+    assert team(env, "assign", "agent1", "T1") == 0
+    text = told(env)
+    for s in roles.skills("build"):
+        assert str(roles.SKILLS / s / "SKILL.md") in text
+    assert "Skills, under" not in text
+
+
 def test_assign_names_the_tickets_spec(env, ticket, tmp_path):
     spec = tmp_path / "T1.md"
     spec.write_text("the plan")

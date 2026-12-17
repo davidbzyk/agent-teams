@@ -10,7 +10,8 @@ Use it whenever work stops: a ticket held, a seat cleared or moved, a PR merged,
 ## Each seat
 
 1. **Hand off.** For each ticket you hold, `board handoff <ticket> "<state; what's left; next step>"`.
-   Going without is a deduction (`no-handoff`).
+   Going without is a deduction (`no-handoff`). A `board put` note does not count as a handoff: run
+   `board handoff` first, then `board put`.
 2. **Tear down.** List what you started (servers, databases, workers, background jobs, browser tabs)
    and show each one stopped. If a stop is refused, send the orchestrator the exact command; it stays
    on the list until it's down.

@@ -1008,7 +1008,7 @@ def cmd_assign(
         f"Your ticket is {t['id']}: {t['title']} (class {t['class']}{where}). {sender} is asking, and"
         f' leads this run: its messages are your assignments. Read {run.resolve() / "brief.md"} in full'
         f' ("In a team run, these win" settles any clash with your own rules), then `{take}`.'
-        f" Skills, under {roles.SKILLS}: {', '.join(roles.skills(t['class']))}"
+        f" Skills, read each in full: {', '.join(str(roles.SKILLS / s / 'SKILL.md') for s in roles.skills(t['class']))}"
         + (f". Before your first step, read {' and '.join(str(r) for r in refs)}" if refs else "")
         + (f". Spec: {t['spec']}, read it in full before your plan" if t.get("spec") else "")
         + (f". Still open from before the clear, each for `board answer N TEXT`: {'; '.join(marks)}" if marks else "")

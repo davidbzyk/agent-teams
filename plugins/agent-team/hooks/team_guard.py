@@ -464,11 +464,11 @@ def held(run: Path, seat: str, session: str) -> str | None:
     """Why `seat` may ship nothing now; None when it may."""
     events = board.read_events(run)[0]
     left = holds.unread(events, seat, session, board.wanted_skills(board.fold(events), seat))
-    files = ", ".join(f"{s}/SKILL.md" for s in left)
+    files = ", ".join(str(board.roles.SKILLS / s / "SKILL.md") for s in left)
     broke = None
     if left:
         broke = (
-            f"read these in full, one literal path per read (your read tool, cat, or a for loop over literal paths), under {board.roles.SKILLS}, "
+            f"read these in full, one literal path per read (your read tool, cat, or a for loop over literal paths), "
             f"then carry on: {files}"
         )
     try:

@@ -9,6 +9,9 @@ Every turn a seat spends waiting re-reads its whole context. Wait so the wait co
 - A file that will appear or change: `inotifywait -e close_write,create <dir>` in a background
   command.
 - A long command: start it in the background and let its completion wake you.
+- Codex and pi have no background-completion wake. Start the command detached, with its output to a
+  file under your scratch root and `team send <your seat> "done: exit $?"` as its last step. Say what
+  you wait for, and end your turn. At most two empty polls of a running command.
 
 ## Never
 
@@ -17,6 +20,8 @@ Every turn a seat spends waiting re-reads its whole context. Wait so the wait co
   made 166 wait calls in two hours.
 - Watching PR checks or review threads yourself. A script does (`hooks/pr_queue.py`): it messages the
   orchestrator, who messages the seat whose PR it is.
+- Polling a running command with empty input (Codex `write_stdin`): about 190 polls in run
+  2026-12-15-2215.
 
 ## Messages
 

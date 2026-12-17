@@ -1548,7 +1548,9 @@ def print_taken(run: Path, seat: str, tid: str) -> int:
     for x in below:
         print(f"  stacked on {x['id']}, in review: PR {x['pr']}, branch {x['branch'] or '?'}")
     print(f"  rulings: {run / 'brief.md'}, \"This run's rulings\"")
-    print(f"  skills, under {roles.SKILLS}: {', '.join(roles.skills(t['class']))}")
+    print("  skills, read each in full:")
+    for s in roles.skills(t["class"]):
+        print(f"    {roles.SKILLS / s / 'SKILL.md'}")
     if t["handoff"]:
         print(f"  last handoff: {handoff_line(t)}")
     history = [
