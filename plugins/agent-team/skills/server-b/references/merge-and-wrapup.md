@@ -34,6 +34,11 @@ orchestrator approves exactly the same way and then hands the approved PR to the
   none, every valid finding is fixed in the same PR, however many rounds that takes, with no
   follow-up PRs.
 - Never merge while the PR's checks are failing or still running.
+- A redesign ruling (`board ruling ID redesign`) resets a ticket's findings count, and the board
+  stops a seat at two findings of one class, so a round with three or more such findings needs a
+  ruling for each pair (PR 694, run 2026-12-15-2215).
+- When Codex stops on its usage limit, run `board ready N --without chatgpt-codex-connector` and name
+  the skipped review in the PR body (Dave 12-16: a failing Codex check never blocks; PR 92).
 - One release at a time.
 
 ## Routine work
