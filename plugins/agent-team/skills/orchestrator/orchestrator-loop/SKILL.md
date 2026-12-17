@@ -35,6 +35,10 @@ ends when the board sees it fixed; you step in when it doesn't. A hold you put o
    what's blocking, or start QA. No seat holds most of the work. A stale ticket a seat still holds is
    dropped or reassigned before it gets new work, and a ticket lined up for a seat is assigned when
    the seat's PR opens. No brief asks a seat to follow CI or a release: the PR queue tells you.
+   Before you end a turn, every free seat has a ticket, or each ready ticket carries a `board block`
+   saying why no free seat can take it. A wait on a deploy or a PR is no reason to leave seats idle:
+   split QA, measurement, review or docs pieces for lower rungs. The stop hook holds you once on the
+   board's free-seats line.
 3. **What's ready to merge.** Run `board ready <pr>`; read the Stop 2 approval block and the diff stat
    since the approved head. If it refuses, don't merge.
 4. **What's held.** Block it (`board block <ticket> "<why>"`, in review too), so the board says so.
@@ -96,6 +100,9 @@ it.
   before it is added.
 
 A seat that asks to hand a ticket up is answered before any other message to it.
+
+One F from a single dropped or taken-back ticket is not a card. A free seat with no other F in the class
+gets the next ticket its rung allows before a busier seat gets a second.
 
 ## The two stops
 
@@ -162,7 +169,10 @@ When `merge_by = "orchestrator"`, on every PR, a seat's or nobody's:
 4. The merge `board ready` prints (`gh pr merge <pr> --repo <owner/name> --squash --match-head-commit <sha>`), one PR at a time, only after the release
    before it succeeded. The hook refuses a commit that did not pass `board ready`. A failed release
    stops the line. A PR pushed with `--no-verify` is tested at its
-   head first.
+   head first. If GitHub still needs an approving review, obtain the review unless the person
+   explicitly permits bypassing that rule for this repository, PR and head commit. Only then use
+   the printed `--admin` command. Record the person's words and the exact scope with `board note`.
+   Never carry a one-time approval to a new head or another PR.
 5. In the same step: `team log`, `board done <ticket>`, the outcome and deductions (the `report-cards`
    skill), and the epic's lane-order row when there is one. Then QA after release (the `live-qa`
    skill).

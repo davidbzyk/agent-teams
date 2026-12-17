@@ -82,6 +82,8 @@ BUSY_BY = {
     "grok": "output\n\u2819 Waiting for response\n> \n",
 }
 BUSY = BUSY_BY["claude"]
+# Codex since its new status row: the busy line over its prompt
+CODEX_WORKING = "output\n\n• Working (7s • esc to interrupt)\n\n› Ask Codex to do anything\n"
 
 
 @pytest.fixture
@@ -233,6 +235,8 @@ TARGETS = {"agent1": "%24", "agent4": "%27", "agent7": "%30", "agent10": "%33"}
     [
         ("agent1", BUSY_BY["claude"]),
         ("agent4", BUSY_BY["codex"]),
+        ("agent4", CODEX_WORKING),
+        ("agent4", "out\n\n• Working (1m 05s • esc to interrupt)\n\n› Ask Codex to do anything\n"),
         ("agent7", BUSY_BY["agy"]),
         ("agent7", "out\n⠙ Running command: ls\n> \n"),
         ("agent7", "out\n  esc to cancel\n> \n"),
@@ -255,6 +259,8 @@ def test_busy_shape_per_harness(env, tab, text):
         ("agent1", "Generating a report is done\nWaiting for response from you\n"),
         ("agent4", "Working tree clean\n  gpt-6.2-sol high · Ready · /x\n"),
         ("agent4", "I am Working on it\nesc to interrupt is a Claude thing\n"),
+        ("agent4", "• Working on the docs was the plan\n\n› Ask Codex to do anything\n"),
+        ("agent4", "output\n\n› Ask Codex to do anything\n"),
         ("agent7", "Working tree clean\nGenerating docs is next\nesc to dismiss\n> \n"),
         ("agent10", "Working tree clean\nWaiting for response is a phrase\n> \n"),
     ],
@@ -1444,3 +1450,11 @@ def test_inbox_full_prints_a_long_message_whole(cmux, capsys):
     assert body.strip() not in capsys.readouterr().out
     assert team(cmux, "inbox", "opus1", "--full") == 0
     assert body.strip() in capsys.readouterr().out
+
+
+def test_a_codex_seat_that_starts_on_its_new_busy_line_is_started(cmux, capsys, monkeypatch):
+    (cmux.state / "screens" / "surface:3.txt").write_text("output\n\n› Ask Codex to do anything\n")
+    (cmux.state / "starts").write_text("surface:3")
+    monkeypatch.setenv("FAKE_CMUX_BUSY", CODEX_WORKING)
+    assert team(cmux, "send", "codex1", "go") == 0
+    assert capsys.readouterr().out.strip() == "sent to codex1 (typed, started)"

@@ -148,7 +148,8 @@ SPINNER = "[⠀-⣿]"  # braille spinner frames
 # What a working pane looks like, per harness (captured live): a line matching one of these.
 BUSY_LINE = {
     "claude": re.compile(r"esc to interrupt"),
-    "codex": re.compile(r" · Working · "),
+    # older Codex: " · Working · " in its footer; newer: "• Working (7s • esc to interrupt)"
+    "codex": re.compile(r" · Working · |^\s*• Working \([^()]*• esc to interrupt\)"),
     "agy": re.compile(
         rf"^\s*{SPINNER}\s*\S|^\s*esc to cancel\s*$"
     ),  # "⣾  Reading file...", "⣻  Running command..."

@@ -213,3 +213,45 @@ def test_the_same_todo_keeps_a_seat_going_once(run, monkeypatch, capsys):
     assert blocks() is False  # said once already
     todo["now"] = "PR 44 (T1) has 4 open review threads"
     assert blocks() is True
+
+
+def test_the_orchestrator_is_kept_going_once_while_seats_are_free_beside_ready_tickets(run, monkeypatch, capsys):
+    monkeypatch.setattr(team_stop, "check", lambda r, seat, call: None)
+    tabs = {"orchestrator": "surface:1", "agent1": "surface:2", "agent2": "surface:3"}
+    monkeypatch.setattr(board, "live_tabs", lambda r: tabs)
+
+    def kept() -> str:
+        capsys.readouterr()
+        assert stop(run, monkeypatch, "orchestrator") == 0
+        out = capsys.readouterr().out
+        return json.loads(out)["reason"] if out else ""
+
+    assert kept() == ""  # nothing ready
+    b(run, "add", "work", "--class", "build", *ORCH)
+    reason = kept()
+    assert "agent1, agent2 free, 1 ticket ready" in reason and "team assign" in reason and "board block" in reason
+    assert kept() == ""  # the same list a second time: it chose to stop
+    b(run, "take", "T1", "--seat", "agent1")
+    b(run, "add", "more", "--class", "build", *ORCH)
+    assert "agent2 free, 1 ticket ready" in kept()  # a new list keeps it going again
+    b(run, "take", "T2", "--seat", "agent2")
+    b(run, "add", "third", "--class", "build", *ORCH)
+    assert kept() == ""  # no free seat
+
+
+def test_a_held_orchestrator_or_an_unreadable_board_lets_the_orchestrator_stop(run, monkeypatch, capsys):
+    monkeypatch.setattr(team_stop, "check", lambda r, seat, call: None)
+    monkeypatch.setattr(board, "live_tabs", lambda r: {"orchestrator": "surface:1", "agent1": "surface:2"})
+    b(run, "add", "work", "--class", "build", *ORCH)
+    capsys.readouterr()
+    assert stop(run, monkeypatch, "orchestrator") == 0 and "agent1 free" in capsys.readouterr().out
+    hold = board.event("orchestrator", "hold", board.NO_TICKET, rule="stop", for_seat="orchestrator", text="wait")
+    board.change(run, lambda _: [hold])
+    capsys.readouterr()
+    assert stop(run, monkeypatch, "orchestrator") == 0 and capsys.readouterr().out == ""
+
+    def unreadable(r):
+        raise board.BoardError("no board")
+
+    monkeypatch.setattr(board, "read_events", unreadable)
+    assert stop(run, monkeypatch, "orchestrator") == 0 and capsys.readouterr().out == ""
