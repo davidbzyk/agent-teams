@@ -1,9 +1,12 @@
-"""minder.py: a message that must land, the quiet-seat alert, and the hold prompt at a third repeat."""
+"""minder.py: a message that must land, the quiet-seat alert, the hold prompt at a third repeat, waking
+on a nudge and its clock, and a server left running told once per change."""
 
 from __future__ import annotations
 
 import subprocess
 import sys
+import threading
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -13,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 import board
 import minder
+import nudge
 import team
 from test_board_rules import run  # noqa: F401  (run is a fixture)
 
@@ -166,3 +170,178 @@ def test_a_failed_turns_notice_that_did_not_land_is_sent_until_it_does(run, sent
     minder.stopped(run)
     minder.stopped(run)  # told: not sent again
     assert len(out) == 2 and [e["op"] for e in board.read_events(run)[0]][-1] == "stop-told"
+
+
+# ------------------------------------------------------------------- waking on nudges, and its clock
+
+
+def mistake(run, seat="agent1", kind="untested-claim") -> None:
+    wrong = {"kind": kind, "what": "It ran no tests.", "quote": "All tests pass.", "fix": "Run them."}
+    board_with(run, board.event("checker", "mistake", board.NO_TICKET, for_seat=seat, text="x", **wrong))
+
+
+def running_hold(run, worktree: Path, minutes: int = 11) -> dict:
+    add = board.event("orchestrator", "add", "T1", title="a ticket")
+    take = board.event("agent1", "take", "T1", worktree=str(worktree))
+    hold = board.event("agent1", "hold", board.NO_TICKET, rule="running", for_seat="agent1", about="T1", text="up")
+    hold |= {"ts": ago(minutes)}
+    board_with(run, add, take, hold)
+    return hold
+
+
+def test_the_minder_looks_again_at_once_when_nudged_even_mid_pass(run, monkeypatch):
+    passes, second, third, stop = [], threading.Event(), threading.Event(), threading.Event()
+
+    def look(r):
+        passes.append(time.monotonic())
+        if len(passes) == 2:
+            nudge.nudge(r, "minder", b"t")  # mid-pass: the next wait must not sleep through it
+            second.set()
+        elif len(passes) == 3:
+            third.set()
+
+    monkeypatch.setattr(minder, "tell", look)
+    for name in ("nag", "stopped"):
+        monkeypatch.setattr(minder, name, lambda r: None)
+    monkeypatch.setattr(minder, "quiet", lambda r, only=None: set())
+    monkeypatch.setattr(minder, "next_wait", lambda *a, **k: 600.0)
+    monkeypatch.setattr(minder.board, "live_reading", lambda r: (None, stop.is_set()))
+    t = threading.Thread(target=minder.main, args=(["--run", str(run)],), daemon=True)
+    t.start()
+    try:
+        deadline = time.monotonic() + 1.0
+        while not (nudge.fifo_path(run, "minder").exists() and passes):
+            assert time.monotonic() < deadline, "the minder made no pipe, or did not look once"
+            time.sleep(0.01)
+        nudge.nudge(run, "minder", b"t")
+        assert second.wait(0.5), "a nudge did not wake the minder"
+        assert third.wait(0.5), "a nudge during a pass was lost"
+    finally:
+        stop.set()
+        nudge.nudge(run, "minder", b"t")
+        t.join(timeout=1.0)
+    assert not t.is_alive()
+
+
+def test_a_minder_that_cannot_make_its_pipe_says_so_and_looks_every_minute(run, monkeypatch):
+    nudge.fifo_path(run, "minder").mkdir(parents=True)  # the run folder cannot hold the pipe there
+    said, slept, passes = [], [], [0]
+
+    def over(r):
+        passes[0] += 1
+        return None, passes[0] > 3
+
+    for name in ("tell", "nag", "stopped"):
+        monkeypatch.setattr(minder, name, lambda r: None)
+    monkeypatch.setattr(minder, "quiet", lambda r, only=None: set())
+    monkeypatch.setattr(minder, "next_wait", lambda *a, **k: 600.0)
+    monkeypatch.setattr(minder, "complain", said.append)
+    monkeypatch.setattr(minder.time, "sleep", slept.append)
+    monkeypatch.setattr(minder.board, "live_reading", over)
+    assert minder.main(["--run", str(run)]) == 0
+    assert len(said) == 1 and "no wake pipe" in said[0]
+    assert slept == [float(minder.EVERY)] * 3
+
+
+def test_an_idle_minder_sleeps_until_its_next_clock_and_no_longer(run):
+    at = datetime.now(UTC)
+    assert minder.next_wait(run, 600.0, set(), at) == 600.0
+    assert minder.next_wait(run, 0.2, set(), at) == 1.0
+    assert minder.next_wait(run, 600.0, {"agent1"}, at) == float(minder.EVERY)  # a busy seat past quiet
+
+
+def test_an_untold_mistake_keeps_the_minder_on_its_one_minute_clock(run):
+    mistake(run)
+    assert minder.next_wait(run, 600.0, set(), datetime.now(UTC)) == float(minder.EVERY)
+    mistake(run, seat="gone", kind="no-plan")  # a seat the roster does not name is never told: no clock for it
+    told = board.event("minder", "told", board.NO_TICKET, n=1, for_seat="agent1", text="told mistake 1")
+    board_with(run, told)
+    assert minder.next_wait(run, 600.0, set(), datetime.now(UTC)) == 600.0
+
+
+def test_a_running_hold_keeps_the_minder_on_its_one_minute_clock(run, tmp_path):
+    running_hold(run, tmp_path)
+    assert minder.next_wait(run, 600.0, set(), datetime.now(UTC)) == float(minder.EVERY)
+
+
+def test_the_minder_wakes_when_a_seat_holding_a_ticket_goes_quiet(run):
+    taken(run, minutes=25)
+    at = datetime.fromisoformat(board.read_events(run)[0][-1]["ts"]) + timedelta(minutes=25)
+    assert minder.next_wait(run, 600.0, set(), at) == pytest.approx(minder.QUIET - 25 * 60)
+
+
+def test_a_seat_that_crossed_quiet_since_the_last_look_is_looked_at(run):
+    taken(run, minutes=31)
+    now = datetime.now(UTC)
+    assert minder.crossed(run, board.read_events(run)[0], now - timedelta(minutes=2), now) == {"agent1"}
+    assert minder.crossed(run, board.read_events(run)[0], now - timedelta(seconds=10), now) == set()
+
+
+def test_a_busy_seat_past_quiet_is_named_for_another_look_and_only_named_seats_are_looked_at(run, screen, sent):
+    out, _ = sent
+    taken(run)
+    screen["now"] = "busy"
+    assert minder.quiet(run) == {"agent1"}
+    screen["now"] = "idle"
+    assert minder.quiet(run, {"agent2"}) == set() and out == []
+    assert minder.quiet(run, {"agent1"}) == set() and len(out) == 1
+
+
+# ------------------------------------------------------------------------ a server left running
+
+
+@pytest.fixture
+def up(monkeypatch):
+    """What runs in the held seat's worktree, as holds.left_running would find it."""
+    now = {"list": ["41 node"]}
+    monkeypatch.setattr(minder.holds, "left_running", lambda wt, seat, r: list(now["list"]))
+    return now
+
+
+def nags(out) -> list[str]:
+    return [text for _, text, _ in out if "still has this running" in text]
+
+
+def test_a_server_left_running_is_told_once_and_again_only_when_what_runs_changes(run, tmp_path, sent, up):
+    out, _ = sent
+    running_hold(run, tmp_path)
+    minder.nag(run)
+    minder.nag(run)
+    assert nags(out) == [f"agent1 still has this running in {tmp_path}: 41 node. Have it stopped."]
+    up["list"] = ["41 node", "57 vite"]
+    minder.nag(run)
+    minder.nag(run)
+    assert len(nags(out)) == 2 and "57 vite" in nags(out)[1]
+    up["list"] = []
+    minder.nag(run)
+    assert len(nags(out)) == 2
+    assert "running" not in board.holds_now(run, board.read_events(run)[0]).get("agent1", {})
+
+
+def test_a_server_is_not_told_before_its_hold_is_ten_minutes_old(run, tmp_path, sent, up):
+    out, _ = sent
+    running_hold(run, tmp_path, minutes=2)
+    minder.nag(run)
+    assert nags(out) == []
+
+
+def test_a_reminder_that_did_not_go_is_tried_again(run, tmp_path, sent, up):
+    out, went = sent
+    running_hold(run, tmp_path)
+    went["ok"] = False
+    minder.nag(run)
+    went["ok"] = True
+    minder.nag(run)
+    minder.nag(run)
+    assert len(nags(out)) == 2
+
+
+def test_a_new_hold_on_the_same_server_is_told_again(run, tmp_path, sent, up):
+    out, _ = sent
+    running_hold(run, tmp_path, minutes=30)
+    minder.nag(run)
+    release = board.event("orchestrator", "release", board.NO_TICKET, rule="running", for_seat="agent1", text="x")
+    hold = board.event("agent1", "hold", board.NO_TICKET, rule="running", for_seat="agent1", about="T1", text="up")
+    board_with(run, release, hold | {"ts": ago(11)})
+    minder.nag(run)
+    assert len(nags(out)) == 2

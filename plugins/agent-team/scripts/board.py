@@ -193,6 +193,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import epic
 import holds
 import human
+import nudge
 import pg
 import roles
 import secrets_hidden
@@ -264,6 +265,7 @@ OP_TEXT = {
     "quiet": "orchestrator told a seat is quiet",
     "stopped": "a seat's turn failed",
     "stop-told": "orchestrator told a seat's turn failed",
+    "nagged": "orchestrator told a server still runs",
     "answer": "answered a mistake",
     "pr": "told its seat about a PR",
     "trunk": "default branch",
@@ -1071,16 +1073,16 @@ def change(
         new = build(fold(events))
         md, page = views(run, events + new)
         st.append_events(new)
-        if not st.writes_views:  # the board server draws the page from the store
-            return new
-        try:
-            write_views(run, md, page)
-        except OSError as e:  # the events are recorded; only the views are stale
-            print(
-                f"warning: recorded, but the board views were not written ({e}); "
-                "run `board.py render`, do not repeat the command",
-                file=sys.stderr,
-            )
+        if st.writes_views:  # else the board server draws the page from the store
+            try:
+                write_views(run, md, page)
+            except OSError as e:  # the events are recorded; only the views are stale
+                print(
+                    f"warning: recorded, but the board views were not written ({e}); "
+                    "run `board.py render`, do not repeat the command",
+                    file=sys.stderr,
+                )
+    nudge.nudge_events(run, new)  # after the lock: the minder reads the events and takes the lock itself
     return new
 
 

@@ -3,10 +3,19 @@
 
   minder.py --run RUN_DIR [--once]
 
-Every minute it tells a seat each mistake the second AI (checker.py) called out and could not tell it,
-and every ten minutes it tells the orchestrator about a server a seat left running, until it is down,
-and about a seat that holds a ticket, sits idle and has written nothing for half an hour, and sends
-again a seat's failed-turn notice that did not land.
+It sleeps on a named pipe (<run>/locks/minder.wake, nudge.py) and looks when nudged: a mistake or a
+hold written to the board, a seat ending its turn (Stop or StopFailure). Otherwise it looks when its
+clock says, worked out from the record at each look: every minute while a mistake is still to be
+told, a `running` hold is on, or a seat past QUIET read busy (its own turn-end nudge comes while its
+pane still reads busy); the moment the next seat holding a ticket goes quiet; and ten minutes (NAG)
+at most. Where the run folder cannot hold the pipe it says so in its log and looks every minute.
+
+At each look it tells a seat each mistake the second AI (checker.py) called out and could not tell it,
+ends a `running` hold whose server is down, and tells the orchestrator about one still up ten minutes
+after its hold, once, and again only when what runs there changes (a `nagged` row on the board says what
+it was told). It tells the orchestrator about a seat that holds a ticket, sits idle and has written
+nothing for half an hour, at the moment it crosses that and at each ten-minute look. Every ten
+minutes it sends again a seat's failed-turn notice that did not land.
 No model runs. The run's PRs are hooks/pr_queue.py's, which uses the GitHub helpers here (`reviewed`,
 `words`, `trunk`). One minder per run; each launcher starts it, and it ends when the run's workspace is
 another run's.
@@ -21,19 +30,20 @@ import os
 import subprocess
 import sys
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import board
 import holds
+import nudge
 import pg
 import store
 import team
 
-EVERY = 60  # seconds between reads
-NAG = 600  # seconds between messages about a server left running
+EVERY = 60  # seconds between looks while something waits on a retry, and with no wake pipe
+NAG = 600  # seconds a server runs on under its hold before the orchestrator is told; the longest sleep
 QUIET = 1800  # seconds a seat holding a ticket may write nothing: one sat at an account dialog for 9h45m (2026-12-12)
 ROUND = 1200  # seconds to wait for the bots still reviewing: one hung for 76 minutes (2026-12-07)
 RED = ("FAILURE", "ERROR")
@@ -116,6 +126,19 @@ def record(run: Path, op: str, text: str, **fields: Any) -> None:
     board.change(run, lambda _: [e])
 
 
+def owed(m: dict[str, Any]) -> list[str]:
+    """Who has still to hear of mistake `m`: its seat until told, and the orchestrator at a repeat."""
+    seat = str(m["for_seat"])
+    lead = m["times"] > 1 and not m["lead"] and seat != "orchestrator"
+    return ([] if m["told"] else [seat]) + (["orchestrator"] if lead else [])
+
+
+def untold(run: Path, events: list[dict[str, Any]]) -> bool:
+    """Whether `tell` has a mistake still to tell a seat of the roster."""
+    seats = board.roster(run)
+    return any(str(m["for_seat"]) in seats and owed(m) for m in board.mistakes(run, events))
+
+
 def tell(run: Path) -> None:
     """Tell each seat the mistakes the second AI called out that it has not heard of. The checks and
     the watcher both do, one at a time."""
@@ -141,10 +164,9 @@ def tell(run: Path) -> None:
                     f' Third time or more: hold it now with board hold {seat} "<why>" and give its takeovers'
                     " to another seat (orchestrator-loop, each wake)."
                 )
-            due = [] if m["told"] else [(seat, text)]
-            due += [("orchestrator", lead)] if again and not m["lead"] and seat != "orchestrator" else []
-            for to, text in due:
-                if send(run, to, " ".join(text.split()), "checker"):
+            for to in owed(m):
+                said = text if to == seat else lead
+                if send(run, to, " ".join(said.split()), "checker"):
                     record(run, "told", f"told mistake {m['n']}", n=m["n"], for_seat=to)
 
 
@@ -167,19 +189,34 @@ def trunk(run: Path, repo: str, ref: dict[str, Any], events: list[dict[str, Any]
         record(run, "trunk", text, repo=repo, red=red)
 
 
+def running(run: Path, events: list[dict[str, Any]]) -> bool:
+    """Whether a seat of this run is under a `running` hold, whose server can end with no event."""
+    return any("running" in rules for rules in board.holds_now(run, events).values())
+
+
 def nag(run: Path) -> None:
-    """Tell the orchestrator about each server a seat left running, and end the hold once it is down."""
+    """End each `running` hold whose server is down. Of a server still up NAG after its hold began,
+    tell the orchestrator once, and again only when what runs there changes: a `nagged` row,
+    keyed by the hold, records what it was told."""
     events = board.read_events(run)[0]
-    tickets = board.fold(events)
+    tickets, mine = board.fold(events), store.store_for(run).run_id
     for seat, rules in board.holds_now(run, events).items():
-        t = tickets.get(str((rules.get("running") or {}).get("about")))
+        hold = rules.get("running") or {}
+        t = tickets.get(str(hold.get("about")))
         if t is None:
             continue
-        up = holds.left_running(t["worktree"], seat, run) if board.workdir(t) else []
+        up = sorted(holds.left_running(t["worktree"], seat, run)) if board.workdir(t) else []
         if not up:
             board.rule(run, seat, "running", None)
-        else:
-            send(run, "orchestrator", f"{seat} still has this running in {t['worktree']}: {', '.join(up)}. Have it stopped.")
+            continue
+        if since(str(hold["ts"])) < NAG:
+            continue
+        text = f"{seat} still has this running in {t['worktree']}: {', '.join(up)}. Have it stopped."
+        e = board.event("minder", "nagged", board.NO_TICKET, text=text, for_seat=seat, since=hold["ts"])
+        said = [x.get("text") for x in events if x["op"] == "nagged" and board.ours(x, mine)
+                and x.get("for_seat") == seat and x.get("since") == hold["ts"]]  # fmt: skip
+        if said[-1:] != [e["text"]] and send(run, "orchestrator", text):
+            board.change(run, lambda _: [e])
 
 
 def screen(run: Path, seat: str) -> tuple[str, str]:
@@ -192,23 +229,42 @@ def screen(run: Path, seat: str) -> tuple[str, str]:
     return state, (team.nonblank(text or "") or [""])[-1].strip()
 
 
-def quiet(run: Path) -> None:
-    """Tell the orchestrator about each seat that holds a taken ticket of this run, is idle or gone,
-    and has written nothing on the board for QUIET seconds since it wrote or was given the ticket: a
-    dialog may be waiting for the user. Once per quiet spell, and only once the message lands."""
-    events = board.read_events(run)[0]
+def holders(run: Path, events: list[dict[str, Any]]) -> dict[str, tuple[str, int]]:
+    """seat -> (the taken ticket of this run it holds, the index in `events` of its last act: what it
+    wrote in this run, or the reassign that gave it a ticket). A seat with no act is left out."""
     mine = store.store_for(run).run_id  # a Postgres board holds every run's events
     tickets = board.run_tickets(events, mine)
     held = {str(t["seat"]): tid for tid, t in tickets.items() if t["state"] == "taken" and t["seat"]}
-    for seat, tid in held.items():
-        acts = [  # what it wrote in this run, or the reassign that gave it a ticket
-            i
-            for i, e in enumerate(events)
-            if board.ours(e, mine) and (e.get("by") == seat or (e["op"] == "reassign" and str(e.get("to")) == seat))
-        ]
-        if not acts or since(str(events[acts[-1]]["ts"])) < QUIET:
+    last: dict[str, int] = {}
+    for i, e in enumerate(events):
+        if board.ours(e, mine):
+            for seat in {e.get("by"), str(e.get("to")) if e["op"] == "reassign" else None} & held.keys():
+                last[seat] = i
+    return {seat: (held[seat], i) for seat, i in last.items()}
+
+
+def crossed(run: Path, events: list[dict[str, Any]], before: datetime, at: datetime) -> set[str]:
+    """The seats holding a ticket whose QUIET seconds ran out after `before`, up to `at`."""
+    out = set()
+    for seat, (_, i) in holders(run, events).items():
+        if before < datetime.fromisoformat(str(events[i]["ts"])) + timedelta(seconds=QUIET) <= at:
+            out.add(seat)
+    return out
+
+
+def quiet(run: Path, only: set[str] | None = None) -> set[str]:
+    """Tell the orchestrator about each seat that holds a taken ticket of this run, is idle or gone,
+    and has written nothing on the board for QUIET seconds since it wrote or was given the ticket: a
+    dialog may be waiting for the user. Once per quiet spell, and only once the message lands. `only`
+    names the seats to look at, else every one. The seats past QUIET whose pane read busy, to look
+    at again."""
+    events = board.read_events(run)[0]
+    busy = set()
+    for seat, (tid, last) in holders(run, events).items():
+        if only is not None and seat not in only:
             continue
-        last = acts[-1]
+        if since(str(events[last]["ts"])) < QUIET:
+            continue
         if any(e["op"] == "quiet" and e.get("for_seat") == seat and e.get("last") == last for e in events):
             continue
         try:
@@ -216,6 +272,7 @@ def quiet(run: Path) -> None:
         except team.TeamError:
             state, tail = "missing", ""
         if state not in ("idle", "missing"):
+            busy.add(seat)
             continue
         mins = int(since(str(events[last]["ts"])) // 60)
         text = (
@@ -224,6 +281,23 @@ def quiet(run: Path) -> None:
         )
         if send(run, "orchestrator", text, landed=True):
             record(run, "quiet", f"told the orchestrator {seat} is quiet", for_seat=seat, last=last)
+    return busy
+
+
+def next_wait(run: Path, nag_in: float, recheck: set[str], now: datetime | None = None) -> float:
+    """Seconds the minder may sleep with no nudge, worked out from the record: until its next ten-minute
+    look (`nag_in`), EVERY while a retry waits (an untold mistake, a `running` hold, `recheck`: seats
+    past QUIET whose pane read busy), and until the next seat holding a ticket goes quiet."""
+    at = now or datetime.now(UTC)
+    events = board.read_events(run)[0]
+    waits = [max(1.0, nag_in)]
+    if recheck or untold(run, events) or running(run, events):
+        waits.append(float(EVERY))
+    for _, i in holders(run, events).values():
+        age = (at - datetime.fromisoformat(str(events[i]["ts"]))).total_seconds()
+        if age < QUIET:
+            waits.append(max(1.0, QUIET - age))
+    return min(waits)
 
 
 def stopped(run: Path) -> None:
@@ -259,22 +333,42 @@ def main(argv: list[str] | None = None) -> int:
         except OSError:
             print(f"{run.name}: already minded")
             return 0
-        nagged = time.monotonic()
-        while run.is_dir():
-            try:
-                if board.live_reading(run)[1]:
-                    break
-                tell(run)
-                if time.monotonic() - nagged >= NAG:
+        try:
+            rfd, wfd = nudge.open_fifo(run, "minder")
+        except OSError as e:  # no pipe can be made here: it looks every minute, as before there was one
+            complain(f"no wake pipe, looking every {EVERY}s: {e}")
+            rfd = wfd = None
+        try:
+            nagged, looked, recheck = time.monotonic(), datetime.now(UTC), set()
+            while run.is_dir():
+                if rfd is not None:
+                    nudge.drain(rfd)  # what came before this look is in it; one during it wakes the wait below
+                timeout = float(EVERY)
+                try:
+                    if board.live_reading(run)[1]:
+                        break
+                    at, due = datetime.now(UTC), time.monotonic() - nagged >= NAG
+                    tell(run)
                     nag(run)
-                    quiet(run)
-                    stopped(run)
-                    nagged = time.monotonic()
-            except (board.BoardError, pg.PgError, OSError) as e:  # asked again at the next read
-                complain(str(e))
-            if args.once:
-                break
-            time.sleep(EVERY)
+                    look = None if due else recheck | crossed(run, board.read_events(run)[0], looked, at)
+                    if look is None or look:
+                        recheck = quiet(run, look)
+                    looked = at
+                    if due:
+                        stopped(run)
+                        nagged = time.monotonic()
+                    timeout = next_wait(run, NAG - (time.monotonic() - nagged), recheck)
+                except (board.BoardError, pg.PgError, OSError) as e:  # asked again within a minute
+                    complain(str(e))
+                if args.once:
+                    break
+                if rfd is None:
+                    time.sleep(min(timeout, float(EVERY)))
+                else:
+                    nudge.wait(rfd, timeout)
+        finally:
+            if rfd is not None:
+                nudge.close_fifo(rfd, wfd)
     return 0
 
 
