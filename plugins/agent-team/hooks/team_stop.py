@@ -15,6 +15,8 @@ ready tickets (its free-seats line), unless the orchestrator is held.
 With --failure (the StopFailure hook: a turn ended on an account, auth or API error) it tells the
 orchestrator which seat stopped and why, and never keeps the seat going. A message that does not land
 is left on the board, and the minder sends it again until it does.
+
+Either way it nudges the minder (scripts/nudge.py), which looks again at once.
 """
 
 from __future__ import annotations
@@ -30,6 +32,7 @@ import calls
 import board
 import holds
 import minder
+import nudge
 import pg
 import team_start
 from team_after import check
@@ -145,6 +148,14 @@ def idle(run: Path) -> str | None:
 
 def main() -> int:
     run, seat = os.environ.get("TEAM_RUN"), os.environ.get("TEAM_SEAT")
+    try:
+        return turn_end(run, seat)
+    finally:
+        if run and seat:  # the minder looks again: a server stopped, a message the seat can take now
+            nudge.nudge(Path(run), "minder", b"t")
+
+
+def turn_end(run: str | None, seat: str | None) -> int:
     if "--failure" in sys.argv[1:]:
         return failed(seat, Path(run)) if run and seat else 0
     call = calls.read()

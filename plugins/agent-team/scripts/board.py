@@ -193,13 +193,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import epic
 import holds
 import human
+import nudge
 import pg
 import roles
 import secrets_hidden
 import store
 import team
 
-STATES = ("open", "taken", "review", "blocked", "waiting", "done")
+STATES =("open", "taken", "review", "blocked", "waiting", "done")
 GRADES = {"A": 4, "B": 3, "C": 2, "D": 1, "F": 0}
 
 
@@ -1071,16 +1072,16 @@ def change(
         new = build(fold(events))
         md, page = views(run, events + new)
         st.append_events(new)
-        if not st.writes_views:  # the board server draws the page from the store
-            return new
-        try:
-            write_views(run, md, page)
-        except OSError as e:  # the events are recorded; only the views are stale
-            print(
-                f"warning: recorded, but the board views were not written ({e}); "
-                "run `board.py render`, do not repeat the command",
-                file=sys.stderr,
-            )
+        if st.writes_views:  # else the board server draws the page from the store
+            try:
+                write_views(run, md, page)
+            except OSError as e:  # the events are recorded; only the views are stale
+                print(
+                    f"warning: recorded, but the board views were not written ({e}); "
+                    "run `board.py render`, do not repeat the command",
+                    file=sys.stderr,
+                )
+    nudge.nudge_events(run, new)  # after the lock: the minder reads the events and takes the lock itself
     return new
 
 
