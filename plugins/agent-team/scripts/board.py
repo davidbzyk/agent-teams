@@ -200,7 +200,7 @@ import secrets_hidden
 import store
 import team
 
-STATES =("open", "taken", "review", "blocked", "waiting", "done")
+STATES = ("open", "taken", "review", "blocked", "waiting", "done")
 GRADES = {"A": 4, "B": 3, "C": 2, "D": 1, "F": 0}
 
 
@@ -265,6 +265,7 @@ OP_TEXT = {
     "quiet": "orchestrator told a seat is quiet",
     "stopped": "a seat's turn failed",
     "stop-told": "orchestrator told a seat's turn failed",
+    "nagged": "orchestrator told a server still runs",
     "answer": "answered a mistake",
     "pr": "told its seat about a PR",
     "trunk": "default branch",

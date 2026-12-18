@@ -166,7 +166,7 @@ def test_a_board_change_nudges_the_minder_only_for_what_it_acts_on(run, minder_e
     hold = board.event("agent2", "hold", board.NO_TICKET, rule="running", for_seat="agent2", about="T1", text="up")
     board.change(run, lambda _: [hold])
     assert minder_end() == {"b"}
-    board.change(run, lambda _: [board.event("minder", "told", board.NO_TICKET, n=0, for_seat="agent2", text="told")])
+    board.change(run, lambda _: [board.event("minder", "told", board.NO_TICKET, n=1, for_seat="agent2", text="told")])
     assert minder_end() == set()  # the minder's own record does not wake it
 
 
