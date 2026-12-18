@@ -133,7 +133,7 @@ AGENT_TEAM_SERVER_LINEUP=$PWD/lineups/server-b-grok.json launch/server ~/Project
 AGENT_TEAM_SERVER_LINEUP=~/Projects/agent-teams/plugins/agent-team/lineups/server-b-grok.json launch/server-from-mac --directory ~/Projects/datasets-repo
 ```
 
-Grok loads the Claude Code plugin, so its slash commands include the plugin's `start-backlog`. How Grok names that command has not been tried yet; typing `/` lists it. The `grok` seat is also a seat of the team (`agent8`).
+Grok loads the Claude Code plugin, so its slash commands include the plugin's commands, named without the plugin: type `/start-backlog`, not `/agent-team:start-backlog`. The `grok` seat is also a seat of the team (`agent8`).
 
 ## Kick off the work
 

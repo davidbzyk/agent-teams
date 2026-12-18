@@ -141,7 +141,9 @@ def answer(model: str, text: str, fields: dict[str, Any]) -> list[dict[str, Any]
     """The list a model answers with. Its process is no seat's: the team's hooks leave it alone."""
     one = {"type": "object", "properties": fields, "required": list(fields)}
     schema = {"type": "object", "properties": {"mistakes": {"type": "array", "items": one}}, "required": ["mistakes"]}
-    argv = ["claude", "-p", "--model", model, "--safe-mode", "--tools", "", "--no-session-persistence"]
+    # through your CLI API proxy, as every seat's claude goes (bin/proxied)
+    proxied = str(Path(__file__).resolve().parents[1] / "bin" / "proxied")
+    argv = [proxied, "claude", "-p", "--model", model, "--safe-mode", "--tools", "", "--no-session-persistence"]
     argv += ["--output-format", "json", "--json-schema", json.dumps(schema)]
     env = {k: v for k, v in os.environ.items() if not k.startswith("TEAM_")}
     try:

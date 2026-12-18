@@ -249,3 +249,40 @@ def test_a_proxy_file_named_by_a_relative_path_is_named_to_the_seats_by_its_full
 def test_a_proxy_file_that_is_not_text_holds_no_proxy(tmp_path):
     (tmp_path / "proxy.env").write_bytes(b"LANE_PROXY=\xff\xfe\n")
     assert orchestra.proxy.setting({"AGENT_TEAM_PROXY_ENV": str(tmp_path / "proxy.env")}) is None
+
+
+def test_the_checkers_claude_goes_to_the_proxy_too(seat, proxy, monkeypatch):
+    """checker.py's one-shot claude -p is no seat, but it runs on the same login as one."""
+    import checker
+
+    settings(seat, proxy)
+    (seat["tmp"] / "bin" / "claude").write_text(f"""#!{sys.executable}
+import json, os
+said = {{"url": os.environ.get("ANTHROPIC_BASE_URL"), "own": os.environ.get("CLAUDE_CODE_OAUTH_TOKEN")}}
+print(json.dumps({{"structured_output": {{"mistakes": [said]}}}}))
+""")
+    for name, value in seat["env"].items():
+        monkeypatch.setenv(name, value)
+    assert checker.answer("sonnet", "text", {}) == [{"url": proxy, "own": None}]
+
+
+def test_the_local_reviewers_claude_goes_to_the_proxy_too(seat, proxy, monkeypatch):
+    """review.py's claude -p reviews a ticket's diff on the same login a seat has."""
+    import shutil
+    import board
+    import review
+
+    settings(seat, proxy)
+    seen = seat["tmp"] / "seen"
+    (seat["tmp"] / "bin" / "claude").write_text(
+        f"#!/bin/sh\ncat >/dev/null\necho \"$ANTHROPIC_BASE_URL ${{CLAUDE_CODE_OAUTH_TOKEN:-none}}\" > {seen}\necho 'no defects'\n")
+    for name, value in seat["env"].items():
+        monkeypatch.setenv(name, value)
+    seat["run"].mkdir()
+    shutil.copy(Path(__file__).parent / "fixtures" / "team-agents.json", seat["run"] / "agents.json")
+    monkeypatch.setenv("BOARD_LIVE", "0")
+    monkeypatch.setattr(board, "workdir", lambda t: str(seat["work"]))
+    monkeypatch.setattr(board, "git", lambda path, *a: "+x = 1\n")
+    assert board.main(["--run", str(seat["run"]), "--seat", "orchestrator", "add", "fix the page"]) == 0
+    assert review.main(["--run", str(seat["run"]), "--seat", "agent1", "T1"]) == 0
+    assert seen.read_text().split() == [proxy, "none"]
