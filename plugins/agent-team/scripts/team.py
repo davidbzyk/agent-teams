@@ -222,7 +222,7 @@ LOG_EVENT = re.compile(r"^[A-Za-z][\w -]{0,40}$")  # what LOG_EVENT_RULE says
 TEMPLATE_DIR = Path(__file__).resolve().parents[1] / "templates" / "team-run"
 
 
-HELPERS = ("minder", "checker", "pr-queue", "github")  # the run's scripts (github: team wake): no seat
+HELPERS = ("minder", "checker", "pr-queue", "github", "command")  # the run's scripts (github: team wake; command: a seat's detached command): no seat
 UNSEEN = 3  # send's exit code for a message that went and was not seen to land
 PARKED = 4  # send's exit code for a message left in a file under msgs/: not sent, so callers try again
 

@@ -103,8 +103,8 @@ busy, wait for it and say so; the guard refuses your CLI's own browser tools.
 ## Waiting on a long command
 
 On a CLI with no background-completion wake (Codex, pi), run a long command detached, with
-`team send <your seat> "done: exit $?"` as its last step, and end your turn. Never poll it with empty
-input.
+`team send <your seat> "done: exit $?" --from command` as its last step, and end your turn.
+Never poll it with empty input.
 
 ## Actions that need a yes
 

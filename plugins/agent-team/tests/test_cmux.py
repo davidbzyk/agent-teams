@@ -368,6 +368,15 @@ def test_send_and_clear_never_go_into_the_callers_own_surface(env, capsys):
     assert sent(env) == []
 
 
+def test_a_detached_command_wakes_the_seat_that_started_it(env, capsys):
+    (env.state / "tree.json").write_text(json.dumps(tree(caller="surface:2")))  # the seat's own tab
+    screen(env, "surface:2", IDLE)
+    listed(env, "wakes", "surface:2")
+    assert team(env, "send", "opus1", "tests: exit 0", "--from", "command") == 0
+    assert "your own surface" not in capsys.readouterr().err
+    assert sent(env) == [message_call("surface:2", "[from command] tests: exit 0", "command")]
+
+
 @pytest.mark.parametrize("script", ["minder", "checker"])
 def test_the_runs_own_scripts_reach_the_seat_they_were_started_from(env, script):
     (env.state / "tree.json").write_text(json.dumps(tree(caller="surface:2")))
