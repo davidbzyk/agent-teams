@@ -85,6 +85,7 @@ Each team is one lineup file and one launcher. Teams with different workspaces a
 | Linux server | `agent-team/lineups/server.json` | `Orchestra` | tailnet, port 8797 | `/agent-team:start-backlog` |
 | Linux server B | `agent-team/lineups/server-b.json` | `Orchestra B` | tailnet, port 8796 | `/agent-team:start-backlog` |
 | Linux server B with a Neon orchestrator, in place of server B | `agent-team/lineups/server-b-neon.json` | `Orchestra B` | tailnet, port 8796 | the start prompt in the agent-team `docs/server.md` |
+| Linux server B with a Grok orchestrator, in place of server B | `agent-team/lineups/server-b-grok.json` | `Orchestra B` | tailnet, port 8796 | the start prompt in the agent-team `docs/server.md` |
 
 Every Mac team keeps its record in Postgres, in the database its lineup's `store` names. Run `plugins/agent-team/launch/mac --setup-db` once before the first start of the Mac team, issue lanes or alert triage: it makes the `agent_team` database they share. MacB, MacC and MacD have their own, `agent_team_b`, `agent_team_c` and `agent_team_d`, each made by its own `--setup-db` (below).
 

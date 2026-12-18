@@ -4,6 +4,7 @@ All notable changes to the plugins in this repository. Versions are per plugin.
 
 ## Unreleased
 
+- agent-team: `lineups/server-b-grok.json` runs server B with its Grok seat (`cursor-agent`, high effort) as the orchestrator, in place of `server-b.json`: the same team, board, sessions and record.
 - agent-team and issue-lanes: `team assign`, `board take` and the skills hold name each skill by its full SKILL.md path, so a Codex seat's read counts. The orchestrator loop reports seat work in two parts (checked, seat-reported), runs `team wake` after each merge, blocks threads left for the user, and files outside side fixes as their own tickets. Seats on CLIs with no background wake run long commands detached and wake themselves with `team send <seat> ... --from command`, which may reach the sender's own cmux tab as `team wake` does. A `board put` note is not a handoff. A server-b PR past twice its approved size goes back to Stop 1.
 - agent-team: `AGENT_TEAM_SAVED_DB` and `AGENT_TEAM_PUBLISH` are read from the repo's `.env` even on a machine whose `AGENT_TEAM_PROXY_ENV` names a proxy file of its own, so its saved runs are published as its docs say.
 

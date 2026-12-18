@@ -124,6 +124,17 @@ In `agy` the command is `/agent-team:agent-team-cmd-start-backlog`: every `agy` 
 
 The `neon` seat is also a seat of the team (`agent9`), as on server B.
 
+### Server B with a Grok orchestrator
+
+`lineups/server-b-grok.json` is server B with its roster's `grok` seat (Grok 4.7 on `cursor-agent`, at high effort) as the orchestrator, by `"orchestrator": "grok"`. Like `server-b-neon.json`, it is the same team as `server-b.json`, with the same board, record, run folders, report cards, sessions and workspace, so it runs in place of server B and never beside it.
+
+```
+AGENT_TEAM_SERVER_LINEUP=$PWD/lineups/server-b-grok.json launch/server ~/Projects/datasets-repo
+AGENT_TEAM_SERVER_LINEUP=~/Projects/agent-teams/plugins/agent-team/lineups/server-b-grok.json launch/server-from-mac --directory ~/Projects/datasets-repo
+```
+
+Grok loads the Claude Code plugin, so its slash commands include the plugin's `start-backlog`. How Grok names that command has not been tried yet; typing `/` lists it. The `grok` seat is also a seat of the team (`agent8`).
+
 ## Kick off the work
 
 In the orchestrator seat:
