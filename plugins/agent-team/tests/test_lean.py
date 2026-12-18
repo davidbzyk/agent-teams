@@ -445,3 +445,23 @@ print(json.dumps({{"argv": sys.argv[1:], "env": {{}}}}))
     got, err = started(seat, "agy", "--model", "m")
     assert got["argv"] == ["--model", "m"]
     assert "your own setup" in err and "plugin.json: no such plugin" in err
+
+
+def test_claude_trusts_the_folder_the_seat_starts_in_as_answering_yes_does(seat):
+    """A folder Claude Code never trusted opens on its trust question with "No, exit" chosen, and the
+    first message a seat gets presses Enter on it."""
+    own = seat["home"] / ".claude.json"
+    own.write_text(json.dumps({"userID": "u", "projects": {"/elsewhere": {"allowedTools": ["x"]}}}))
+    started(seat, "claude", "--model", "opus")
+    got = json.loads(own.read_text())
+    assert got["userID"] == "u" and got["projects"]["/elsewhere"] == {"allowedTools": ["x"]}
+    assert got["projects"][os.path.realpath(seat["work"])]["hasTrustDialogAccepted"] is True
+
+
+def test_claude_trust_writes_through_your_claude_json_when_it_is_a_link(seat):
+    real = seat["tmp"] / "dotfiles.json"
+    real.write_text("{}")
+    (seat["home"] / ".claude.json").symlink_to(real)
+    started(seat, "claude")
+    assert (seat["home"] / ".claude.json").is_symlink()
+    assert json.loads(real.read_text())["projects"][os.path.realpath(seat["work"])]["hasTrustDialogAccepted"]

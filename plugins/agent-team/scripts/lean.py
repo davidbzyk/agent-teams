@@ -129,6 +129,26 @@ def claude(argv: list[str], at: int, env: dict[str, str], home: Path) -> None:
     # --mcp-config takes every word after it: it goes last
     argv += ["--setting-sources", "project", "--settings", str(settings), "--plugin-dir", str(PLUGIN),
              "--strict-mcp-config", "--mcp-config", str(mcp)]  # fmt: skip
+    trust(Path(env["CLAUDE_CONFIG_DIR"]) if env.get("CLAUDE_CONFIG_DIR") else owner_home(), os.getcwd())
+
+
+def trust(config: Path, folder: str) -> None:
+    """`folder` trusted in your .claude.json, as answering yes to Claude Code's trust question does: a
+    seat in a folder you never opened Claude in waits on it with "No, exit" chosen, and the first
+    message it gets presses Enter. A file that is missing or cannot be read is left as it is."""
+    path = (config / ".claude.json").resolve()  # through a link, so a dotfiles link stays one
+    try:
+        got = json.loads(path.read_text())
+        projects = got.setdefault("projects", {})
+        if projects.setdefault(folder, {}).get("hasTrustDialogAccepted") is True:
+            return
+        projects[folder]["hasTrustDialogAccepted"] = True
+        new = path.with_name(f"{path.name}.{os.getpid()}.agent-team")  # seats starting at once write apart
+        with os.fdopen(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
+            json.dump(got, f, indent=2)
+        new.replace(path)
+    except (OSError, ValueError, AttributeError, TypeError):  # missing, unreadable, or not an object
+        return
 
 
 CODEX = f"""check_for_update_on_startup = false
