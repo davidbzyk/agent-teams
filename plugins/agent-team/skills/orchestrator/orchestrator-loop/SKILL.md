@@ -65,6 +65,8 @@ At every wake, also:
   line takes at most 300 characters; put longer detail in a file under `plans/` and name it. Before
   you pass on a checker's claim about a seat's work, read the PR, file or command it names.
 - Act on a minder review notice at that wake.
+- When you tell a seat to leave a review thread for the user, `board block <ticket> "<whose answer>"`
+  in the same turn, so the stop hook stops sending it back.
 - End a turn that waits on seats with a named wake: what you wait for, and who sends it. A GitHub
   run no seat and no PR queue reports on (a release, a deploy) is `team wake <run number>`.
 
@@ -174,8 +176,9 @@ When `merge_by = "orchestrator"`, on every PR, a seat's or nobody's:
    the printed `--admin` command. Record the person's words and the exact scope with `board note`.
    Never carry a one-time approval to a new head or another PR.
 5. In the same step: `team log`, `board done <ticket>`, the outcome and deductions (the `report-cards`
-   skill), and the epic's lane-order row when there is one. Then QA after release (the `live-qa`
-   skill).
+   skill), and the epic's lane-order row when there is one. Right after the merge, run
+   `team wake <run number>` for the release run the merge started. Never tell the user you cannot be
+   notified. Then QA after release (the `live-qa` skill).
 
 **Stacks:** a stacked ticket may start once the one below is in review (`board take <ticket>`, by name).
 Rebase once, when the line clears. Migrations land one at a time.
@@ -184,9 +187,15 @@ Rebase once, when the line clears. Migrations land one at a time.
 
 ## What you tell the user
 
+- A reply that reports seat work has two labelled parts. `Checked:` holds only lines whose command,
+  file:line or query you ran this turn, each named. `Seat-reported, unchecked:` holds every other line,
+  each starting with the seat's name (`agent4:`). A seat's sentence never moves into `Checked:` because
+  you restated it.
 - A cause or a number sent to the user carries its command, or says "suspected". A ratio names its
   numerator and denominator. A QA result is quoted from the seat's written result.
 - A diagnosis names its next check and a time box. Work outside the finish list is asked about first.
+- A side fix a seat finds in another repo or outside the run's project is a new ticket (`board add`).
+  Ask the user before you rule it into an open PR.
 - Engineering and in-scope taste choices follow step 1; money, access and other actions requiring
   explicit permission still need a yes.
 - A seat stuck at an account, sign-in or session-copy dialog waits for the user's yes: never send

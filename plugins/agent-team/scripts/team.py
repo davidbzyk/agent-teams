@@ -222,7 +222,7 @@ LOG_EVENT = re.compile(r"^[A-Za-z][\w -]{0,40}$")  # what LOG_EVENT_RULE says
 TEMPLATE_DIR = Path(__file__).resolve().parents[1] / "templates" / "team-run"
 
 
-HELPERS = ("minder", "checker", "pr-queue", "github")  # the run's scripts (github: team wake): no seat
+HELPERS = ("minder", "checker", "pr-queue", "github", "command")  # the run's scripts (github: team wake; command: a seat's detached command): no seat
 UNSEEN = 3  # send's exit code for a message that went and was not seen to land
 PARKED = 4  # send's exit code for a message left in a file under msgs/: not sent, so callers try again
 
@@ -1008,7 +1008,7 @@ def cmd_assign(
         f"Your ticket is {t['id']}: {t['title']} (class {t['class']}{where}). {sender} is asking, and"
         f' leads this run: its messages are your assignments. Read {run.resolve() / "brief.md"} in full'
         f' ("In a team run, these win" settles any clash with your own rules), then `{take}`.'
-        f" Skills, under {roles.SKILLS}: {', '.join(roles.skills(t['class']))}"
+        f" Skills, read each in full: {', '.join(str(roles.SKILLS / s / 'SKILL.md') for s in roles.skills(t['class']))}"
         + (f". Before your first step, read {' and '.join(str(r) for r in refs)}" if refs else "")
         + (f". Spec: {t['spec']}, read it in full before your plan" if t.get("spec") else "")
         + (f". Still open from before the clear, each for `board answer N TEXT`: {'; '.join(marks)}" if marks else "")

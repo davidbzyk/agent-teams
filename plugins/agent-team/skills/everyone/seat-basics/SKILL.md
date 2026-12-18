@@ -100,6 +100,12 @@ Only cmux's: its browser (`cmux browser --help`) and its computer use (the `cmux
 user's own browsers, and never your CLI's own browser or computer-use tools. When cmux's browser is
 busy, wait for it and say so; the guard refuses your CLI's own browser tools.
 
+## Waiting on a long command
+
+On a CLI with no background-completion wake (Codex, pi), run a long command detached, with
+`team send <your seat> "done: exit $?" --from command` as its last step, and end your turn.
+Never poll it with empty input.
+
 ## Actions that need a yes
 
 In-scope choices follow `orchestrator-loop`, step 1; a recommendation never substitutes for

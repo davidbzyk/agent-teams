@@ -397,6 +397,24 @@ def test_taking_the_ticket_you_hold_prints_it_again(run, capsys):
     assert sum(e["op"] == "take" for e in board.read_events(run)[0]) == 1
 
 
+def test_taking_a_ticket_prints_each_skill_by_its_full_path(run, capsys):
+    b(run, "add", "work 1", "--class", "build", *ORCH)
+    capsys.readouterr()
+    assert b(run, "take", "T1", "--seat", "agent2") == 0
+    lines = capsys.readouterr().out.splitlines()
+    for s in roles.skills("build"):
+        assert f"    {roles.SKILLS / s / 'SKILL.md'}" in lines
+
+
+def test_a_held_seat_is_named_full_paths_and_reading_them_releases_it(run, hook):
+    started(run)
+    why = hook("agent2", "Edit", file_path="x.py")
+    paths = [str(roles.SKILLS / s / "SKILL.md") for s in roles.skills("build")]
+    assert all(p in why for p in paths)
+    hook("agent2", "Bash", command=f"cat {' '.join(paths)}")
+    assert hook("agent2", "Edit", file_path="x.py") is None
+
+
 def test_a_session_is_told_its_seat_its_skills_and_its_ticket(run, monkeypatch, capsys):
     team_start.main()
     assert capsys.readouterr().out == ""
