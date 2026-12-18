@@ -465,3 +465,21 @@ def test_claude_trust_writes_through_your_claude_json_when_it_is_a_link(seat):
     started(seat, "claude")
     assert (seat["home"] / ".claude.json").is_symlink()
     assert json.loads(real.read_text())["projects"][os.path.realpath(seat["work"])]["hasTrustDialogAccepted"]
+
+
+def test_claude_trust_waits_for_another_starts_write_so_neither_folder_is_lost(seat):
+    """Two runs starting at once in different folders each read, change and write the one file."""
+    import fcntl
+    import threading
+
+    own = seat["home"] / ".claude.json"
+    own.write_text("{}")
+    with open(seat["home"] / ".claude.json.agent-team.lock", "w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        start = threading.Thread(target=started, args=(seat, "claude"))
+        start.start()
+        start.join(0.5)
+        assert start.is_alive() and json.loads(own.read_text()) == {}  # it waits while another writes
+        fcntl.flock(held, fcntl.LOCK_UN)
+    start.join(10)
+    assert json.loads(own.read_text())["projects"][os.path.realpath(seat["work"])]["hasTrustDialogAccepted"]
