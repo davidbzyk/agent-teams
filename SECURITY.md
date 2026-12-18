@@ -21,7 +21,7 @@ Knowing these facts helps you decide where to run a team and what to keep out of
 
 Every seat's `command` lives in its roster file (`plugins/*/lineups/*-roster.json`) and is yours to edit. The agents run as your user, with your credentials, your `gh` login and your shell environment, in the repo you point them at.
 
-**A seat runs the repo's own code without asking.** It runs the repo's tests, scripts and git hooks as it works, and a Codex seat also runs the repo's own Codex hooks (`.codex/` in the repo) as it starts, without the review Codex would ask for (`hooks/codex` passes `--dangerously-bypass-hook-trust`, since a seat's own Codex home holds no trust). Point a team only at a repo whose committers you trust.
+**A seat runs the repo's own code without asking.** It runs the repo's tests, scripts and git hooks as it works, and a Codex seat also runs the repo's own Codex hooks (`.codex/` in the repo) as it starts, without the review Codex would ask for (`hooks/codex` passes `--dangerously-bypass-hook-trust`, since a seat's own Codex home holds no trust). Point a team only at a repo whose committers you trust. A Claude seat also marks the folder it starts in as trusted in your own `~/.claude.json`, as answering yes to Claude Code's trust question does: that trust outlives the run, covers every folder under it (all of your home, for a run started in `~`), and holds for your own Claude sessions there too.
 
 **The board listens on the network.**
 
