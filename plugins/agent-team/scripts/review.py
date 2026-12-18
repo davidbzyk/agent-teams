@@ -111,7 +111,9 @@ def main(argv: list[str] | None = None) -> int:
             )
         else:
             r = subprocess.run(
-                ["claude", "-p", "--model", MODEL, "--tools", TOOLS, "--strict-mcp-config"],
+                # through your CLI API proxy, as every seat's claude goes (bin/proxied)
+                [str(Path(__file__).resolve().parents[1] / "bin" / "proxied"), "claude", "-p",
+                 "--model", MODEL, "--tools", TOOLS, "--strict-mcp-config"],
                 input=PROMPT + diff,
                 text=True,
                 cwd=wt,
